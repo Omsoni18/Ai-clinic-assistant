@@ -119,6 +119,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
           source: { not: AppointmentSource.WALK_IN },
           startsAt: { gt: new Date(now.getTime() + 30 * MINUTE), lte: new Date(now.getTime() + 24 * HOUR) },
           patient: { remindersOptOut: false },
+          clinic: { suspendedAt: null },
         },
         include: {
           patient: true,
@@ -164,6 +165,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
           status: PrescriptionStatus.SIGNED,
           followUpDate: { gte: dbDate(addDays(today, -7)), lte: dbDate(addDays(today, 2)) },
           patient: { remindersOptOut: false },
+          clinic: { suspendedAt: null },
         },
         include: {
           patient: { include: { appointments: { where: { status: { not: AppointmentStatus.CANCELLED } }, select: { date: true, createdAt: true } } } },

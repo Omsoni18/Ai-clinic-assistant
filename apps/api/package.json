@@ -13,7 +13,8 @@
     "postinstall": "prisma generate",
     "backup": "ts-node --transpile-only src/backup/cli.ts backup",
     "backup:verify": "ts-node --transpile-only src/backup/cli.ts verify",
-    "restore": "ts-node --transpile-only src/backup/cli.ts restore"
+    "restore": "ts-node --transpile-only src/backup/cli.ts restore",
+    "platform-admin": "ts-node --transpile-only src/admin/cli.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

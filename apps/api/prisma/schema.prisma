@@ -60,13 +60,16 @@ enum MessageAuthor {
 // ---------- Global tables (no clinic_id) ----------
 
 model User {
-  id          String       @id @default(uuid()) @db.Uuid
-  mobile      String       @unique
-  name        String?
-  createdAt   DateTime     @default(now()) @map("created_at")
-  memberships Membership[]
-  doctor      Doctor[]
-  sessions    Session[]
+  id            String       @id @default(uuid()) @db.Uuid
+  mobile        String       @unique
+  name          String?
+  /// Platform staff who can list clinics and pause or resume them. Granted only from the
+  /// command line (pnpm platform-admin grant <mobile>). Gives no access to patient data.
+  platformAdmin Boolean      @default(false) @map("platform_admin")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  memberships   Membership[]
+  doctor        Doctor[]
+  sessions      Session[]
 
   @@map("users")
 }
@@ -117,6 +120,10 @@ model Clinic {
   reminderSettings         Json?            @map("reminder_settings")
   /// Last invoice number used; the next invoice takes this plus one.
   invoiceSeq               Int              @default(0) @map("invoice_seq")
+  /// Set by platform admin to pause the clinic's account: staff cannot sign in and no
+  /// WhatsApp messages go out. Patients can still see and download their own records.
+  suspendedAt              DateTime?        @map("suspended_at")
+  suspendedReason          String?          @map("suspended_reason")
   /// Razorpay account of the clinic. The secrets are stored encrypted (AES-256-GCM).
   razorpayKeyId            String?          @map("razorpay_key_id")
   razorpaySecretEnc        String?          @map("razorpay_secret_enc")
@@ -699,4 +706,20 @@ model PatientFile {
 
   @@index([clinicId, patientId, createdAt])
   @@map("patient_files")
+}
+
+/// What platform admins did (pause, resume, grant). Not clinic data, so no row security;
+/// the app role can only add rows, never change or delete them.
+model PlatformAuditLog {
+  id       String   @id @default(uuid()) @db.Uuid
+  /// Null when done from the command line.
+  userId   String?  @map("user_id") @db.Uuid
+  action   String
+  clinicId String?  @map("clinic_id") @db.Uuid
+  ip       String?
+  meta     Json?
+  at       DateTime @default(now())
+
+  @@index([at])
+  @@map("platform_audit_logs")
 }

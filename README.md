@@ -127,6 +127,12 @@ When a doctor's day is full, the desk (Book page) or the WhatsApp assistant can 
 
 Doctors and nurses can add X-rays, lab reports, photos and signed forms (PDF, JPG, PNG or WebP, up to 10 MB) on the patient page or during a consultation. Every file, and every prescription PDF, is encrypted with AES-256-GCM using `DATA_ENCRYPTION_KEY` before it is written under `STORAGE_DIR`; keep that key safe and backed up separately, because files cannot be read without it. In production the API refuses to store files if the key is missing. Receptionists and accountants cannot see files, and every view is in the audit log.
 
+## Patients and platform admin
+
+Patients sign in at the same page with their mobile number and tap **My appointments and prescriptions** to see, at every clinic that registered that number, upcoming appointments (they can cancel), signed prescriptions (PDF download) and bills. Family members sharing a number are shown together.
+
+Platform staff are made admins from the server only: `pnpm --filter @clinic/api platform-admin grant <mobile>` (or `revoke`). The **Platform admin** page lists clinics and can pause or resume one; a paused clinic's staff cannot use the app and no WhatsApp messages go out. Admins never see patient records.
+
 ## Backups
 
 `pnpm --filter @clinic/api backup` saves the database and all stored files into one encrypted file; `backup:verify` restores it into a temporary database to prove it works; `restore` brings it back on a new server. Schedule, keys and the restore steps are in [docs/BACKUP.md](docs/BACKUP.md).

@@ -11,7 +11,8 @@ export type Tx = Prisma.TransactionClient;
  * `tenant(clinicId, fn)` runs fn in a transaction with `app.clinic_id` set, so Postgres
  * row-level security only lets it see that clinic's rows, even if a query forgets a filter.
  * `system(fn)` bypasses RLS and is only for paths that must look across clinics before a
- * clinic is known: OTP login, routing an incoming WhatsApp message, background jobs.
+ * clinic is known: OTP login, routing an incoming WhatsApp message, background jobs, the
+ * patient portal (finding a patient's records by their verified mobile) and platform admin.
  */
 @Injectable()
 export class PrismaService implements OnModuleDestroy {

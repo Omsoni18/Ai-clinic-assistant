@@ -19,14 +19,16 @@ function Login() {
   const [mobile, setMobile] = useState('');
   const [code, setCode] = useState('');
   const [devCode, setDevCode] = useState<string | null>(null);
-  const [clinics, setClinics] = useState<{ id: string; name: string; role: Role }[]>([]);
+  const [clinics, setClinics] = useState<{ id: string; name: string; role: Role; suspended?: boolean }[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [form, setForm] = useState({ clinicName: '', ownerName: '', city: 'Vadodara' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (params.get('switch') && session) {
+    if (session && (params.get('switch') || !session.clinicId)) {
       setClinics(session.clinics);
+      setIsAdmin(!!session.platformAdmin);
       setStep('pick');
     } else if (session?.clinicId) router.replace('/');
   }, [params, session, router]);
@@ -72,7 +74,10 @@ function Login() {
               const r = await api('/auth/otp/verify', { method: 'POST', json: { mobile, code } });
               if (r.clinicId) return finish(r.token);
               setToken(r.token);
-              if (r.clinics.length) { setClinics(r.clinics); setStep('pick'); } else setStep('create');
+              await refresh();
+              setClinics(r.clinics);
+              setIsAdmin(!!r.platformAdmin);
+              setStep('pick');
             }); }}>
               <label className="label">{t('Enter the 6-digit code sent to {mobile}', { mobile })}</label>
               <input className="input tracking-[0.4em]" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
@@ -83,13 +88,20 @@ function Login() {
           )}
           {step === 'pick' && (
             <div className="space-y-2">
-              <p className="text-sm text-slate-600">{t('Choose a clinic')}</p>
+              {clinics.length > 0 && <p className="text-sm text-slate-600">{t('Choose a clinic')}</p>}
               {clinics.map((c) => (
-                <button key={c.id} className="btn-secondary w-full justify-between" disabled={busy}
+                <button key={c.id} className="btn-secondary w-full justify-between" disabled={busy || c.suspended}
                   onClick={() => run(async () => finish((await api('/auth/switch', { method: 'POST', json: { clinicId: c.id } })).token))}>
-                  <span>{c.name}</span><span className="text-xs text-slate-400">{t(ROLE_LABEL[c.role])}</span>
+                  <span>{c.name}</span>
+                  <span className="text-xs text-slate-400">{c.suspended ? t('Paused') : t(ROLE_LABEL[c.role])}</span>
                 </button>
               ))}
+              {clinics.length > 0 && <div className="pt-2 text-xs text-slate-400">{t('Or')}</div>}
+              <button className={clinics.length ? 'btn-secondary w-full' : 'btn-primary w-full'} onClick={() => router.push('/me')}>
+                {t('My appointments and prescriptions')}
+              </button>
+              {isAdmin && <button className="btn-secondary w-full" onClick={() => router.push('/admin')}>{t('Platform admin')}</button>}
+              <button className="btn w-full text-slate-500" onClick={() => setStep('create')}>{t('Set up a new clinic')}</button>
             </div>
           )}
           {step === 'create' && (

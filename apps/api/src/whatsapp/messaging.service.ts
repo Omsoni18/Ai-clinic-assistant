@@ -20,7 +20,8 @@ export class MessagingService {
 
   async send(clinicId: string, waId: string, msg: Outgoing, author: MessageAuthor = MessageAuthor.AI, patientId?: string) {
     const { message, phoneNumberId } = await this.db.tenant(clinicId, async (tx) => {
-      const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { whatsappPhoneNumberId: true } });
+      const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { whatsappPhoneNumberId: true, suspendedAt: true } });
+      if (clinic.suspendedAt) throw new Error("Clinic's account is paused; WhatsApp messages are not sent");
       const conv = await this.conversation(tx, clinicId, waId, patientId);
       const message = await tx.message.create({
         data: {

@@ -1,5 +1,5 @@
 import {
-  CanActivate, createParamDecorator, ExecutionContext, ForbiddenException, Injectable,
+  applyDecorators, CanActivate, createParamDecorator, ExecutionContext, ForbiddenException, Injectable,
   SetMetadata, UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -23,6 +23,7 @@ export interface UserOnlyContext {
   sessionId: string;
   clinicId?: string;
   role?: Role;
+  ip?: string;
 }
 
 export interface SessionMeta { ip?: string; userAgent?: string }
@@ -55,12 +56,15 @@ export async function startSession(tx: Tx, userId: string, clinicId: string | nu
 const ROLES_KEY = 'roles';
 const PUBLIC_KEY = 'public';
 const USER_ONLY_KEY = 'userOnly';
+const PLATFORM_KEY = 'platformAdmin';
 
 /** Restrict an endpoint to these roles. Owners always pass. */
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
 /** Endpoint needs a signed-in user but not a clinic (e.g. creating the first clinic). */
 export const UserOnly = () => SetMetadata(USER_ONLY_KEY, true);
+/** Platform staff only (users.platform_admin). Needs no clinic and gives no clinic access. */
+export const PlatformAdmin = () => applyDecorators(SetMetadata(USER_ONLY_KEY, true), SetMetadata(PLATFORM_KEY, true));
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -96,22 +100,30 @@ export class AuthGuard implements CanActivate {
         await tx.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date(now) } });
       }
       const membership = session.clinicId
-        ? await tx.membership.findUnique({ where: { userId_clinicId: { userId: session.userId, clinicId: session.clinicId } } })
+        ? await tx.membership.findUnique({
+            where: { userId_clinicId: { userId: session.userId, clinicId: session.clinicId } },
+            include: { clinic: { select: { suspendedAt: true } } },
+          })
         : null;
-      return { session, membership: membership?.active ? membership : null };
+      const user = await tx.user.findUnique({ where: { id: session.userId }, select: { platformAdmin: true } });
+      return { session, membership: membership?.active ? membership : null, platformAdmin: !!user?.platformAdmin };
     });
     if (!found) throw new UnauthorizedException('Session expired, sign in again');
-    const { session, membership } = found;
+    const { session, membership, platformAdmin } = found;
 
+    if (this.reflector.getAllAndOverride<boolean>(PLATFORM_KEY, targets) && !platformAdmin) {
+      throw new ForbiddenException('Platform admins only');
+    }
     if (this.reflector.getAllAndOverride<boolean>(USER_ONLY_KEY, targets)) {
       req.auth = {
         userId: session.userId, sessionId: session.id,
-        clinicId: membership?.clinicId, role: membership?.role,
+        clinicId: membership?.clinicId, role: membership?.role, ip: req.ip,
       } satisfies UserOnlyContext;
       return true;
     }
     if (!session.clinicId) throw new ForbiddenException('Pick a clinic first');
     if (!membership) throw new UnauthorizedException('You no longer have access to this clinic');
+    if (membership.clinic.suspendedAt) throw new ForbiddenException("This clinic's account is paused. Please contact support.");
 
     const roles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, targets);
     if (roles && membership.role !== Role.OWNER && !roles.includes(membership.role)) {

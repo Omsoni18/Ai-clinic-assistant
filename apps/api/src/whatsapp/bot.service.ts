@@ -183,6 +183,8 @@ export class BotService {
     });
     if (!stored) return;
     const { conv, clinic } = stored;
+    // A paused clinic keeps the message for its inbox but sends nothing back.
+    if (clinic.suspendedAt) return;
 
     if (m.audio) {
       // Voice notes need speech-to-text, which is not configured yet.
