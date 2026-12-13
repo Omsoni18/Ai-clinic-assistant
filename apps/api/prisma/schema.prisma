@@ -252,6 +252,9 @@ model Patient {
   remindersOptOut   Boolean         @default(false) @map("reminders_opt_out")
   /// Patient agreed to offers and health camps. Off unless they opt in.
   promoOptIn        Boolean         @default(false) @map("promo_opt_in")
+  /// Set when the patient's personal data was erased on request (DPDP). Records the law
+  /// requires us to keep (prescriptions, bills) stay, without name, number or files.
+  erasedAt          DateTime?       @map("erased_at")
   createdAt         DateTime        @default(now()) @map("created_at")
   appointments      Appointment[]
   visits            Visit[]

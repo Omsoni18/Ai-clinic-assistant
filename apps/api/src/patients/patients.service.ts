@@ -60,6 +60,7 @@ export class PatientsService {
       tx.patient.findMany({
         where: {
           clinicId: auth.clinicId,
+          erasedAt: null,
           OR: [
             { name: { contains: q, mode: 'insensitive' } },
             ...(digits.length >= 4 ? [{ mobile: { contains: digits } }] : []),
