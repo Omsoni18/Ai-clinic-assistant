@@ -7,6 +7,7 @@ import { can, useSession } from '@/lib/session';
 import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
 import { PatientPicker } from '@/components/PatientPicker';
 import { VisitCard } from '@/components/VisitCard';
+import { PatientFiles } from '@/components/PatientFiles';
 import { tk, useT } from '@/lib/i18n';
 
 export default function PatientPage() {
@@ -78,6 +79,7 @@ export default function PatientPage() {
               catch (e) { setError((e as Error).message); }
             }} />}
           </section>
+          {clinical && <PatientFiles patientId={p.id} onError={setError} />}
           <Preferences p={p} onChange={load} onError={setError} />
           <section className="card">
             <h2 className="h2 mb-2">{t('Appointments')}</h2>

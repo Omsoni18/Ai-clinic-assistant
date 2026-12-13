@@ -121,6 +121,10 @@ When reminders go out: a day before (only for bookings made more than a day ahea
 
 When a doctor's day is full, the desk (Book page) or the WhatsApp assistant can put a patient on that day's waitlist. When a time opens up (a cancellation or a reschedule), the first patient in line gets the `waitlist_offer` message within seconds and has 30 minutes to tap **Book it**; if they pass or don't answer, the next patient gets it. Nothing is booked until the patient taps, the desk can still book the slot meanwhile (the patient is then told it has gone and stays on the list), and times less than 45 minutes away are not offered. The list for a day is on the Today page. Entries close on their own once the day has passed.
 
+## Patient files
+
+Doctors and nurses can add X-rays, lab reports, photos and signed forms (PDF, JPG, PNG or WebP, up to 10 MB) on the patient page or during a consultation. Every file, and every prescription PDF, is encrypted with AES-256-GCM using `DATA_ENCRYPTION_KEY` before it is written under `STORAGE_DIR`; keep that key safe and backed up separately, because files cannot be read without it. In production the API refuses to store files if the key is missing. Receptionists and accountants cannot see files, and every view is in the audit log.
+
 ## Languages
 
 Staff screens come in English, Hindi and Gujarati; the switch is in the header (EN / हि / ગુ). Screen text is keyed by its English wording in `apps/web/src/lib/i18n/hi.ts` and `gu.ts`. Run `pnpm --filter @clinic/web check:i18n` after changing any text: it lists strings missing in either language. Prescription PDFs use the Noto Sans Devanagari and Gujarati fonts in `apps/api/assets/fonts` (SIL Open Font License).

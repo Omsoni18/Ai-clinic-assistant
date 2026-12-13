@@ -5,6 +5,11 @@ import { ServiceUnavailableException } from '@nestjs/common';
  * AES-256-GCM for secrets kept in the database (payment gateway keys). The key comes from
  * DATA_ENCRYPTION_KEY: 32 bytes as 64 hex characters or base64. Stored form: v1.<iv>.<tag>.<data>
  */
+/** The 32-byte data key (also used for file encryption in StorageService). */
+export function dataKey(): Buffer {
+  return key();
+}
+
 function key(): Buffer {
   const raw = process.env.DATA_ENCRYPTION_KEY ?? '';
   const k = /^[0-9a-fA-F]{64}$/.test(raw) ? Buffer.from(raw, 'hex') : Buffer.from(raw, 'base64');
