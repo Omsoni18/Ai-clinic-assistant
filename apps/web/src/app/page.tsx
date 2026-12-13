@@ -7,6 +7,7 @@ import { addDays, api, dateLabel, openPdf, timeIST, todayIST } from '@/lib/api';
 import { can, useSession } from '@/lib/session';
 import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
+import { WaitlistPanel } from '@/components/WaitlistPanel';
 
 interface Appt {
   id: string; token: number; status: string; source: string; startsAt: string; confirmedAt: string | null;
@@ -23,6 +24,7 @@ export default function TodayPage() {
   const [doctorId, setDoctorId] = useState('');
   const [rows, setRows] = useState<Appt[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
   const role = session?.role;
   const t = useT();
 
@@ -37,7 +39,7 @@ export default function TodayPage() {
 
   const load = useCallback(() => {
     const q = new URLSearchParams({ date, ...(doctorId ? { doctorId } : {}) });
-    api(`/appointments/queue?${q}`).then(setRows).catch((e) => setError(e.message));
+    api(`/appointments/queue?${q}`).then((r) => { setRows(r); setTick((x) => x + 1); }).catch((e) => setError(e.message));
   }, [date, doctorId]);
 
   useEffect(() => {
@@ -145,6 +147,7 @@ export default function TodayPage() {
           </table>
         )}
       </div>
+      <WaitlistPanel date={date} doctorId={doctorId} refresh={tick} onError={setError} />
     </Shell>
   );
 }

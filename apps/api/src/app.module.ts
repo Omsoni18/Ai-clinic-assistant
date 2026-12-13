@@ -23,6 +23,8 @@ import { RemindersController } from './reminders/reminders.controller';
 import { RemindersService } from './reminders/reminders.service';
 import { StorageService } from './storage/storage.service';
 import { BotService } from './whatsapp/bot.service';
+import { WaitlistController } from './waitlist/waitlist.controller';
+import { WaitlistService } from './waitlist/waitlist.service';
 import { ConsultationsLinks } from './whatsapp/consultations-links';
 import { InboxController } from './whatsapp/inbox.controller';
 import { MessagingService } from './whatsapp/messaging.service';
@@ -37,6 +39,7 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     ClinicsController,
     PatientsController,
     AppointmentsController,
+    WaitlistController,
     ConsultationsController,
     WebhookController,
     InboxController,
@@ -49,6 +52,7 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     AuthService,
     PatientsService,
     AppointmentsService,
+    WaitlistService,
     ConsultationsService,
     PrescriptionAiService,
     PdfService,

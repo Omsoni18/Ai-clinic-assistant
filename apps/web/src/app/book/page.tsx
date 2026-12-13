@@ -44,6 +44,15 @@ export default function BookPage() {
     } catch (e) { setError((e as Error).message); }
   };
 
+  const joinWaitlist = async () => {
+    setError(null);
+    try {
+      await api('/waitlist', { method: 'POST', json: { patientId: patient!.id, doctorId, date } });
+      setDone(t('{name} is on the waitlist for {date}.', { name: patient!.name, date: dateLabel(date) }));
+      setTimeout(() => router.push('/'), 1500);
+    } catch (e) { setError((e as Error).message); }
+  };
+
   return (
     <Shell>
       <h1 className="h1 mb-5">{t('Book an appointment')}</h1>
@@ -86,6 +95,12 @@ export default function BookPage() {
                       {timeIST(s.startsAt)}
                     </button>
                   ))}
+                </div>
+              )}
+              {slots && slots.length > 0 && slots.every((s) => !s.available) && (
+                <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  <p>{t('No free times left this day. Add the patient to the waitlist: if a time opens up, they get a WhatsApp message to book it.')}</p>
+                  <button className="btn-secondary btn-sm mt-2" disabled={!patient || !!done} onClick={joinWaitlist}>{t('Add to waitlist')}</button>
                 </div>
               )}
               {!patient && <p className="text-xs text-slate-500">{t('Pick a patient first.')}</p>}

@@ -9,6 +9,7 @@ import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, 
 import type { Message } from '../../generated/prisma/client';
 import { BillingService, rupees } from '../billing/billing.service';
 import { ConsultationsLinks } from './consultations-links';
+import { WaitlistService } from '../waitlist/waitlist.service';
 import { MessagingService } from './messaging.service';
 import { detectSafety, emergencyReply, handoffReply, selfHarmReply, voiceNoteReply } from './safety';
 import type { Choice } from './whatsapp.sender';
@@ -60,6 +61,10 @@ How to work:
 - Reminder buttons: "rem:resched:<appointment id>" means the patient wants a new time for that
   appointment (offer days and slots, then reschedule it); "rem:book:<prescription id>" means they
   want to book the follow-up the doctor asked for (same doctor).
+- If the day the patient wants is full (get_slots returns none), offer another day, or offer to add
+  them to that day's waitlist (join_waitlist). Say clearly that the waitlist is not a booking: if a
+  time opens up they get a WhatsApp message and must tap "Book it" to take it. They can leave the
+  waitlist any time (leave_waitlist).
 - If you cannot understand or cannot do what is asked, call cannot_help. If the patient asks for a
   person, or the request needs staff (billing disputes, reports, complaints), call handoff_to_staff.`;
 
@@ -109,6 +114,12 @@ const tools: Anthropic.Beta.BetaTool[] = [
       },
     },
   }),
+  tool('join_waitlist', 'Put a patient on this number on the waitlist for a doctor on a full day (YYYY-MM-DD).', {
+    patient_id: { type: 'string' },
+    doctor_id: { type: 'string' },
+    date: { type: 'string', description: 'YYYY-MM-DD' },
+  }),
+  tool('leave_waitlist', 'Take a patient on this number off a waitlist.', { waitlist_id: { type: 'string' } }),
   tool('get_bill', "Unpaid bills of the patients on this number, and a secure link to pay the newest one online (UPI or card). Send the link exactly as returned.", {}),
   tool('handoff_to_staff', 'Hand the chat to clinic staff. Use when the patient asks for a person or needs something you cannot do.', {
     reason: { type: 'string' },
@@ -146,6 +157,7 @@ export class BotService {
     private readonly messaging: MessagingService,
     private readonly links: ConsultationsLinks,
     private readonly billing: BillingService,
+    private readonly waitlist: WaitlistService,
   ) {}
 
   async handle(m: Inbound): Promise<void> {
@@ -194,6 +206,12 @@ export class BotService {
     const reminderAction = m.choice?.id.match(/^rem:(confirm|cancel|resched|book):([0-9a-f-]{36})$/);
     if (reminderAction && (reminderAction[1] === 'confirm' || reminderAction[1] === 'cancel')) {
       await this.handleReminderTap(m, reminderAction[1], reminderAction[2]);
+      return;
+    }
+    const waitlistAction = m.choice?.id.match(/^wl:(take|skip|leave):([0-9a-f-]{36})$/);
+    if (waitlistAction) {
+      const reply = await this.waitlist.handleTap(m.clinicId, m.waId, waitlistAction[1] as 'take' | 'skip' | 'leave', waitlistAction[2]);
+      if (reply) await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
       return;
     }
     if (conv.mode === ConversationMode.HUMAN) {
@@ -372,13 +390,28 @@ export class BotService {
         case 'cancel_appointment': {
           const a = await mineAppt(s('appointment_id'));
           await this.appts.setStatus(tx, clinicId, a.id, 'CANCELLED');
+          this.waitlist.kick();
           return { cancelled: true, ...shape(a) };
         }
         case 'reschedule_appointment': {
           const a = await mineAppt(s('appointment_id'));
           const moved = await this.appts.reschedule(tx, clinicId, a.id, new Date(s('new_starts_at')));
+          this.waitlist.kick();
           state.booked = true;
           return shape(moved);
+        }
+        case 'join_waitlist': {
+          const p = minePatient(s('patient_id'));
+          const free = (await this.appts.slots(tx, clinicId, s('doctor_id'), s('date'))).filter((x) => x.available);
+          if (free.length) return { added: false, note: 'That day still has free times; offer these instead', free: free.map(({ startsAt, time }) => ({ startsAt, time })) };
+          const e = await this.waitlist.add(tx, clinicId, { patientId: p.id, doctorId: s('doctor_id'), date: s('date'), source: AppointmentSource.WHATSAPP }, { reuse: true });
+          return { added: true, waitlist_id: e.id, patient: p.name, date: s('date'), note: 'Not a booking. They will get a WhatsApp offer if a time opens up.' };
+        }
+        case 'leave_waitlist': {
+          const e = await tx.waitlistEntry.findFirst({ where: { id: s('waitlist_id'), clinicId, patientId: { in: mine.map((p) => p.id) } } });
+          if (!e) throw new Error('No such waitlist entry for this number');
+          await this.waitlist.remove(tx, clinicId, e.id, 'Patient left on WhatsApp');
+          return { removed: true };
         }
         case 'queue_status': {
           const a = await mineAppt(s('appointment_id'));
@@ -425,6 +458,7 @@ export class BotService {
     });
     const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId }, select: { id: true, name: true, ageYears: true } });
     const upcoming = await this.appts.upcomingForPatient(tx, m.clinicId, patients.map((p) => p.id), now);
+    const waiting = await this.waitlist.forPatients(tx, m.clinicId, patients.map((p) => p.id));
 
     const timing = (d: (typeof doctors)[number]) => {
       const byDay = new Map<number, string[]>();
@@ -448,6 +482,9 @@ export class BotService {
         : 'No patient is registered on this number yet.',
       upcoming.length
         ? `Their upcoming appointments: ${upcoming.map((a) => `${a.patient.name} with ${a.doctor.name} on ${istDate(a.startsAt)} ${istTime(a.startsAt)}, token ${a.token} (appointment_id ${a.id})`).join('; ')}`
+        : null,
+      waiting.length
+        ? `On the waitlist (not booked): ${waiting.map((w) => `${w.patient.name} for ${w.doctor.name} on ${fromDbDate(w.date)} (waitlist_id ${w.id})`).join('; ')}`
         : null,
     ].filter(Boolean).join('\n');
   }
@@ -505,6 +542,7 @@ export class BotService {
         return REPLY.confirmed[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l));
       }
       await this.appts.setStatus(tx, m.clinicId, appt.id, AppointmentStatus.CANCELLED);
+      this.waitlist.kick();
       return REPLY.cancelled[l];
     });
     if (reply) await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);

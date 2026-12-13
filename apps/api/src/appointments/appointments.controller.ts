@@ -6,12 +6,17 @@ import { istDate } from '../common/time';
 import { PrismaService } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, Role } from '../../generated/prisma/enums';
 import { AppointmentsService } from './appointments.service';
+import { WaitlistService } from '../waitlist/waitlist.service';
 
 const FRONT = [Role.RECEPTIONIST, Role.DOCTOR, Role.NURSE] as const;
 
 @Controller('appointments')
 export class AppointmentsController {
-  constructor(private readonly db: PrismaService, private readonly appts: AppointmentsService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly appts: AppointmentsService,
+    private readonly waitlist: WaitlistService,
+  ) {}
 
   @Roles(...FRONT) @Get('slots')
   slots(@Auth() auth: AuthContext, @Query() q: unknown) {
@@ -43,15 +48,19 @@ export class AppointmentsController {
   }
 
   @Roles(Role.RECEPTIONIST, Role.DOCTOR) @Post(':id/reschedule')
-  reschedule(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+  async reschedule(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { startsAt } = parse(z.object({ startsAt: z.iso.datetime({ offset: true }) }), body);
-    return this.db.tenant(auth.clinicId, (tx) => this.appts.reschedule(tx, auth.clinicId, id, new Date(startsAt)));
+    const moved = await this.db.tenant(auth.clinicId, (tx) => this.appts.reschedule(tx, auth.clinicId, id, new Date(startsAt)));
+    this.waitlist.kick(); // the old slot is free now
+    return moved;
   }
 
   /** Check in, mark no-show, cancel, start or finish a consultation. */
   @Roles(...FRONT) @Patch(':id/status')
-  status(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+  async status(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { status } = parse(z.object({ status: z.enum(AppointmentStatus) }), body);
-    return this.db.tenant(auth.clinicId, (tx) => this.appts.setStatus(tx, auth.clinicId, id, status));
+    const appt = await this.db.tenant(auth.clinicId, (tx) => this.appts.setStatus(tx, auth.clinicId, id, status));
+    if (status === AppointmentStatus.CANCELLED) this.waitlist.kick();
+    return appt;
   }
 }

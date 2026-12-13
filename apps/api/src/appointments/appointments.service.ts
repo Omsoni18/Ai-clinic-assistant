@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { Prisma } from '../../generated/prisma/client';
-import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
+import { AppointmentSource, AppointmentStatus, WaitlistOfferStatus, WaitlistStatus } from '../../generated/prisma/enums';
 import { addDays, dbDate, fromDbDate, hhmm, istDate, istDateTime, istTime, minutes, weekday } from '../common/time';
 
 export interface Slot {
@@ -84,8 +84,9 @@ export class AppointmentsService {
     await this.mustPatient(tx, clinicId, input.patientId);
 
     const doctor = await tx.doctor.findUniqueOrThrow({ where: { id: input.doctorId } });
+    let appt;
     try {
-      return await tx.appointment.create({
+      appt = await tx.appointment.create({
         data: {
           clinicId,
           patientId: input.patientId,
@@ -105,6 +106,15 @@ export class AppointmentsService {
       }
       throw e;
     }
+    // A patient waiting for this doctor and day is now booked: take them off the waitlist.
+    const waiting = await tx.waitlistEntry.findFirst({
+      where: { clinicId, patientId: input.patientId, doctorId: input.doctorId, date: dbDate(date), status: WaitlistStatus.WAITING },
+    });
+    if (waiting) {
+      await tx.waitlistEntry.update({ where: { id: waiting.id }, data: { status: WaitlistStatus.BOOKED, appointmentId: appt.id } });
+      await tx.waitlistOffer.updateMany({ where: { entryId: waiting.id, status: WaitlistOfferStatus.OPEN }, data: { status: WaitlistOfferStatus.GONE } });
+    }
+    return appt;
   }
 
   /** Walk-ins get the next token today and join the queue checked in. */

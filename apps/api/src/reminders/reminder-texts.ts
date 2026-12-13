@@ -45,6 +45,12 @@ const BODY = {
     hi: 'नमस्ते {1}, {3} में {2} के साथ आपका फॉलो-अप {4} को था। क्या आप विज़िट बुक करना चाहेंगे?',
     gu: 'નમસ્તે {1}, {3} માં {2} સાથે તમારું ફોલો-અપ {4} ના રોજ હતું. શું તમે વિઝિટ બુક કરવા માંગો છો?',
   },
+  waitlist_offer: {
+    // {1} patient, {2} doctor, {3} clinic, {4} day, {5} time
+    en: 'Hello {1}, a time has opened up with {2} at {3} on {4} at {5}. Would you like it? It goes to the next person on the waitlist if we do not hear from you in 30 minutes.',
+    hi: 'नमस्ते {1}, {3} में {2} के साथ {4} को {5} बजे का समय खाली हुआ है। क्या आप यह समय लेना चाहेंगे? 30 मिनट में जवाब न मिलने पर यह वेटलिस्ट के अगले व्यक्ति को दिया जाएगा।',
+    gu: 'નમસ્તે {1}, {3} માં {2} સાથે {4} ના રોજ {5} વાગ્યાનો સમય ખાલી થયો છે. શું તમે આ સમય લેવા માંગો છો? 30 મિનિટમાં જવાબ ન મળે તો તે વેઇટલિસ્ટની આગલી વ્યક્તિને અપાશે.',
+  },
 } as const;
 
 export type TemplateName = keyof typeof BODY;
@@ -54,7 +60,15 @@ const BUTTONS: Record<string, Record<Lang, string>> = {
   resched: { en: 'Change time', hi: 'समय बदलें', gu: 'સમય બદલો' },
   cancel: { en: 'Cancel', hi: 'रद्द करें', gu: 'રદ કરો' },
   book: { en: 'Book a time', hi: 'समय बुक करें', gu: 'સમય બુક કરો' },
+  take: { en: 'Book it', hi: 'बुक करें', gu: 'બુક કરો' },
+  skip: { en: 'Not this time', hi: 'यह समय नहीं', gu: 'આ સમય નહીં' },
+  leave: { en: 'Leave waitlist', hi: 'वेटलिस्ट छोड़ें', gu: 'વેઇટલિસ્ટ છોડો' },
 };
+
+/** Buttons on a waitlist offer: book the slot, pass on it, or leave the waitlist. */
+export function waitlistButtons(offerId: string, l: Lang): Choice[] {
+  return (['take', 'skip', 'leave'] as const).map((k) => ({ id: `wl:${k}:${offerId}`, title: BUTTONS[k][l] }));
+}
 
 export function render(name: TemplateName, l: Lang, params: string[]) {
   return fill(BODY[name][l], params);
@@ -84,6 +98,31 @@ export const REPLY = {
     en: 'This appointment is no longer active. Message us if you would like to book a new one.',
     hi: 'यह अपॉइंटमेंट अब सक्रिय नहीं है। नया अपॉइंटमेंट बुक करने के लिए मैसेज करें।',
     gu: 'આ એપોઇન્ટમેન્ટ હવે સક્રિય નથી. નવી એપોઇન્ટમેન્ટ બુક કરવા મેસેજ કરો.',
+  },
+  waitlistBooked: {
+    en: (day: string, time: string, token: number) => `Done. Your appointment is booked for ${day} at ${time}, token ${token}.`,
+    hi: (day: string, time: string, token: number) => `हो गया। आपका अपॉइंटमेंट ${day} को ${time} बजे बुक है, टोकन ${token}।`,
+    gu: (day: string, time: string, token: number) => `થઈ ગયું. તમારી એપોઇન્ટમેન્ટ ${day} ના રોજ ${time} વાગ્યે બુક છે, ટોકન ${token}.`,
+  },
+  waitlistGone: {
+    en: 'Sorry, that time has just been taken. You are still on the waitlist and we will message you if another time opens up.',
+    hi: 'माफ़ कीजिए, यह समय अभी-अभी किसी और ने ले लिया। आप वेटलिस्ट पर हैं, दूसरा समय खाली होने पर हम मैसेज करेंगे।',
+    gu: 'માફ કરશો, આ સમય હમણાં જ કોઈએ લઈ લીધો. તમે વેઇટલિસ્ટ પર છો, બીજો સમય ખાલી થશે તો અમે મેસેજ કરીશું.',
+  },
+  waitlistSkipped: {
+    en: 'Okay. You are still on the waitlist and we will message you if another time opens up.',
+    hi: 'ठीक है। आप वेटलिस्ट पर हैं, दूसरा समय खाली होने पर हम मैसेज करेंगे।',
+    gu: 'સારું. તમે વેઇટલિસ્ટ પર છો, બીજો સમય ખાલી થશે તો અમે મેસેજ કરીશું.',
+  },
+  waitlistLeft: {
+    en: 'You are off the waitlist. Message us any time to book.',
+    hi: 'आपको वेटलिस्ट से हटा दिया गया है। बुक करने के लिए कभी भी मैसेज करें।',
+    gu: 'તમને વેઇટલિસ્ટમાંથી કાઢી નાખ્યા છે. બુક કરવા ગમે ત્યારે મેસેજ કરો.',
+  },
+  waitlistClosed: {
+    en: 'This offer is no longer open. Message us if you would like to book.',
+    hi: 'यह ऑफ़र अब खुला नहीं है। बुक करने के लिए मैसेज करें।',
+    gu: 'આ ઑફર હવે ખુલ્લી નથી. બુક કરવા મેસેજ કરો.',
   },
   stopped: {
     en: 'You will no longer get automatic reminders from this clinic. Reply START to turn them back on.',
