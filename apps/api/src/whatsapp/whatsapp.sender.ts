@@ -6,7 +6,13 @@ export interface Choice { id: string; title: string; description?: string }
 export type Outgoing =
   | { kind: 'text'; text: string }
   | { kind: 'interactive'; text: string; choices: Choice[]; listButton?: string }
-  | { kind: 'document'; url: string; filename: string; caption?: string };
+  | { kind: 'document'; url: string; filename: string; caption?: string }
+  /**
+   * Pre-approved WhatsApp template, needed to message a patient outside the 24-hour window
+   * (reminders). `text` is our rendering of the template for the inbox and simulator;
+   * `params` fill the template body; each choice becomes a quick-reply button.
+   */
+  | { kind: 'template'; name: string; language: string; params: string[]; text: string; choices: Choice[] };
 
 /**
  * Sends messages through Meta's WhatsApp Cloud API. In simulator mode nothing leaves the
@@ -40,6 +46,21 @@ export function toCloudPayload(msg: Outgoing): Record<string, unknown> {
   if (msg.kind === 'text') return { type: 'text', text: { body: msg.text, preview_url: false } };
   if (msg.kind === 'document') {
     return { type: 'document', document: { link: msg.url, filename: msg.filename, caption: msg.caption } };
+  }
+  if (msg.kind === 'template') {
+    return {
+      type: 'template',
+      template: {
+        name: msg.name,
+        language: { code: msg.language },
+        components: [
+          { type: 'body', parameters: msg.params.map((text) => ({ type: 'text', text })) },
+          ...msg.choices.map((c, i) => ({
+            type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: c.id }],
+          })),
+        ],
+      },
+    };
   }
   if (msg.choices.length <= 3) {
     return {

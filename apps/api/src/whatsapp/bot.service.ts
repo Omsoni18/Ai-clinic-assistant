@@ -5,12 +5,13 @@ import { SttService } from '../ai/stt.service';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
 import { PrismaService, type Tx } from '../db/prisma.service';
-import { AppointmentSource, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
+import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
 import type { Message } from '../../generated/prisma/client';
 import { ConsultationsLinks } from './consultations-links';
 import { MessagingService } from './messaging.service';
 import { detectSafety, emergencyReply, handoffReply, selfHarmReply, voiceNoteReply } from './safety';
 import type { Choice } from './whatsapp.sender';
+import { dayLabel, lang, REPLY, timeLabel } from '../reminders/reminder-texts';
 
 export interface Inbound {
   clinicId: string;
@@ -53,6 +54,9 @@ How to work:
   link if the clinic has them.
 - Today's date and the clinic details are in the context below. Interpret "kal" as tomorrow and
   "parso" as the day after tomorrow. Times are Indian Standard Time.
+- Reminder buttons: "rem:resched:<appointment id>" means the patient wants a new time for that
+  appointment (offer days and slots, then reschedule it); "rem:book:<prescription id>" means they
+  want to book the follow-up the doctor asked for (same doctor).
 - If you cannot understand or cannot do what is asked, call cannot_help. If the patient asks for a
   person, or the request needs staff (billing disputes, reports, complaints), call handoff_to_staff.`;
 
@@ -180,8 +184,15 @@ export class BotService {
       await this.handoff(m.clinicId, conv.id, safety === 'emergency' ? `EMERGENCY: "${text.slice(0, 120)}"` : `URGENT (self-harm words): "${text.slice(0, 120)}"`);
       return;
     }
+    // STOP / START and the one-tap reminder buttons work the same in every mode, without AI.
+    if (await this.handleOptOut(m, text)) return;
+    const reminderAction = m.choice?.id.match(/^rem:(confirm|cancel|resched|book):([0-9a-f-]{36})$/);
+    if (reminderAction && (reminderAction[1] === 'confirm' || reminderAction[1] === 'cancel')) {
+      await this.handleReminderTap(m, reminderAction[1], reminderAction[2]);
+      return;
+    }
     if (conv.mode === ConversationMode.HUMAN) {
-      await this.flag(m.clinicId, conv.id, 'New message');
+      await this.flag(m.clinicId, conv.id, reminderAction ? 'Patient wants a new time (from a reminder)' : 'New message');
       return;
     }
     if (safety === 'human') {
@@ -190,12 +201,13 @@ export class BotService {
       return;
     }
 
+    // "Change time" and "Book a time" go to the assistant, which has the booking tools.
     try {
       await this.runAgent(m, conv.id);
     } catch (e) {
       this.log.error(`Bot failed for conversation ${conv.id}: ${(e as Error).message}`);
       await this.messaging.sendText(m.clinicId, m.waId, handoffReply(text), MessageAuthor.SYSTEM).catch(() => undefined);
-      await this.handoff(m.clinicId, conv.id, 'The assistant hit an error');
+      await this.handoff(m.clinicId, conv.id, reminderAction ? 'Patient wants a new time (from a reminder)' : 'The assistant hit an error');
     }
   }
 
@@ -436,6 +448,49 @@ export class BotService {
     return turns;
   }
 
+  /** STOP turns automatic reminders off for every patient on this number; START turns them on. */
+  private async handleOptOut(m: Inbound, text: string): Promise<boolean> {
+    const word = text.trim().toUpperCase();
+    const stop = ['STOP', 'UNSUBSCRIBE'].includes(word);
+    const start = word === 'START';
+    if (!stop && !start) return false;
+    const l = await this.db.tenant(m.clinicId, async (tx) => {
+      const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId } });
+      for (const p of patients) {
+        await tx.patient.update({ where: { id: p.id }, data: { remindersOptOut: stop, ...(stop ? { promoOptIn: false } : {}) } });
+        if (stop) {
+          await tx.consent.updateMany({
+            where: { clinicId: m.clinicId, patientId: p.id, purpose: { in: ['whatsapp_reminders', 'promotions'] }, withdrawnAt: null },
+            data: { withdrawnAt: new Date() },
+          });
+        } else {
+          await tx.consent.create({ data: { clinicId: m.clinicId, patientId: p.id, purpose: 'whatsapp_reminders', scope: 'WhatsApp: replied START' } });
+        }
+      }
+      return lang(patients[0]?.language);
+    });
+    await this.messaging.sendText(m.clinicId, m.waId, stop ? REPLY.stopped[l] : REPLY.started[l], MessageAuthor.SYSTEM);
+    return true;
+  }
+
+  /** "Confirm" or "Cancel" tapped on an appointment reminder. */
+  private async handleReminderTap(m: Inbound, action: 'confirm' | 'cancel', appointmentId: string) {
+    const reply = await this.db.tenant(m.clinicId, async (tx) => {
+      const appt = await tx.appointment.findFirst({ where: { id: appointmentId, clinicId: m.clinicId }, include: { patient: true } });
+      // Only the patient's own number can act on an appointment.
+      if (!appt || appt.patient.mobile !== m.waId) return null;
+      const l = lang(appt.patient.language);
+      if (appt.status !== AppointmentStatus.BOOKED || appt.startsAt < new Date()) return REPLY.notActive[l];
+      if (action === 'confirm') {
+        await tx.appointment.update({ where: { id: appt.id }, data: { confirmedAt: new Date() } });
+        return REPLY.confirmed[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l));
+      }
+      await this.appts.setStatus(tx, m.clinicId, appt.id, AppointmentStatus.CANCELLED);
+      return REPLY.cancelled[l];
+    });
+    if (reply) await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
+  }
+
   private async handoff(clinicId: string, conversationId: string, reason: string) {
     await this.db.tenant(clinicId, (tx) =>
       tx.conversation.update({ where: { id: conversationId }, data: { mode: ConversationMode.HUMAN, alert: reason, failedAttempts: 0 } }),
@@ -456,7 +511,7 @@ export class BotService {
 function render(m: Message): string {
   const p = m.payload as { choice?: { id: string; title: string }; choices?: Choice[]; filename?: string } | null;
   if (m.direction === MessageDirection.IN && p?.choice) return `[Tapped "${p.choice.title}" (id ${p.choice.id})]`;
-  if (m.kind === 'interactive' && p?.choices) return `${m.content}\n[Options shown: ${p.choices.map((c) => `${c.title} (id ${c.id})`).join(' | ')}]`;
+  if ((m.kind === 'interactive' || m.kind === 'template') && p?.choices) return `${m.content}\n[Options shown: ${p.choices.map((c) => `${c.title} (id ${c.id})`).join(' | ')}]`;
   if (m.kind === 'document') return `[Sent document: ${p?.filename ?? m.content}]`;
   if (m.author === MessageAuthor.STAFF) return `[Clinic staff] ${m.content}`;
   return m.content;

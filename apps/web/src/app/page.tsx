@@ -8,7 +8,7 @@ import { can, useSession } from '@/lib/session';
 import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
 
 interface Appt {
-  id: string; token: number; status: string; source: string; startsAt: string;
+  id: string; token: number; status: string; source: string; startsAt: string; confirmedAt: string | null;
   patient: { id: string; name: string; mobile: string; ageYears: number | null; gender: string | null };
   doctor: { id: string; name: string };
   visit: { id: string; prescription: { id: string; status: string } | null } | null;
@@ -103,7 +103,8 @@ export default function TodayPage() {
                     </div>
                   </td>
                   <td className="px-4 py-3 text-slate-600 max-md:col-start-2 max-md:row-start-3 max-md:p-0 max-md:text-xs">{a.doctor.name}</td>
-                  <td className="px-4 py-3 max-md:col-start-3 max-md:row-start-1 max-md:p-0"><span className={`badge ${STATUS_STYLE[a.status]}`}>{STATUS_LABEL[a.status]}</span></td>
+                  <td className="px-4 py-3 max-md:col-start-3 max-md:row-start-1 max-md:p-0"><span className={`badge ${STATUS_STYLE[a.status]}`}>{STATUS_LABEL[a.status]}</span>
+                    {a.confirmedAt && a.status === 'BOOKED' && <span className="badge ml-1 bg-emerald-50 text-emerald-700" title="Patient confirmed on WhatsApp">✓ Confirmed</span>}</td>
                   <td className="px-4 py-3 max-md:col-span-2 max-md:col-start-2 max-md:p-0 max-md:pt-1 max-md:empty:hidden">
                     <div className="flex flex-wrap justify-end gap-1.5 max-md:justify-start">
                       {a.status === 'BOOKED' && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (

@@ -86,6 +86,7 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Sign-out after inactivity (default 240 minutes) and maximum session length (default 12 hours) |
 | `OTP_DEV_MODE` | Shows OTP in the response. Ignored when `NODE_ENV=production` |
 | `ANTHROPIC_API_KEY`, `CLAUDE_MODEL` | Claude access and model |
+| `REMINDERS_ENABLED` | Set to `false` to stop the reminder scheduler on this instance (on by default) |
 | `STT_PROVIDER` | `none` for now |
 | `WHATSAPP_MODE` | `simulator` or `cloud` |
 | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_GRAPH_VERSION` | WhatsApp Cloud API |
@@ -97,7 +98,21 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 3. In the clinic's settings set the WhatsApp number and the phone number ID (the bot finds the clinic by phone number ID).
 4. Point the webhook at `{API_PUBLIC_URL}/whatsapp/webhook` with your verify token and subscribe to `messages`.
 
-Incoming webhooks are checked against `X-Hub-Signature-256`. Messages outside WhatsApp's 24-hour window need approved templates, which come with reminders in milestone 2.
+Incoming webhooks are checked against `X-Hub-Signature-256`. Messages outside WhatsApp's 24-hour window need approved templates; see Reminder templates below.
+
+### Reminder templates
+
+WhatsApp only lets a business start a conversation (for example a reminder) with a pre-approved template. Register these three templates in Meta's WhatsApp Manager, each in English (`en`), Hindi (`hi`) and Gujarati (`gu`), category **Utility**. The exact wording in all three languages is in `apps/api/src/reminders/reminder-texts.ts`, and it is what the inbox shows.
+
+| Template name | Body variables | Quick-reply buttons |
+|---|---|---|
+| `appointment_reminder` | {{1}} patient first name, {{2}} doctor, {{3}} clinic, {{4}} day, {{5}} time | Confirm, Change time, Cancel |
+| `follow_up_reminder` | {{1}} patient, {{2}} doctor, {{3}} clinic, {{4}} follow-up day | Book a time |
+| `follow_up_missed` | {{1}} patient, {{2}} doctor, {{3}} clinic, {{4}} follow-up day | Book a time |
+
+If you register them under other names, set `WHATSAPP_TEMPLATE_APPOINTMENT_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_REMINDER` and `WHATSAPP_TEMPLATE_FOLLOW_UP_MISSED`. In simulator mode no templates are needed.
+
+When reminders go out: a day before (only for bookings made more than a day ahead), 2 hours before (only for bookings made more than 3 hours ahead), 2 days before a follow-up date the doctor set (unless a visit is already booked), and once after a missed follow-up. Follow-up reminders are sent between 10 am and 8 pm. Patients who reply STOP get none until they reply START. Each clinic can switch each kind off in Settings.
 
 ## Status
 

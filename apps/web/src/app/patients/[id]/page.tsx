@@ -76,6 +76,7 @@ export default function PatientPage() {
               catch (e) { setError((e as Error).message); }
             }} />}
           </section>
+          <Preferences p={p} onChange={load} onError={setError} />
           <section className="card">
             <h2 className="h2 mb-2">Appointments</h2>
             <ul className="space-y-1 text-sm">
@@ -99,5 +100,42 @@ export default function PatientPage() {
         </section>
       </div>
     </Shell>
+  );
+}
+
+const PURPOSE: Record<string, string> = { whatsapp_reminders: 'WhatsApp reminders', promotions: 'Offers and health camps', records: 'Health records' };
+
+/** Reminder and offer preferences, with the consent history behind them. */
+function Preferences({ p, onChange, onError }: { p: any; onChange: () => void; onError: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const set = async (json: Record<string, boolean>) => {
+    setBusy(true);
+    try { await api(`/patients/${p.id}/preferences`, { method: 'PATCH', json }); onChange(); }
+    catch (e) { onError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="card space-y-2">
+      <h2 className="h2">Messages and consent</h2>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" disabled={busy} checked={!p.remindersOptOut} onChange={(e) => set({ remindersOptOut: !e.target.checked })} />
+        Appointment and follow-up reminders on WhatsApp
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" disabled={busy} checked={p.promoOptIn} onChange={(e) => set({ promoOptIn: e.target.checked })} />
+        Offers and health camps (only with the patient&apos;s agreement)
+      </label>
+      <p className="text-xs text-slate-500">Patients can also reply STOP or START on WhatsApp.</p>
+      {p.consents?.length > 0 && (
+        <ul className="border-t border-slate-100 pt-2 text-xs text-slate-500">
+          {p.consents.slice(0, 6).map((c: any) => (
+            <li key={c.id}>
+              {PURPOSE[c.purpose] ?? c.purpose}: given {dateLabel(c.givenAt)}
+              {c.withdrawnAt ? `, withdrawn ${dateLabel(c.withdrawnAt)}` : ''}{c.scope ? ` · ${c.scope}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

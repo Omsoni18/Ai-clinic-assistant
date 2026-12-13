@@ -2,7 +2,7 @@
 
 Living document, updated at the end of every development cycle. Statuses: NOT STARTED, IN PROGRESS, IMPLEMENTED, TESTING, VERIFIED, BLOCKED. VERIFIED means covered by passing automated tests and checked in a browser. IMPLEMENTED means code exists but is not yet fully tested.
 
-Last updated: cycle 2 (2026-12-13).
+Last updated: cycle 3 (2026-12-13).
 
 ## Summary
 
@@ -10,10 +10,10 @@ Last updated: cycle 2 (2026-12-13).
 |---|---|---|
 | 1. Clinic setup and administration | IN PROGRESS | Profile, branches, doctors, timings, holidays, fees, staff and roles are done. Missing: subscription plans, staff invitation messages, branch selection in the UI. |
 | 2. Appointments and queue | IN PROGRESS | Slots, booking, walk-ins, tokens, statuses, reschedule, cancel, no-show and live refresh are done. Missing: waitlist, week calendar view. |
-| 3. WhatsApp AI receptionist | IN PROGRESS | Booking, cancel, reschedule, queue position, FAQ, prescription resend, safety and handoff are done. Missing: voice notes (needs STT), payment links (needs Module 7), opt-in and preferences, message templates. |
+| 3. WhatsApp AI receptionist | IN PROGRESS | Booking, cancel, reschedule, queue position, FAQ, prescription resend, safety and handoff, opt-out and templates are done. Missing: voice notes (needs STT), payment links (needs Module 7). |
 | 4. Patient records | IN PROGRESS | Profiles, family, visits, vitals, allergies, conditions, prescriptions, search, audit are done. Missing: report and image uploads, consent screen for staff, data export. |
 | 5. AI voice prescriptions | IN PROGRESS | Draft from dictation, drug matching, warnings, edit, sign, PDF, QR, WhatsApp delivery are done. Missing: speech-to-text provider, Hindi and Gujarati fonts in the PDF, licensed drug database. |
-| 6. Reminders and follow-ups | NOT STARTED | Needs a job queue (Redis and BullMQ) and approved WhatsApp templates. |
+| 6. Reminders and follow-ups | IN PROGRESS | Appointment reminders (day before, 2 hours before), one-tap confirm, change time and cancel, follow-up and missed follow-up reminders, STOP/START, per-patient preferences with consent records, per-clinic settings, reminders log: VERIFIED in simulator mode. Real WhatsApp needs approved templates (BLOCKED on Meta account). Chronic-care and vaccination reminders: NOT STARTED (optional; not relevant to dental launch). |
 | 7. Billing and payments | NOT STARTED | Needs a Razorpay or Cashfree account for live payments; invoices, cash and card records can be built first. |
 
 ## Gap report
@@ -31,7 +31,7 @@ Last updated: cycle 2 (2026-12-13).
 
 | # | Issue | Status |
 |---|---|---|
-| H1 | Reminders and follow-ups (Module 6): no job queue, no templates, no reminders. | NOT STARTED |
+| H1 | Reminders and follow-ups (Module 6). | VERIFIED (cycle 3) in simulator mode; real sending needs approved templates. |
 | H2 | Billing and payments (Module 7): no invoices, UPI links, payment records or webhook verification. | NOT STARTED |
 | H3 | Hindi and Gujarati screens and PDFs. The spec requires all three languages at launch. | NOT STARTED |
 | H4 | Mobile layout: below tablet width the main navigation is hidden and the queue table overflows, so the app is not usable on a phone. | VERIFIED (cycle 2): checked at 390px, 800px and 1280px. |
@@ -39,13 +39,19 @@ Last updated: cycle 2 (2026-12-13).
 | H6 | Files (prescription PDFs) are stored unencrypted on the server's disk. Spec requires encrypted storage in an Indian region. | NOT STARTED: needs an S3-compatible bucket in Mumbai or similar. |
 | H7 | Patient portal and platform admin roles from the spec do not exist yet. Patients use WhatsApp only. | NOT STARTED |
 
+### Critical found in cycle 3
+
+| # | Issue | Status |
+|---|---|---|
+| C5 | Editing a patient (for example only the name) silently reset their allergies and chronic conditions to empty and their language to Hindi, because the edit form's validation filled in defaults. Patient-safety issue. | VERIFIED (cycle 3): edits only change the fields sent; regression test added. |
+
 ### Medium
 
 | # | Issue | Status |
 |---|---|---|
 | M1 | Waitlist for full days. | NOT STARTED |
 | M2 | Report and image uploads on the patient record. | NOT STARTED |
-| M3 | Consent and communication preferences screen (opt-in, opt-out, promotional). Consent is recorded by the bot only. | NOT STARTED |
+| M3 | Consent and communication preferences (opt-in, opt-out, promotional). | VERIFIED (cycle 3): patient page, STOP/START, consent history. |
 | M4 | Data export and deletion workflow for a patient (DPDP). | NOT STARTED |
 | M5 | Backup and restore procedure: not documented or tested. | NOT STARTED |
 | M6 | Subscription and plan management. | NOT STARTED |
@@ -90,3 +96,12 @@ Last updated: cycle 2 (2026-12-13).
 - Tests: `tsc` and `next build` pass; every screen loaded with no page errors at all three widths; desktop layout unchanged. API tests unaffected (38 pass).
 - Corrected: M7 (live queue) already worked.
 - Next: H1 reminders and follow-ups.
+
+### Cycle 3: reminders and follow-ups (Module 6)
+
+- Built: a reminder scheduler (runs every minute inside the API, no extra service; each reminder is written before sending and unique keys stop duplicates across instances), WhatsApp template messages with quick-reply buttons, one-tap Confirm and Cancel handled without AI, Change time and Book handed to the AI receptionist (or to staff if AI is unavailable), STOP/START, patient preferences with consent history, clinic reminder settings, a Reminders page, and a "Confirmed" badge on the queue.
+- Design choice: the spec suggests Redis and BullMQ. A database-backed scheduler covers reminders at the target scale without another service to run; a queue can be added later if needed.
+- Found and fixed: C5 (editing a patient wiped allergies).
+- Tests: 47 API tests pass (9 new: 24-hour and 2-hour rules, late bookings, walk-ins, opt-outs, clinic settings, one-tap confirm and cancel only from the patient's number, STOP/START with consent, follow-up due and already-booked, missed follow-up, Cloud API template format, allergies kept on edit, preference consent). Browser check: the live scheduler sent a Hindi reminder for a demo booking; tapping "पक्का करें" in the simulator confirmed it; the queue and Reminders page show "Confirmed"; preferences save with consent history.
+- Not tested: sending through the real WhatsApp Cloud API (needs Meta account and approved templates).
+- Next: Module 7, billing and payments.

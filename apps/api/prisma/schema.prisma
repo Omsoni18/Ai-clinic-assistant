@@ -113,6 +113,8 @@ model Clinic {
   /// Meta Cloud API phone_number_id, used to route incoming webhooks
   whatsappPhoneNumberId String?        @unique @map("whatsapp_phone_number_id")
   faq                   String?
+  /// Which automatic WhatsApp reminders this clinic sends. Missing keys mean "on".
+  reminderSettings      Json?          @map("reminder_settings")
   createdAt             DateTime       @default(now()) @map("created_at")
   branches              Branch[]
   memberships           Membership[]
@@ -127,6 +129,7 @@ model Clinic {
   auditLogs             AuditLog[]
   schedules             DoctorSchedule[]
   holidays              Holiday[]
+  reminders             Reminder[]
 
   @@map("clinics")
 }
@@ -232,12 +235,17 @@ model Patient {
   /// Patients sharing a familyGroupId are one family (e.g. a parent managing children).
   familyGroupId     String?        @map("family_group_id") @db.Uuid
   notes             String?
+  /// Patient asked not to get automatic reminders (appointment and follow-up).
+  remindersOptOut   Boolean        @default(false) @map("reminders_opt_out")
+  /// Patient agreed to offers and health camps. Off unless they opt in.
+  promoOptIn        Boolean        @default(false) @map("promo_opt_in")
   createdAt         DateTime       @default(now()) @map("created_at")
   appointments      Appointment[]
   visits            Visit[]
   prescriptions     Prescription[]
   consents          Consent[]
   conversations     Conversation[]
+  reminders         Reminder[]
 
   @@index([clinicId, mobile])
   @@index([clinicId, name])
@@ -261,9 +269,12 @@ model Appointment {
   status    AppointmentStatus @default(BOOKED)
   source    AppointmentSource
   notes     String?
+  /// Patient tapped "Confirm" on a reminder.
+  confirmedAt DateTime?       @map("confirmed_at")
   createdAt DateTime          @default(now()) @map("created_at")
   updatedAt DateTime          @updatedAt @map("updated_at")
   visit     Visit?
+  reminders Reminder[]
 
   @@unique([doctorId, date, token])
   @@index([clinicId, date])
@@ -306,6 +317,7 @@ model Prescription {
   doctorId     String             @map("doctor_id") @db.Uuid
   doctor       Doctor             @relation(fields: [doctorId], references: [id])
   status       PrescriptionStatus @default(DRAFT)
+  reminders    Reminder[]
   /// Raw dictation transcript the draft was built from
   transcript   String?
   complaints   String?
@@ -421,4 +433,40 @@ model Session {
   @@index([userId])
   @@index([clinicId])
   @@map("sessions")
+}
+
+enum ReminderKind {
+  APPOINTMENT_24H
+  APPOINTMENT_2H
+  FOLLOW_UP
+  FOLLOW_UP_MISSED
+}
+
+enum ReminderStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+/// One automatic WhatsApp reminder. The unique keys make sure each is sent at most once.
+model Reminder {
+  id             String         @id @default(uuid()) @db.Uuid
+  clinicId       String         @map("clinic_id") @db.Uuid
+  clinic         Clinic         @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId      String         @map("patient_id") @db.Uuid
+  patient        Patient        @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  kind           ReminderKind
+  appointmentId  String?        @map("appointment_id") @db.Uuid
+  appointment    Appointment?   @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  prescriptionId String?        @map("prescription_id") @db.Uuid
+  prescription   Prescription?  @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  status         ReminderStatus @default(PENDING)
+  error          String?
+  createdAt      DateTime       @default(now()) @map("created_at")
+  sentAt         DateTime?      @map("sent_at")
+
+  @@unique([kind, appointmentId])
+  @@unique([kind, prescriptionId])
+  @@index([clinicId, createdAt])
+  @@map("reminders")
 }

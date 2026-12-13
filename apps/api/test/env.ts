@@ -12,3 +12,4 @@ process.env.WHATSAPP_MODE = 'simulator';
 process.env.WHATSAPP_APP_SECRET = '';
 process.env.PUBLIC_BASE_URL = 'https://app.example.test';
 process.env.API_PUBLIC_URL = 'https://api.example.test';
+process.env.REMINDERS_ENABLED = 'false';

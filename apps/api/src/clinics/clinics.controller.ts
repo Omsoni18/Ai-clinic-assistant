@@ -4,6 +4,7 @@ import { Auth, type AuthContext, Roles } from '../common/auth';
 import { dateSchema, mobileSchema, parse, timeSchema } from '../common/validate';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { settingsOf } from '../reminders/reminders.service';
 import { Role } from '../../generated/prisma/enums';
 import { dbDate, minutes } from '../common/time';
 
@@ -17,6 +18,12 @@ const clinicPatch = z.object({
   faq: z.string().max(4000),
   whatsappNumber: z.string(),
   whatsappPhoneNumberId: z.string(),
+  reminderSettings: z.object({
+    appointment24h: z.boolean(),
+    appointment2h: z.boolean(),
+    followUp: z.boolean(),
+    followUpMissed: z.boolean(),
+  }).partial(),
 }).partial();
 
 const doctorInput = z.object({
@@ -49,7 +56,8 @@ export class ClinicsController {
   @Get('clinic')
   getClinic(@Auth() auth: AuthContext) {
     return this.db.tenant(auth.clinicId, (tx) =>
-      tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, include: { branches: true } }),
+      tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, include: { branches: true } })
+        .then((c) => ({ ...c, reminderSettings: settingsOf(c.reminderSettings) })),
     );
   }
 
@@ -57,7 +65,13 @@ export class ClinicsController {
   updateClinic(@Auth() auth: AuthContext, @Body() body: unknown) {
     const data = parse(clinicPatch, body);
     if (data.whatsappNumber) data.whatsappNumber = data.whatsappNumber.replace(/\D/g, '');
-    return this.db.tenant(auth.clinicId, (tx) => tx.clinic.update({ where: { id: auth.clinicId }, data }));
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      if (data.reminderSettings) {
+        const current = await tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, select: { reminderSettings: true } });
+        data.reminderSettings = settingsOf({ ...settingsOf(current.reminderSettings), ...data.reminderSettings });
+      }
+      return tx.clinic.update({ where: { id: auth.clinicId }, data });
+    });
   }
 
   @Roles() @Post('clinic/branches')
