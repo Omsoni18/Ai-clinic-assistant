@@ -102,11 +102,11 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 3. In the clinic's settings set the WhatsApp number and the phone number ID (the bot finds the clinic by phone number ID).
 4. Point the webhook at `{API_PUBLIC_URL}/whatsapp/webhook` with your verify token and subscribe to `messages`.
 
-Incoming webhooks are checked against `X-Hub-Signature-256`. Messages outside WhatsApp's 24-hour window need approved templates; see Reminder templates below.
+Incoming webhooks are checked against `X-Hub-Signature-256`. Messages outside WhatsApp's 24-hour window need approved templates; see Message templates below.
 
-### Reminder templates
+### Message templates
 
-WhatsApp only lets a business start a conversation (for example a reminder) with a pre-approved template. Register these four templates in Meta's WhatsApp Manager, each in English (`en`), Hindi (`hi`) and Gujarati (`gu`), category **Utility**. The exact wording in all three languages is in `apps/api/src/reminders/reminder-texts.ts`, and it is what the inbox shows.
+WhatsApp only lets a business start a conversation (for example a reminder) with a pre-approved template. Register these six templates in Meta's WhatsApp Manager, each in English (`en`), Hindi (`hi`) and Gujarati (`gu`), category **Utility**. The exact wording in all three languages is in `apps/api/src/reminders/reminder-texts.ts`, and it is what the inbox shows.
 
 | Template name | Body variables | Quick-reply buttons |
 |---|---|---|
@@ -114,8 +114,10 @@ WhatsApp only lets a business start a conversation (for example a reminder) with
 | `follow_up_reminder` | {{1}} patient, {{2}} doctor, {{3}} clinic, {{4}} follow-up day | Book a time |
 | `follow_up_missed` | {{1}} patient, {{2}} doctor, {{3}} clinic, {{4}} follow-up day | Book a time |
 | `waitlist_offer` | {{1}} patient, {{2}} doctor, {{3}} clinic, {{4}} day, {{5}} time | Book it, Not this time, Leave waitlist |
+| `payment_link` | {{1}} patient, {{2}} clinic, {{3}} bill number, {{4}} amount, {{5}} payment link, {{6}} days the link works | none |
+| `payment_receipt` | {{1}} patient, {{2}} clinic, {{3}} amount, {{4}} bill number | none |
 
-If you register them under other names, set `WHATSAPP_TEMPLATE_APPOINTMENT_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_MISSED` and `WHATSAPP_TEMPLATE_WAITLIST_OFFER`. In simulator mode no templates are needed.
+If you register them under other names, set `WHATSAPP_TEMPLATE_APPOINTMENT_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_MISSED`, `WHATSAPP_TEMPLATE_WAITLIST_OFFER`, `WHATSAPP_TEMPLATE_PAYMENT_LINK` and `WHATSAPP_TEMPLATE_PAYMENT_RECEIPT`. In simulator mode no templates are needed.
 
 When reminders go out: a day before (only for bookings made more than a day ahead), 2 hours before (only for bookings made more than 3 hours ahead), 2 days before a follow-up date the doctor set (unless a visit is already booked), and once after a missed follow-up. Follow-up reminders are sent between 10 am and 8 pm. Patients who reply STOP get none until they reply START. Each clinic can switch each kind off in Settings.
 
@@ -163,7 +165,7 @@ Online payment uses the clinic's own Razorpay account:
 
 A payment link stays "waiting" and is not counted until Razorpay's signed webhook says it was paid; unsigned or wrongly signed calls are refused, and retried deliveries are applied once. The patient gets the link and the receipt on WhatsApp, and the bill page shows a QR code of the link for paying at the desk. Refunds of online payments go through Razorpay and are counted when Razorpay reports them processed. Without keys, the payment link button says online payment is not set up.
 
-In WhatsApp Cloud mode, the link and receipt are ordinary messages, so they only reach patients who messaged the clinic in the last 24 hours; otherwise staff show the QR. A Utility template for payment links is a planned follow-up.
+The link and the receipt go out as the `payment_link` and `payment_receipt` templates in the patient's language, so in Cloud mode they reach patients who have not messaged the clinic recently, once those templates are approved in Meta's WhatsApp Manager (see Message templates).
 
 ## Status
 

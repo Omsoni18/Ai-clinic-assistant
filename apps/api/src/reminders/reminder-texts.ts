@@ -51,6 +51,18 @@ const BODY = {
     hi: 'नमस्ते {1}, {3} में {2} के साथ {4} को {5} बजे का समय खाली हुआ है। क्या आप यह समय लेना चाहेंगे? 30 मिनट में जवाब न मिलने पर यह वेटलिस्ट के अगले व्यक्ति को दिया जाएगा।',
     gu: 'નમસ્તે {1}, {3} માં {2} સાથે {4} ના રોજ {5} વાગ્યાનો સમય ખાલી થયો છે. શું તમે આ સમય લેવા માંગો છો? 30 મિનિટમાં જવાબ ન મળે તો તે વેઇટલિસ્ટની આગલી વ્યક્તિને અપાશે.',
   },
+  payment_link: {
+    // {1} patient, {2} clinic, {3} bill number, {4} amount, {5} link, {6} days the link works
+    en: 'Hello {1}, your bill {3} from {2} is {4}. Pay by UPI or card here: {5} The link works for {6} days.',
+    hi: 'नमस्ते {1}, {2} का आपका बिल {3} {4} का है। UPI या कार्ड से यहाँ भुगतान करें: {5} यह लिंक {6} दिन तक चलेगा।',
+    gu: 'નમસ્તે {1}, {2} નું તમારું બિલ {3} {4} નું છે. UPI અથવા કાર્ડથી અહીં ચુકવણી કરો: {5} આ લિંક {6} દિવસ ચાલશે.',
+  },
+  payment_receipt: {
+    // {1} patient, {2} clinic, {3} amount, {4} bill number
+    en: 'Hello {1}, {2} has received {3} for bill {4}. Thank you.',
+    hi: 'नमस्ते {1}, {2} को बिल {4} के लिए {3} मिल गए हैं। धन्यवाद।',
+    gu: 'નમસ્તે {1}, {2} ને બિલ {4} માટે {3} મળી ગયા છે. આભાર.',
+  },
 } as const;
 
 export type TemplateName = keyof typeof BODY;
@@ -72,6 +84,22 @@ export function waitlistButtons(offerId: string, l: Lang): Choice[] {
 
 export function render(name: TemplateName, l: Lang, params: string[]) {
   return fill(BODY[name][l], params);
+}
+
+/**
+ * A message as an approved WhatsApp template, so it reaches the patient even outside the
+ * 24-hour window. Set WHATSAPP_TEMPLATE_<NAME> if it is registered under another name.
+ */
+export function templateMessage(name: TemplateName, l: Lang, params: string[], choices: Choice[] = []) {
+  return {
+    kind: 'template' as const,
+    name: process.env[`WHATSAPP_TEMPLATE_${name.toUpperCase()}`] || name,
+    language: TEMPLATE_LANG[l],
+    // WhatsApp rejects template variables with new lines, tabs or more than four spaces in a row.
+    params: params.map((p) => p.replace(/[\n\t]+/g, ' ').replace(/ {4,}/g, '   ')),
+    text: render(name, l, params),
+    choices,
+  };
 }
 
 export function appointmentButtons(appointmentId: string, l: Lang): Choice[] {

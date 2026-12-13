@@ -58,7 +58,7 @@ Last updated: cycle 4 (2026-12-13).
 | M7 | Live queue refresh. | VERIFIED: already refreshes every 20 seconds (cycle 1 report was wrong). |
 | M8 | Today's queue is not available offline. | NOT STARTED |
 | M9 | Security headers on the API (HSTS, no sniffing, no framing). | VERIFIED (cycle 1) |
-| M11 | Payment link and receipt messages are free-form WhatsApp text, so in Cloud mode they only reach patients who wrote in the last 24 hours. Needs a Utility template. | NOT STARTED (staff can show the QR meanwhile) |
+| M11 | Payment link and receipt messages are free-form WhatsApp text, so in Cloud mode they only reach patients who wrote in the last 24 hours. Needs a Utility template. | VERIFIED (cycle 12) in tests and simulator. Real delivery needs the two templates approved in Meta's WhatsApp Manager. |
 | M12 | Treatment packages (multi-sitting plans billed together) and a GST summary export for the accountant. | NOT STARTED |
 | M10 | Device list shows the web server's address, not the user's, when requests come through the web app's `/api` proxy. | NOT STARTED |
 
@@ -172,4 +172,12 @@ Last updated: cycle 4 (2026-12-13).
 - Tests: 107 API tests pass (11 new): prices, periods, financial year, status changes; new-clinic trial; owner only; doctor and branch limits (refused doctor creates no login, deactivating frees a place, reactivating is checked, admin cannot downgrade below usage); admin only; payments chain periods and number invoices across clinics; GST split by state; other clinics get 404; payments are immutable. Browser check: admin set the demo trial to have ended, the owner saw the warning banner and "Payment due", admin recorded a UPI payment, the banner went away and the owner opened the printed tax invoice; a receptionist was refused the plan page. No page errors.
 - Not done: online checkout for plans (needs the platform's own Razorpay account and webhook), WhatsApp fair-use message limits per plan, and the Pro plan's extra features (ABDM, teleconsultation).
 - Next: M11 WhatsApp Utility templates for payment links and receipts.
+
+### Cycle 12: payment messages as WhatsApp templates (M11)
+
+- Built: the payment link and the payment receipt now go out as the Utility templates `payment_link` and `payment_receipt`, in the patient's language (English, Hindi or Gujarati), like reminders and waitlist offers. They reach patients outside WhatsApp's 24-hour window once the templates are approved. All template messages now go through one builder that also removes new lines and long runs of spaces from variables, which WhatsApp rejects. The README lists the two new templates and their variables.
+- Tests: 109 API tests pass (2 new, 1 updated): the link and receipt are stored as templates with the right name, language and variables, the Cloud API body is correct, renamed templates are honoured, bad variables are cleaned.
+- Not checked: real delivery through Meta, because the templates are not registered and this environment cannot reach Meta or Razorpay. The simulator path is covered by the tests (the gateway is mocked).
+- Needs from you: register `payment_link` and `payment_receipt` (category Utility, en/hi/gu) in WhatsApp Manager with the wording in `apps/api/src/reminders/reminder-texts.ts`.
+- Next: M10 real client address behind the web proxy, then M12 treatment packages and GST export.
 

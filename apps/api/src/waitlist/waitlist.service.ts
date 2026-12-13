@@ -5,7 +5,7 @@ import { AppointmentsService } from '../appointments/appointments.service';
 import { dbDate, fromDbDate, istDate } from '../common/time';
 import { MessagingService } from '../whatsapp/messaging.service';
 import { AppointmentSource, MessageAuthor, WaitlistOfferStatus, WaitlistStatus } from '../../generated/prisma/enums';
-import { dayLabel, lang, render, REPLY, TEMPLATE_LANG, timeLabel, waitlistButtons } from '../reminders/reminder-texts';
+import { dayLabel, lang, REPLY, templateMessage, timeLabel, waitlistButtons } from '../reminders/reminder-texts';
 
 const MINUTE = 60_000;
 /** How long a patient has to answer an offer before it goes to the next person. */
@@ -224,14 +224,7 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
       await this.messaging.send(
         o.clinicId,
         o.patient.mobile,
-        {
-          kind: 'template',
-          name: process.env.WHATSAPP_TEMPLATE_WAITLIST_OFFER || 'waitlist_offer',
-          language: TEMPLATE_LANG[l],
-          params,
-          text: render('waitlist_offer', l, params),
-          choices: waitlistButtons(o.offerId, l),
-        },
+        templateMessage('waitlist_offer', l, params, waitlistButtons(o.offerId, l)),
         MessageAuthor.SYSTEM,
         o.patient.id,
       );

@@ -169,6 +169,9 @@ describe('billing and payments', () => {
     expect(got).toMatchObject({ paidPaise: 0, status: 'ISSUED' });
     const out = await outbox(c.patients[0].mobile);
     expect(out.at(-1).content).toContain(link.url);
+    // Sent as the approved payment_link template, so it also reaches patients outside the 24-hour window.
+    expect(out.at(-1)).toMatchObject({ kind: 'template', author: 'SYSTEM' });
+    expect(out.at(-1).payload).toMatchObject({ name: 'payment_link', language: 'hi', params: ['Amit', c.clinic.name, inv.number, '₹4,500', link.url, '7'] });
 
     const linkId = `plink_${linkNo}`;
     await webhook(linkPaid(linkId, 450000), { secret: 'wrong-secret' }).expect(403);
@@ -185,7 +188,9 @@ describe('billing and payments', () => {
 
     await new Promise((r) => setTimeout(r, 200)); // receipt is sent after the webhook answers
     const after = await outbox(c.patients[0].mobile);
-    expect(after.at(-1).content).toMatch(/received ₹4,500 for bill INV\//);
+    expect(after.at(-1)).toMatchObject({ kind: 'template', author: 'SYSTEM' });
+    expect(after.at(-1).payload).toMatchObject({ name: 'payment_receipt', language: 'hi', params: ['Amit', c.clinic.name, '₹4,500', inv.number] });
+    expect(after.at(-1).content).toBe(`नमस्ते Amit, ${c.clinic.name} को बिल ${inv.number} के लिए ₹4,500 मिल गए हैं। धन्यवाद।`);
   });
 
   it('refunds: staff record cash refunds, gateway refunds wait for Razorpay', async () => {

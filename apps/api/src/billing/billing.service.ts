@@ -11,7 +11,8 @@ import { parse } from '../common/validate';
 import { addDays, istDate, istDateTime } from '../common/time';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { MessagingService } from '../whatsapp/messaging.service';
-import { InvoiceStatus, PaymentMethod, PaymentStatus, RefundStatus } from '../../generated/prisma/enums';
+import { InvoiceStatus, MessageAuthor, PaymentMethod, PaymentStatus, RefundStatus } from '../../generated/prisma/enums';
+import { lang, templateMessage } from '../reminders/reminder-texts';
 import { RazorpayClient, type RazorpayCreds } from './razorpay.client';
 
 /** GST slabs in force since 22 Sep 2025. Most clinical care is exempt (0%). */
@@ -218,7 +219,7 @@ export class BillingService {
       if (inv.status === InvoiceStatus.CANCELLED) throw new BadRequestException('This invoice is cancelled.');
       const due = inv.totalPaise - inv.receivedPaise;
       if (due <= 0) throw new BadRequestException('Nothing is due on this invoice.');
-      const patient = await tx.patient.findUniqueOrThrow({ where: { id: inv.patientId }, select: { name: true, mobile: true } });
+      const patient = await tx.patient.findUniqueOrThrow({ where: { id: inv.patientId }, select: { id: true, name: true, mobile: true, language: true } });
       const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { name: true } });
       const pending = await tx.payment.findMany({ where: { invoiceId, status: PaymentStatus.PENDING, method: PaymentMethod.UPI_LINK } });
       const reusable = pending.find((p) => p.amountPaise === due && p.linkUrl && p.createdAt.getTime() > Date.now() - (LINK_DAYS - 1) * 86_400_000);
@@ -259,9 +260,11 @@ export class BillingService {
     let sent = false;
     if (opts.send) {
       try {
-        await this.messaging.sendText(
+        const l = lang(prep.patient.language);
+        await this.messaging.send(
           clinicId, prep.patient.mobile,
-          `${prep.clinic.name}: bill ${prep.inv.number} for ${rupees(prep.payment.amountPaise)}.\nPay by UPI or card here: ${url}\nThe link works for ${LINK_DAYS} days.`,
+          templateMessage('payment_link', l, [firstName(prep.patient.name), prep.clinic.name, prep.inv.number, rupees(prep.payment.amountPaise), url!, String(LINK_DAYS)]),
+          MessageAuthor.SYSTEM, prep.patient.id,
         );
         sent = true;
       } catch (e) {
@@ -354,7 +357,7 @@ export class BillingService {
     if ('receipt' in receipt && receipt.receipt) {
       const r = receipt.receipt;
       this.messaging
-        .sendText(clinicId, r.mobile, `${r.clinic}: received ${rupees(r.amountPaise)} for bill ${r.number}. Thank you.`)
+        .send(clinicId, r.mobile, templateMessage('payment_receipt', lang(r.language), [firstName(r.name), r.clinic, rupees(r.amountPaise), r.number]), MessageAuthor.SYSTEM, r.patientId)
         .catch((e) => this.log.warn(`Receipt WhatsApp failed: ${(e as Error).message}`));
     }
     return { ok: true };
@@ -382,9 +385,15 @@ export class BillingService {
           paymentId: p.id, gatewayPaymentId: pay.id, amountPaise: pay.amount, expectedPaise: p.amountPaise, wasWithdrawn: p.status !== PaymentStatus.PENDING,
         });
         const full = await tx.invoice.findUniqueOrThrow({
-          where: { id: inv.id }, select: { number: true, patient: { select: { mobile: true } }, clinic: { select: { name: true } } },
+          where: { id: inv.id }, select: { number: true, patient: { select: { id: true, name: true, mobile: true, language: true } }, clinic: { select: { name: true } } },
         });
-        return { applied: true, receipt: { mobile: full.patient.mobile, clinic: full.clinic.name, number: full.number, amountPaise: pay.amount } };
+        return {
+          applied: true,
+          receipt: {
+            mobile: full.patient.mobile, name: full.patient.name, language: full.patient.language, patientId: full.patient.id,
+            clinic: full.clinic.name, number: full.number, amountPaise: pay.amount,
+          },
+        };
       }
       case 'payment_link.expired':
       case 'payment_link.cancelled': {
@@ -565,3 +574,5 @@ export class BillingService {
     }
   }
 }
+
+const firstName = (name: string) => name.trim().split(/\s+/)[0];
