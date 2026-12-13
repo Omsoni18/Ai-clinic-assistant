@@ -1,0 +1,140 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { addDays, api, dateLabel, openPdf, timeIST, todayIST } from '@/lib/api';
+import { can, useSession } from '@/lib/session';
+import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
+
+interface Appt {
+  id: string; token: number; status: string; source: string; startsAt: string;
+  patient: { id: string; name: string; mobile: string; ageYears: number | null; gender: string | null };
+  doctor: { id: string; name: string };
+  visit: { id: string; prescription: { id: string; status: string } | null } | null;
+}
+
+export default function TodayPage() {
+  const { session } = useSession();
+  const router = useRouter();
+  const [date, setDate] = useState(todayIST());
+  const [doctors, setDoctors] = useState<{ id: string; name: string }[]>([]);
+  const [doctorId, setDoctorId] = useState('');
+  const [rows, setRows] = useState<Appt[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const role = session?.role;
+
+  useEffect(() => {
+    if (role === 'ACCOUNTANT') return;
+    api('/doctors').then((d) => {
+      setDoctors(d);
+      // Doctors see their own queue by default
+      if (session?.doctorId && role === 'DOCTOR') setDoctorId(session.doctorId);
+    }).catch((e) => setError(e.message));
+  }, [session?.doctorId, role]);
+
+  const load = useCallback(() => {
+    const q = new URLSearchParams({ date, ...(doctorId ? { doctorId } : {}) });
+    api(`/appointments/queue?${q}`).then(setRows).catch((e) => setError(e.message));
+  }, [date, doctorId]);
+
+  useEffect(() => {
+    if (role === 'ACCOUNTANT') return;
+    load();
+    const t = setInterval(load, 20000);
+    return () => clearInterval(t);
+  }, [load, role]);
+
+  const setStatus = async (id: string, status: string) => {
+    setError(null);
+    try { await api(`/appointments/${id}/status`, { method: 'PATCH', json: { status } }); load(); }
+    catch (e) { setError((e as Error).message); }
+  };
+
+  const live = rows.filter((r) => r.status !== 'CANCELLED');
+  const counts = {
+    total: live.length,
+    waiting: live.filter((r) => r.status === 'CHECKED_IN').length,
+    done: live.filter((r) => r.status === 'DONE').length,
+    noShow: live.filter((r) => r.status === 'NO_SHOW').length,
+  };
+
+  if (role === 'ACCOUNTANT') {
+    return <Shell><div className="card text-sm text-slate-600">Invoices, collections and GST reports arrive with billing in the next milestone.</div></Shell>;
+  }
+
+  return (
+    <Shell>
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="h1">{date === todayIST() ? 'Today' : dateLabel(date)}</h1>
+          <p className="text-sm text-slate-500">{counts.total} patients · {counts.waiting} waiting · {counts.done} done · {counts.noShow} no-show</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn-secondary" onClick={() => setDate(addDays(date, -1))}>‹</button>
+          <input type="date" className="input w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
+          <button className="btn-secondary" onClick={() => setDate(addDays(date, 1))}>›</button>
+          <select className="input w-auto" value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
+            <option value="">All doctors</option>
+            {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+          {can(role, 'RECEPTIONIST', 'DOCTOR') && <Link href="/book" className="btn-primary">+ Book / walk-in</Link>}
+        </div>
+      </div>
+      <ErrorNote error={error} />
+      <div className="card mt-3 overflow-hidden p-0">
+        {rows.length === 0 ? (
+          <p className="p-8 text-center text-sm text-slate-500">No appointments for this day.</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <tr><th className="px-4 py-2">Token</th><th className="px-4 py-2">Time</th><th className="px-4 py-2">Patient</th><th className="px-4 py-2">Doctor</th><th className="px-4 py-2">Status</th><th className="px-4 py-2 text-right">Actions</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id} className="border-t border-slate-100">
+                  <td className="px-4 py-3 text-lg font-semibold tabular-nums">{a.token}</td>
+                  <td className="px-4 py-3 tabular-nums text-slate-600">{a.source === 'WALK_IN' ? 'Walk-in' : timeIST(a.startsAt)}</td>
+                  <td className="px-4 py-3">
+                    <Link href={`/patients/${a.patient.id}`} className="font-medium hover:underline">{a.patient.name}</Link>
+                    <div className="text-xs text-slate-500">
+                      {[a.patient.ageYears != null ? `${a.patient.ageYears}y` : null, a.patient.gender, `+${a.patient.mobile}`].filter(Boolean).join(' · ')}
+                      {a.source === 'WHATSAPP' && <span className="badge ml-2 bg-emerald-50 text-emerald-700">WhatsApp</span>}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">{a.doctor.name}</td>
+                  <td className="px-4 py-3"><span className={`badge ${STATUS_STYLE[a.status]}`}>{STATUS_LABEL[a.status]}</span></td>
+                  <td className="px-4 py-3">
+                    <div className="flex justify-end gap-1.5">
+                      {a.status === 'BOOKED' && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (
+                        <>
+                          <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>Check in</button>
+                          <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'NO_SHOW')}>No-show</button>
+                          <button className="btn-danger btn-sm" onClick={() => setStatus(a.id, 'CANCELLED')}>Cancel</button>
+                        </>
+                      )}
+                      {a.status === 'NO_SHOW' && <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>Arrived</button>}
+                      {['CHECKED_IN', 'IN_CONSULTATION', 'BOOKED'].includes(a.status) && role === 'NURSE' && (
+                        <button className="btn-secondary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>Vitals</button>
+                      )}
+                      {['CHECKED_IN', 'IN_CONSULTATION'].includes(a.status) && can(role, 'DOCTOR') && a.doctor.id === session?.doctorId && (
+                        <button className="btn-primary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>
+                          {a.status === 'IN_CONSULTATION' ? 'Continue' : 'Start consult'}
+                        </button>
+                      )}
+                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR', 'RECEPTIONIST') && (
+                        <button className="btn-secondary btn-sm" onClick={() => openPdf(`/prescriptions/${a.visit!.prescription!.id}/pdf`).catch((e) => setError(e.message))}>
+                          Prescription PDF
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </Shell>
+  );
+}

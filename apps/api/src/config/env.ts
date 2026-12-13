@@ -1,0 +1,27 @@
+import { loadEnv } from './load-env';
+
+loadEnv();
+
+function required(name: string, fallback?: string): string {
+  const v = process.env[name] ?? fallback;
+  if (v === undefined || v === '') throw new Error(`Missing env var ${name}`);
+  return v;
+}
+
+export const env = {
+  get databaseUrl() { return required('DATABASE_URL'); },
+  get jwtSecret() { return required('JWT_SECRET'); },
+  get port() { return Number(process.env.PORT ?? 4000); },
+  get publicBaseUrl() { return process.env.PUBLIC_BASE_URL ?? 'http://localhost:3000'; },
+  get apiPublicUrl() { return process.env.API_PUBLIC_URL ?? 'http://localhost:4000'; },
+  get webOrigin() { return process.env.WEB_ORIGIN ?? 'http://localhost:3000'; },
+  get storageDir() { return process.env.STORAGE_DIR ?? './storage'; },
+  get otpDevMode() { return process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production'; },
+  get claudeModel() { return process.env.CLAUDE_MODEL ?? 'claude-opus-5-5'; },
+  get sttProvider() { return process.env.STT_PROVIDER ?? 'none'; },
+  get whatsappMode() { return (process.env.WHATSAPP_MODE ?? 'simulator') as 'simulator' | 'cloud'; },
+  get whatsappAccessToken() { return process.env.WHATSAPP_ACCESS_TOKEN ?? ''; },
+  get whatsappVerifyToken() { return process.env.WHATSAPP_VERIFY_TOKEN ?? ''; },
+  get whatsappAppSecret() { return process.env.WHATSAPP_APP_SECRET ?? ''; },
+  get whatsappGraphVersion() { return process.env.WHATSAPP_GRAPH_VERSION ?? 'v23.0'; },
+};

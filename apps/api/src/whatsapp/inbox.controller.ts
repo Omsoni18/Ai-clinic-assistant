@@ -1,0 +1,100 @@
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { z } from 'zod';
+import { Auth, type AuthContext, Roles } from '../common/auth';
+import { mobileSchema, parse } from '../common/validate';
+import { PrismaService } from '../db/prisma.service';
+import { ConversationMode, MessageAuthor, Role } from '../../generated/prisma/enums';
+import { BotService } from './bot.service';
+import { MessagingService } from './messaging.service';
+
+/** Front-desk WhatsApp inbox, plus the simulator used before the clinic's number is connected. */
+@Controller('whatsapp')
+export class InboxController {
+  constructor(private readonly db: PrismaService, private readonly messaging: MessagingService, private readonly bot: BotService) {}
+
+  @Roles(Role.RECEPTIONIST) @Get('conversations')
+  list(@Auth() auth: AuthContext, @Query('alerts') alerts?: string) {
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.conversation.findMany({
+        where: { clinicId: auth.clinicId, ...(alerts === 'true' ? { alert: { not: null } } : {}) },
+        orderBy: { lastMessageAt: 'desc' },
+        take: 100,
+        include: {
+          patient: { select: { id: true, name: true } },
+          messages: { orderBy: { createdAt: 'desc' }, take: 1 },
+        },
+      }),
+    );
+  }
+
+  @Roles(Role.RECEPTIONIST) @Get('conversations/:id')
+  get(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.conversation.findFirstOrThrow({
+        where: { id, clinicId: auth.clinicId },
+        include: { patient: { select: { id: true, name: true } }, messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
+      }),
+    );
+  }
+
+  /** Staff reply. The chat switches to staff mode so the AI stops answering. */
+  @Roles(Role.RECEPTIONIST) @Post('conversations/:id/reply')
+  async reply(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { text } = parse(z.object({ text: z.string().min(1).max(4000) }), body);
+    const conv = await this.db.tenant(auth.clinicId, (tx) =>
+      tx.conversation.update({ where: { id, clinicId: auth.clinicId }, data: { mode: ConversationMode.HUMAN, alert: null } }),
+    );
+    return this.messaging.sendText(auth.clinicId, conv.waId, text, MessageAuthor.STAFF);
+  }
+
+  /** Give the chat back to the AI receptionist and clear its alert. */
+  @Roles(Role.RECEPTIONIST) @Post('conversations/:id/release')
+  release(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.conversation.update({
+        where: { id, clinicId: auth.clinicId },
+        data: { mode: ConversationMode.BOT, alert: null, failedAttempts: 0 },
+      }),
+    );
+  }
+
+  @Roles(Role.RECEPTIONIST) @Post('conversations/:id/clear-alert')
+  clear(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.db.tenant(auth.clinicId, (tx) => tx.conversation.update({ where: { id, clinicId: auth.clinicId }, data: { alert: null } }));
+  }
+
+  /**
+   * Simulator: pretend to be a patient messaging the clinic. Runs the same pipeline as the
+   * real webhook and returns the conversation afterwards.
+   */
+  @Roles(Role.RECEPTIONIST, Role.DOCTOR) @Post('simulator')
+  async simulate(@Auth() auth: AuthContext, @Body() body: unknown) {
+    const input = parse(
+      z.object({
+        from: mobileSchema,
+        name: z.string().optional(),
+        text: z.string().max(4000).optional(),
+        choice: z.object({ id: z.string(), title: z.string() }).optional(),
+      }).refine((x) => x.text || x.choice, 'Send text or a choice'),
+      body,
+    );
+    await this.bot.handle({ clinicId: auth.clinicId, waId: input.from, profileName: input.name, text: input.text, choice: input.choice });
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.conversation.findUniqueOrThrow({
+        where: { clinicId_waId: { clinicId: auth.clinicId, waId: input.from } },
+        include: { messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
+      }),
+    );
+  }
+
+  @Roles(Role.RECEPTIONIST, Role.DOCTOR) @Get('simulator')
+  simulatorThread(@Auth() auth: AuthContext, @Query('from') from: string) {
+    const waId = parse(mobileSchema, from);
+    return this.db.tenant(auth.clinicId, async (tx) =>
+      (await tx.conversation.findUnique({
+        where: { clinicId_waId: { clinicId: auth.clinicId, waId } },
+        include: { messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
+      })) ?? { waId, messages: [], mode: ConversationMode.BOT, alert: null },
+    );
+  }
+}

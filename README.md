@@ -1,3 +1,102 @@
 # AI clinic assistant
 
-WhatsApp-first assistant for small Indian clinics: booking, reminders, voice prescriptions, records and payments.
+WhatsApp-first assistant for small Indian clinics: booking, a token queue, patient records, AI-drafted prescriptions the doctor reviews and signs, and a WhatsApp booking bot. This is milestone 1 of the product spec.
+
+## What's in milestone 1
+
+- **Login and roles.** Mobile OTP login. Roles: owner, doctor, receptionist, nurse, accountant. One user can belong to several clinics.
+- **Clinic setup.** Clinic profile, branches, staff, doctors with registration details, fees and weekly timings, holidays.
+- **Calendar and queue.** Open slots from doctor timings minus holidays and bookings, desk and walk-in booking, per-doctor daily tokens, status flow (booked, checked in, in consultation, done, no-show, cancelled), reschedule.
+- **Patient records.** Search, family links, allergies and chronic conditions. What each role sees is limited (receptionists see contact details only), and every record read is written to the audit log.
+- **Prescriptions.** The doctor dictates (or types) the consultation, Claude structures it into a draft, drugs are matched against the drug list with warnings (allergy, unknown drug, missing dose, high frequency, long duration), the doctor edits and signs, and a PDF with NMC fields and a verification QR code is generated and sent to the patient on WhatsApp. If AI is unavailable the doctor can write the prescription by hand. The AI never adds or suggests anything the doctor didn't say.
+- **WhatsApp bot.** Patients book, cancel, reschedule, check their queue position and fetch their latest prescription. Emergency and self-harm phrases (English, Hindi, Gujarati) get an immediate safety reply with helpline numbers and are handed to staff. Staff can take over a chat from the inbox. A simulator page lets you try the bot without a WhatsApp account.
+
+Milestone 2: reminders, Razorpay UPI billing, day-end summary, Hindi and Gujarati screens and PDFs.
+
+## Layout
+
+```
+apps/api   NestJS API, Prisma, Postgres (port 4000)
+apps/web   Next.js web app (port 3000)
+```
+
+## Running locally
+
+Requirements: Node 22+, pnpm 10, Docker (or your own Postgres 16 and Redis 7).
+
+```bash
+pnpm install
+docker compose up -d                       # Postgres (creates the clinic_app role) and Redis
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.example apps/web/.env.local
+cd apps/api
+pnpm db:deploy                             # runs migrations as the owner role
+pnpm db:seed                               # demo clinic, staff, patients, sample drug list
+cd ../..
+pnpm dev                                   # API on :4000, web on :3000
+```
+
+Open http://localhost:3000 and log in with one of the demo numbers. In dev mode the OTP is shown on the login screen.
+
+| Mobile | Who | Role |
+|---|---|---|
+| 9000000001 | Dr. Priya Shah | Owner and doctor |
+| 9000000002 | Dr. Rahul Mehta | Doctor |
+| 9000000003 | Komal Patel | Receptionist |
+| 9000000004 | Neha Desai | Nurse |
+
+To try the bot, open **WhatsApp simulator** in the menu and message the clinic as a patient.
+
+### Turning on AI
+
+Prescription drafting and the bot use Claude. Either run `ant auth login` on your machine or set `ANTHROPIC_API_KEY` in `apps/api/.env`. The model is set by `CLAUDE_MODEL` (default `claude-opus-5-5`); server-side refusal fallbacks are enabled. Without credentials, everything else works and the doctor writes prescriptions by hand.
+
+Speech-to-text is not wired to a provider yet (`STT_PROVIDER=none`), so the doctor types or pastes the dictation.
+
+### Tests
+
+```bash
+createdb clinic_test   # once; tests use the clinic_test database
+cd apps/api && pnpm test
+```
+
+The tests boot the real API against Postgres with a fake Claude client, and cover login, clinic isolation, booking conflicts, the consultation flow and the bot.
+
+## Clinic isolation
+
+Every clinic-owned table has Postgres row-level security, forced even for the table owner. The API connects as `clinic_app`, a non-superuser, and every request runs inside a transaction that sets `app.clinic_id`, so a query can only ever see its own clinic's rows. Migrations run as the owner (`MIGRATION_DATABASE_URL`). `audit_logs` cannot be updated or deleted by the app role.
+
+## Environment variables (API)
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Connection as `clinic_app` (restricted role) |
+| `MIGRATION_DATABASE_URL` | Connection as the owner, for migrations and seed |
+| `JWT_SECRET` | Signs login tokens. Use a long random value in production |
+| `PUBLIC_BASE_URL` | Web URL, used in prescription QR codes |
+| `API_PUBLIC_URL` | API URL, used in PDF links sent to patients |
+| `WEB_ORIGIN` | Allowed CORS origin |
+| `STORAGE_DIR` | Where prescription PDFs are stored |
+| `OTP_DEV_MODE` | Shows OTP in the response. Ignored when `NODE_ENV=production` |
+| `ANTHROPIC_API_KEY`, `CLAUDE_MODEL` | Claude access and model |
+| `STT_PROVIDER` | `none` for now |
+| `WHATSAPP_MODE` | `simulator` or `cloud` |
+| `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_GRAPH_VERSION` | WhatsApp Cloud API |
+
+## Connecting real WhatsApp
+
+1. Create a Meta app with WhatsApp, and note the phone number ID, a permanent access token and the app secret.
+2. Set `WHATSAPP_MODE=cloud` and the `WHATSAPP_*` variables.
+3. In the clinic's settings set the WhatsApp number and the phone number ID (the bot finds the clinic by phone number ID).
+4. Point the webhook at `{API_PUBLIC_URL}/whatsapp/webhook` with your verify token and subscribe to `messages`.
+
+Incoming webhooks are checked against `X-Hub-Signature-256`. Messages outside WhatsApp's 24-hour window need approved templates, which come with reminders in milestone 2.
+
+## Known gaps
+
+- Speech-to-text provider not chosen yet.
+- The drug list is a small sample; production needs a licensed drug database.
+- PDFs use Latin fonts only; Indic fonts come with milestone 2.
+- OTP is not sent by SMS yet (needs an SMS provider with DLT registration).
+- Files are stored on local disk; production should use object storage in an India region.
+- Prisma logs a harmless pg deprecation warning ("client.query while executing").

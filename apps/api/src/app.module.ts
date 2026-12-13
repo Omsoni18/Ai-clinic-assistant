@@ -1,0 +1,55 @@
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { AiModule } from './ai/ai.module';
+import { AppointmentsController } from './appointments/appointments.controller';
+import { AppointmentsService } from './appointments/appointments.service';
+import { AuthController } from './auth/auth.controller';
+import { AuthService } from './auth/auth.service';
+import { ClinicsController } from './clinics/clinics.controller';
+import { AuthGuard } from './common/auth';
+import { ConsultationsController } from './consultations/consultations.controller';
+import { ConsultationsService } from './consultations/consultations.service';
+import { PdfService } from './consultations/pdf.service';
+import { PrescriptionAiService } from './consultations/prescription-ai.service';
+import { DbModule } from './db/db.module';
+import { DrugsService } from './drugs/drugs.service';
+import { HealthController } from './health.controller';
+import { PatientsController } from './patients/patients.controller';
+import { PatientsService } from './patients/patients.service';
+import { StorageService } from './storage/storage.service';
+import { BotService } from './whatsapp/bot.service';
+import { ConsultationsLinks } from './whatsapp/consultations-links';
+import { InboxController } from './whatsapp/inbox.controller';
+import { MessagingService } from './whatsapp/messaging.service';
+import { WebhookController } from './whatsapp/webhook.controller';
+import { WhatsAppSender } from './whatsapp/whatsapp.sender';
+
+@Module({
+  imports: [DbModule, AiModule],
+  controllers: [
+    HealthController,
+    AuthController,
+    ClinicsController,
+    PatientsController,
+    AppointmentsController,
+    ConsultationsController,
+    WebhookController,
+    InboxController,
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: AuthGuard },
+    AuthService,
+    PatientsService,
+    AppointmentsService,
+    ConsultationsService,
+    PrescriptionAiService,
+    PdfService,
+    DrugsService,
+    StorageService,
+    WhatsAppSender,
+    MessagingService,
+    BotService,
+    ConsultationsLinks,
+  ],
+})
+export class AppModule {}

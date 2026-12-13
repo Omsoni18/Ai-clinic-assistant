@@ -1,0 +1,463 @@
+import { Injectable, Logger } from '@nestjs/common';
+import Anthropic from '@anthropic-ai/sdk';
+import { ClaudeService } from '../ai/claude.service';
+import { SttService } from '../ai/stt.service';
+import { AppointmentsService } from '../appointments/appointments.service';
+import { addDays, fromDbDate, istDate, istTime } from '../common/time';
+import { PrismaService, type Tx } from '../db/prisma.service';
+import { AppointmentSource, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
+import type { Message } from '../../generated/prisma/client';
+import { ConsultationsLinks } from './consultations-links';
+import { MessagingService } from './messaging.service';
+import { detectSafety, emergencyReply, handoffReply, selfHarmReply, voiceNoteReply } from './safety';
+import type { Choice } from './whatsapp.sender';
+
+export interface Inbound {
+  clinicId: string;
+  /** Sender's WhatsApp number, digits only with country code */
+  waId: string;
+  profileName?: string;
+  text?: string;
+  choice?: { id: string; title: string };
+  audio?: { mediaId: string; mimeType: string };
+  waMessageId?: string;
+}
+
+const MAX_FAILED = 2;
+const MAX_TOOL_ROUNDS = 8;
+const HISTORY = 20;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const RULES = `You are the WhatsApp receptionist for an Indian clinic. You talk to patients and their
+families on the clinic's WhatsApp number.
+
+You can: share timings, fees, address and location; book, reschedule and cancel appointments;
+tell a patient their token and queue position; send a signed prescription the patient asks for.
+
+You must not give medical advice of any kind: no diagnosis, no opinion on symptoms, no medicine,
+dose or home-remedy suggestions, no interpretation of reports. If a patient describes symptoms or
+asks a medical question, reply exactly in spirit: "Please consult the doctor" (in their language)
+and offer to book an appointment.
+
+How to work:
+- Reply in the language and script the patient uses (English, Hindi in Devanagari, Hinglish in
+  Latin script, Gujarati, or another Indian language). Keep replies short and warm, like a good
+  front-desk person. No markdown headings; WhatsApp supports *bold* only.
+- Use the tools for every fact about slots, bookings and queues. Never invent a time, token,
+  fee or doctor.
+- When the patient has to pick from options (doctor, date, time slot, which family member, yes/no),
+  call offer_choices with up to 10 options and do not also write the list in text.
+- Before booking for a new patient, ask for their name and age, then call register_patient.
+  If several patients share this number, ask which person the booking is for.
+- After booking, confirm the doctor, date, time and token number, and include the address and map
+  link if the clinic has them.
+- Today's date and the clinic details are in the context below. Interpret "kal" as tomorrow and
+  "parso" as the day after tomorrow. Times are Indian Standard Time.
+- If you cannot understand or cannot do what is asked, call cannot_help. If the patient asks for a
+  person, or the request needs staff (billing disputes, reports, complaints), call handoff_to_staff.`;
+
+const tools: Anthropic.Beta.BetaTool[] = [
+  tool('find_open_days', 'Dates in the next 7 days on which the doctor still has free slots, with the first free time.', {
+    doctor_id: { type: 'string' },
+  }),
+  tool('get_slots', 'Free appointment times for one doctor on one date (YYYY-MM-DD).', {
+    doctor_id: { type: 'string' },
+    date: { type: 'string', description: 'YYYY-MM-DD' },
+  }),
+  tool('register_patient', 'Create a patient record for someone using this WhatsApp number. Returns patient_id.', {
+    name: { type: 'string' },
+    age_years: { type: ['integer', 'null'] },
+    gender: { type: ['string', 'null'], enum: ['male', 'female', 'other', null] },
+  }),
+  tool('book_appointment', 'Book a slot returned by get_slots for a patient on this number.', {
+    patient_id: { type: 'string' },
+    doctor_id: { type: 'string' },
+    starts_at: { type: 'string', description: 'The slot startsAt value exactly as returned by get_slots' },
+  }),
+  tool('list_appointments', 'Upcoming booked appointments for patients on this number.', {}),
+  tool('cancel_appointment', 'Cancel an upcoming appointment.', { appointment_id: { type: 'string' } }),
+  tool('reschedule_appointment', 'Move an upcoming appointment to a new slot from get_slots.', {
+    appointment_id: { type: 'string' },
+    new_starts_at: { type: 'string' },
+  }),
+  tool('queue_status', "Token number and how many patients are ahead for today's appointment.", {
+    appointment_id: { type: 'string' },
+  }),
+  tool('send_latest_prescription', 'Send the latest signed prescription PDF for a patient on this number.', {
+    patient_id: { type: 'string' },
+  }),
+  tool('offer_choices', 'Show the patient tap-to-choose options. This becomes your reply message.', {
+    text: { type: 'string', description: 'Message shown above the options' },
+    choices: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Short id you will recognise when tapped, e.g. slot:2026-12-14T09:30:00+05:30' },
+          title: { type: 'string', description: 'At most 24 characters' },
+          description: { type: ['string', 'null'] },
+        },
+        required: ['id', 'title', 'description'],
+        additionalProperties: false,
+      },
+    },
+  }),
+  tool('handoff_to_staff', 'Hand the chat to clinic staff. Use when the patient asks for a person or needs something you cannot do.', {
+    reason: { type: 'string' },
+  }),
+  tool('cannot_help', "Record that you could not understand or do what the patient asked. After 2, the chat goes to staff.", {
+    reason: { type: 'string' },
+  }),
+];
+
+function tool(name: string, description: string, properties: Record<string, unknown>): Anthropic.Beta.BetaTool {
+  return {
+    name,
+    description,
+    strict: true,
+    input_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
+  };
+}
+
+interface TurnState {
+  choices?: { text: string; choices: Choice[] };
+  handedOff?: string;
+  booked?: boolean;
+  documentSent?: boolean;
+}
+
+@Injectable()
+export class BotService {
+  private readonly log = new Logger(BotService.name);
+
+  constructor(
+    private readonly db: PrismaService,
+    private readonly claude: ClaudeService,
+    private readonly stt: SttService,
+    private readonly appts: AppointmentsService,
+    private readonly messaging: MessagingService,
+    private readonly links: ConsultationsLinks,
+  ) {}
+
+  async handle(m: Inbound): Promise<void> {
+    const text = m.choice ? m.choice.title : (m.text ?? '');
+    const stored = await this.db.tenant(m.clinicId, async (tx) => {
+      if (m.waMessageId && (await tx.message.findUnique({ where: { waMessageId: m.waMessageId } }))) return null; // webhook retry
+      const conv = await this.messaging.conversation(tx, m.clinicId, m.waId);
+      await tx.message.create({
+        data: {
+          clinicId: m.clinicId,
+          conversationId: conv.id,
+          direction: MessageDirection.IN,
+          author: MessageAuthor.PATIENT,
+          kind: m.audio ? 'audio' : m.choice ? 'interactive' : 'text',
+          content: m.audio ? '[voice note]' : text,
+          payload: m.choice ? { choice: m.choice } : m.audio ? { audio: m.audio } : undefined,
+          waMessageId: m.waMessageId,
+        },
+      });
+      await tx.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: new Date() } });
+      const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: m.clinicId } });
+      return { conv, clinic };
+    });
+    if (!stored) return;
+    const { conv, clinic } = stored;
+
+    if (m.audio) {
+      // Voice notes need speech-to-text, which is not configured yet.
+      if (!this.stt.available) {
+        if (conv.mode === ConversationMode.BOT) await this.messaging.sendText(m.clinicId, m.waId, voiceNoteReply(), MessageAuthor.SYSTEM);
+        else await this.flag(m.clinicId, conv.id, 'New voice note');
+        return;
+      }
+    }
+
+    // Safety checks run first, whatever mode the chat is in.
+    const safety = detectSafety(text);
+    if (safety === 'emergency' || safety === 'self_harm') {
+      const reply = safety === 'emergency' ? emergencyReply(text, clinic.phone) : selfHarmReply(text);
+      await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
+      await this.handoff(m.clinicId, conv.id, safety === 'emergency' ? `EMERGENCY: "${text.slice(0, 120)}"` : `URGENT (self-harm words): "${text.slice(0, 120)}"`);
+      return;
+    }
+    if (conv.mode === ConversationMode.HUMAN) {
+      await this.flag(m.clinicId, conv.id, 'New message');
+      return;
+    }
+    if (safety === 'human') {
+      await this.messaging.sendText(m.clinicId, m.waId, handoffReply(text), MessageAuthor.SYSTEM);
+      await this.handoff(m.clinicId, conv.id, 'Patient asked for a person');
+      return;
+    }
+
+    try {
+      await this.runAgent(m, conv.id);
+    } catch (e) {
+      this.log.error(`Bot failed for conversation ${conv.id}: ${(e as Error).message}`);
+      await this.messaging.sendText(m.clinicId, m.waId, handoffReply(text), MessageAuthor.SYSTEM).catch(() => undefined);
+      await this.handoff(m.clinicId, conv.id, 'The assistant hit an error');
+    }
+  }
+
+  private async runAgent(m: Inbound, conversationId: string) {
+    const { system, history } = await this.db.tenant(m.clinicId, async (tx) => ({
+      system: await this.context(tx, m),
+      history: await this.history(tx, conversationId),
+    }));
+
+    const messages: Anthropic.Beta.BetaMessageParam[] = history;
+    const state: TurnState = {};
+    let reply = '';
+
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      const res = await this.claude.api.beta.messages.create({
+        ...this.claude.common,
+        max_tokens: 4000,
+        output_config: { effort: 'low' },
+        system: [
+          { type: 'text', text: RULES, cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: system },
+        ],
+        tools,
+        messages,
+      });
+      if (res.stop_reason === 'refusal') throw new Error(`Refused: ${res.stop_details?.category ?? 'unknown'}`);
+      messages.push({ role: 'assistant', content: res.content });
+      reply = res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
+
+      const calls = res.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
+      if (res.stop_reason !== 'tool_use' || calls.length === 0) break;
+
+      const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+      for (const call of calls) {
+        let content: string;
+        let isError = false;
+        try {
+          content = JSON.stringify(await this.runTool(m, conversationId, call.name, call.input as Record<string, unknown>, state));
+        } catch (e) {
+          content = (e as Error).message;
+          isError = true;
+        }
+        results.push({ type: 'tool_result', tool_use_id: call.id, content, is_error: isError });
+      }
+      messages.push({ role: 'user', content: results });
+      if (state.handedOff) break;
+    }
+
+    if (state.choices) {
+      await this.messaging.send(m.clinicId, m.waId, { kind: 'interactive', ...state.choices, listButton: 'Choose' });
+    } else if (reply) {
+      await this.messaging.sendText(m.clinicId, m.waId, reply);
+    }
+    if (state.handedOff) await this.handoff(m.clinicId, conversationId, state.handedOff);
+    if (state.booked) {
+      await this.db.tenant(m.clinicId, (tx) => tx.conversation.update({ where: { id: conversationId }, data: { failedAttempts: 0 } }));
+    }
+  }
+
+  private async runTool(m: Inbound, conversationId: string, name: string, input: Record<string, unknown>, state: TurnState): Promise<unknown> {
+    const { clinicId, waId } = m;
+    const s = (k: string) => String(input[k] ?? '');
+
+    switch (name) {
+      case 'offer_choices': {
+        const choices = (input.choices as { id: string; title: string; description: string | null }[]).slice(0, 10);
+        state.choices = { text: s('text'), choices: choices.map((c) => ({ id: c.id, title: c.title, description: c.description ?? undefined })) };
+        return { ok: true, note: 'Options will be shown to the patient. End your turn now.' };
+      }
+      case 'handoff_to_staff':
+        state.handedOff = s('reason') || 'Assistant handed over';
+        return { ok: true, note: 'Tell the patient a staff member will reply shortly.' };
+      case 'cannot_help': {
+        const conv = await this.db.tenant(clinicId, (tx) =>
+          tx.conversation.update({ where: { id: conversationId }, data: { failedAttempts: { increment: 1 } } }),
+        );
+        if (conv.failedAttempts >= MAX_FAILED) {
+          state.handedOff = `Assistant could not help twice: ${s('reason')}`;
+          return { handedOff: true, note: 'Tell the patient a staff member will reply shortly.' };
+        }
+        return { handedOff: false, note: 'Ask the patient to say it another way.' };
+      }
+    }
+
+    return this.db.tenant(clinicId, async (tx) => {
+      const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true, name: true } });
+      const minePatient = (id: string) => {
+        const p = mine.find((x) => x.id === id);
+        if (!p) throw new Error('That patient is not registered on this WhatsApp number');
+        return p;
+      };
+      const mineAppt = async (id: string) => {
+        const a = await tx.appointment.findFirst({ where: { id, clinicId, patientId: { in: mine.map((p) => p.id) } }, include: { doctor: true } });
+        if (!a) throw new Error('No such appointment for this number');
+        return a;
+      };
+      const shape = (a: { id: string; token: number; startsAt: Date; doctor: { name: string }; patient?: { name: string } }) => ({
+        appointment_id: a.id,
+        token: a.token,
+        date: istDate(a.startsAt),
+        time: istTime(a.startsAt),
+        doctor: a.doctor.name,
+        patient: a.patient?.name,
+      });
+
+      switch (name) {
+        case 'find_open_days':
+          return this.appts.nextOpenDays(tx, clinicId, s('doctor_id'));
+        case 'get_slots': {
+          const slots = await this.appts.slots(tx, clinicId, s('doctor_id'), s('date'));
+          const free = slots.filter((x) => x.available);
+          return free.length ? free.map(({ startsAt, time }) => ({ startsAt, time })) : { none: true, note: 'No free slots that day' };
+        }
+        case 'register_patient': {
+          const p = await tx.patient.create({
+            data: {
+              clinicId,
+              name: s('name'),
+              mobile: waId,
+              ageYears: typeof input.age_years === 'number' ? input.age_years : null,
+              gender: (input.gender as string | null) ?? null,
+            },
+          });
+          await tx.consent.create({ data: { clinicId, patientId: p.id, purpose: 'whatsapp_service', scope: 'Appointment and prescription messages' } });
+          await tx.conversation.update({ where: { id: conversationId }, data: { patientId: p.id } });
+          return { patient_id: p.id, name: p.name };
+        }
+        case 'book_appointment': {
+          const p = minePatient(s('patient_id'));
+          const a = await this.appts.book(tx, clinicId, {
+            patientId: p.id,
+            doctorId: s('doctor_id'),
+            startsAt: new Date(s('starts_at')),
+            source: AppointmentSource.WHATSAPP,
+          });
+          state.booked = true;
+          return shape(a);
+        }
+        case 'list_appointments': {
+          const list = await this.appts.upcomingForPatient(tx, clinicId, mine.map((p) => p.id));
+          return list.map(shape);
+        }
+        case 'cancel_appointment': {
+          const a = await mineAppt(s('appointment_id'));
+          await this.appts.setStatus(tx, clinicId, a.id, 'CANCELLED');
+          return { cancelled: true, ...shape(a) };
+        }
+        case 'reschedule_appointment': {
+          const a = await mineAppt(s('appointment_id'));
+          const moved = await this.appts.reschedule(tx, clinicId, a.id, new Date(s('new_starts_at')));
+          state.booked = true;
+          return shape(moved);
+        }
+        case 'queue_status': {
+          const a = await mineAppt(s('appointment_id'));
+          return this.appts.position(tx, clinicId, a.id);
+        }
+        case 'send_latest_prescription': {
+          const p = minePatient(s('patient_id'));
+          const rx = await tx.prescription.findFirst({
+            where: { clinicId, patientId: p.id, status: PrescriptionStatus.SIGNED },
+            orderBy: { signedAt: 'desc' },
+            include: { doctor: { select: { name: true } } },
+          });
+          if (!rx) return { found: false };
+          state.documentSent = true;
+          // Sent after this transaction commits
+          setImmediate(() => {
+            this.messaging
+              .sendDocument(clinicId, waId, {
+                url: this.links.publicPdfUrl(rx.verifyToken),
+                filename: `Prescription-${p.name.replace(/\W+/g, '_')}.pdf`,
+                caption: `Prescription from Dr. ${rx.doctor.name.replace(/^dr\.?\s*/i, '')}, ${istDate(rx.signedAt ?? rx.createdAt)}`,
+              }, p.id)
+              .catch((e) => this.log.error(`Prescription send failed: ${(e as Error).message}`));
+          });
+          return { found: true, date: istDate(rx.signedAt ?? rx.createdAt), doctor: rx.doctor.name };
+        }
+        default:
+          throw new Error(`Unknown tool ${name}`);
+      }
+    });
+  }
+
+  /** Clinic facts, doctors, timings and who is writing. Changes per message, so it sits after the cached rules. */
+  private async context(tx: Tx, m: Inbound): Promise<string> {
+    const now = new Date();
+    const today = istDate(now);
+    const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: m.clinicId } });
+    const doctors = await tx.doctor.findMany({
+      where: { clinicId: m.clinicId, active: true },
+      include: { schedules: { orderBy: [{ weekday: 'asc' }, { startTime: 'asc' }] } },
+    });
+    const holidays = await tx.holiday.findMany({
+      where: { clinicId: m.clinicId, date: { gte: new Date(`${today}T00:00:00Z`), lte: new Date(`${addDays(today, 14)}T00:00:00Z`) } },
+    });
+    const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId }, select: { id: true, name: true, ageYears: true } });
+    const upcoming = await this.appts.upcomingForPatient(tx, m.clinicId, patients.map((p) => p.id), now);
+
+    const timing = (d: (typeof doctors)[number]) => {
+      const byDay = new Map<number, string[]>();
+      for (const s of d.schedules) byDay.set(s.weekday, [...(byDay.get(s.weekday) ?? []), `${s.startTime}-${s.endTime}`]);
+      return [...byDay.entries()].map(([w, t]) => `${WEEKDAYS[w].slice(0, 3)} ${t.join(', ')}`).join('; ') || 'no timings set';
+    };
+
+    return [
+      `Now: ${WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()]} ${today}, ${istTime(now)} IST.`,
+      `Clinic: ${clinic.name}${clinic.city ? `, ${clinic.city}` : ''}`,
+      clinic.address ? `Address: ${clinic.address}` : null,
+      clinic.mapUrl ? `Map: ${clinic.mapUrl}` : null,
+      clinic.phone ? `Phone: ${clinic.phone}` : null,
+      `Doctors:`,
+      ...doctors.map((d) => `- ${d.name} (id ${d.id}), ${d.specialty}, ${d.qualification}. Fee ₹${(d.feePaise / 100).toFixed(0)}. Timings: ${timing(d)}`),
+      holidays.length ? `Closed: ${holidays.map((h) => `${fromDbDate(h.date)}${h.doctorId ? ` (${doctors.find((d) => d.id === h.doctorId)?.name ?? 'one doctor'})` : ' (whole clinic)'}`).join(', ')}` : null,
+      clinic.faq ? `Clinic FAQ:\n${clinic.faq}` : null,
+      `This WhatsApp number: ${m.waId}${m.profileName ? ` (WhatsApp name: ${m.profileName})` : ''}`,
+      patients.length
+        ? `Patients registered on this number: ${patients.map((p) => `${p.name}${p.ageYears != null ? `, ${p.ageYears}y` : ''} (patient_id ${p.id})`).join('; ')}`
+        : 'No patient is registered on this number yet.',
+      upcoming.length
+        ? `Their upcoming appointments: ${upcoming.map((a) => `${a.patient.name} with ${a.doctor.name} on ${istDate(a.startsAt)} ${istTime(a.startsAt)}, token ${a.token} (appointment_id ${a.id})`).join('; ')}`
+        : null,
+    ].filter(Boolean).join('\n');
+  }
+
+  /** Recent chat as alternating turns. Staff and system replies count as the clinic's side. */
+  private async history(tx: Tx, conversationId: string): Promise<Anthropic.Beta.BetaMessageParam[]> {
+    const rows = (await tx.message.findMany({ where: { conversationId }, orderBy: { createdAt: 'desc' }, take: HISTORY })).reverse();
+    const turns: Anthropic.Beta.BetaMessageParam[] = [];
+    for (const r of rows) {
+      const role = r.direction === MessageDirection.IN ? 'user' : 'assistant';
+      const text = render(r);
+      const last = turns[turns.length - 1];
+      if (last && last.role === role) last.content = `${last.content as string}\n${text}`;
+      else turns.push({ role, content: text });
+    }
+    while (turns.length && turns[0].role !== 'user') turns.shift();
+    return turns;
+  }
+
+  private async handoff(clinicId: string, conversationId: string, reason: string) {
+    await this.db.tenant(clinicId, (tx) =>
+      tx.conversation.update({ where: { id: conversationId }, data: { mode: ConversationMode.HUMAN, alert: reason, failedAttempts: 0 } }),
+    );
+  }
+
+  private async flag(clinicId: string, conversationId: string, reason: string) {
+    await this.db.tenant(clinicId, async (tx) => {
+      const c = await tx.conversation.findUniqueOrThrow({ where: { id: conversationId } });
+      // Keep an emergency flag until staff clear it.
+      if (!c.alert?.startsWith('EMERGENCY') && !c.alert?.startsWith('URGENT')) {
+        await tx.conversation.update({ where: { id: conversationId }, data: { alert: reason } });
+      }
+    });
+  }
+}
+
+function render(m: Message): string {
+  const p = m.payload as { choice?: { id: string; title: string }; choices?: Choice[]; filename?: string } | null;
+  if (m.direction === MessageDirection.IN && p?.choice) return `[Tapped "${p.choice.title}" (id ${p.choice.id})]`;
+  if (m.kind === 'interactive' && p?.choices) return `${m.content}\n[Options shown: ${p.choices.map((c) => `${c.title} (id ${c.id})`).join(' | ')}]`;
+  if (m.kind === 'document') return `[Sent document: ${p?.filename ?? m.content}]`;
+  if (m.author === MessageAuthor.STAFF) return `[Clinic staff] ${m.content}`;
+  return m.content;
+}

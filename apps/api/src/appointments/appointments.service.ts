@@ -1,0 +1,206 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService, type Tx } from '../db/prisma.service';
+import { Prisma } from '../../generated/prisma/client';
+import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
+import { addDays, dbDate, fromDbDate, hhmm, istDate, istDateTime, istTime, minutes, weekday } from '../common/time';
+
+export interface Slot {
+  startsAt: string; // ISO instant
+  time: string; // HH:MM IST
+  available: boolean;
+}
+
+/** Allowed status moves. DONE is set by signing a prescription or by the doctor. */
+const TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = {
+  BOOKED: ['CHECKED_IN', 'NO_SHOW', 'CANCELLED', 'IN_CONSULTATION'],
+  CHECKED_IN: ['IN_CONSULTATION', 'DONE', 'BOOKED'],
+  IN_CONSULTATION: ['DONE', 'CHECKED_IN'],
+  DONE: [],
+  NO_SHOW: ['BOOKED', 'CHECKED_IN'],
+  CANCELLED: [],
+};
+
+/**
+ * Appointment rules shared by the desk, the doctor's app and the WhatsApp bot.
+ * All methods take a transaction already scoped to one clinic.
+ */
+@Injectable()
+export class AppointmentsService {
+  constructor(private readonly db: PrismaService) {}
+
+  async slots(tx: Tx, clinicId: string, doctorId: string, date: string, now = new Date()): Promise<Slot[]> {
+    const doctor = await tx.doctor.findFirst({ where: { id: doctorId, clinicId, active: true } });
+    if (!doctor) throw new NotFoundException('Doctor not found');
+
+    const holiday = await tx.holiday.findFirst({
+      where: { clinicId, date: dbDate(date), OR: [{ doctorId: null }, { doctorId }] },
+    });
+    if (holiday) return [];
+
+    const blocks = await tx.doctorSchedule.findMany({
+      where: { doctorId, weekday: weekday(date) },
+      orderBy: { startTime: 'asc' },
+    });
+    const taken = await tx.appointment.findMany({
+      where: { doctorId, date: dbDate(date), status: { not: AppointmentStatus.CANCELLED }, source: { not: AppointmentSource.WALK_IN } },
+      select: { startsAt: true },
+    });
+    const takenSet = new Set(taken.map((a) => a.startsAt.getTime()));
+
+    const out: Slot[] = [];
+    for (const b of blocks) {
+      for (let m = minutes(b.startTime); m + doctor.slotMinutes <= minutes(b.endTime); m += doctor.slotMinutes) {
+        const time = hhmm(m);
+        const at = istDateTime(date, time);
+        out.push({ startsAt: at.toISOString(), time, available: at > now && !takenSet.has(at.getTime()) });
+      }
+    }
+    return out;
+  }
+
+  /** Next dates (from today, up to `days`) that still have a free slot. Used by the bot. */
+  async nextOpenDays(tx: Tx, clinicId: string, doctorId: string, days = 7, now = new Date()) {
+    const today = istDate(now);
+    const out: { date: string; free: number; first: string }[] = [];
+    for (let i = 0; i < days; i++) {
+      const date = addDays(today, i);
+      const free = (await this.slots(tx, clinicId, doctorId, date, now)).filter((s) => s.available);
+      if (free.length) out.push({ date, free: free.length, first: free[0].time });
+    }
+    return out;
+  }
+
+  async book(
+    tx: Tx,
+    clinicId: string,
+    input: { patientId: string; doctorId: string; startsAt: Date; source: AppointmentSource; notes?: string },
+    now = new Date(),
+  ) {
+    const date = istDate(input.startsAt);
+    const time = istTime(input.startsAt);
+    const slot = (await this.slots(tx, clinicId, input.doctorId, date, now)).find((s) => s.time === time);
+    if (!slot) throw new BadRequestException('That time is outside the doctor’s timings');
+    if (!slot.available) throw new ConflictException('That slot is already taken');
+    await this.mustPatient(tx, clinicId, input.patientId);
+
+    const doctor = await tx.doctor.findUniqueOrThrow({ where: { id: input.doctorId } });
+    try {
+      return await tx.appointment.create({
+        data: {
+          clinicId,
+          patientId: input.patientId,
+          doctorId: input.doctorId,
+          date: dbDate(date),
+          startsAt: input.startsAt,
+          endsAt: new Date(input.startsAt.getTime() + doctor.slotMinutes * 60_000),
+          token: await this.nextToken(tx, input.doctorId, date),
+          source: input.source,
+          notes: input.notes,
+        },
+        include: { patient: true, doctor: true },
+      });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('That slot was just taken. Pick another one.');
+      }
+      throw e;
+    }
+  }
+
+  /** Walk-ins get the next token today and join the queue checked in. */
+  async walkIn(tx: Tx, clinicId: string, input: { patientId: string; doctorId: string }, now = new Date()) {
+    await this.mustPatient(tx, clinicId, input.patientId);
+    const doctor = await tx.doctor.findFirst({ where: { id: input.doctorId, clinicId, active: true } });
+    if (!doctor) throw new NotFoundException('Doctor not found');
+    const date = istDate(now);
+    return tx.appointment.create({
+      data: {
+        clinicId,
+        patientId: input.patientId,
+        doctorId: input.doctorId,
+        date: dbDate(date),
+        startsAt: now,
+        endsAt: new Date(now.getTime() + doctor.slotMinutes * 60_000),
+        token: await this.nextToken(tx, input.doctorId, date),
+        source: AppointmentSource.WALK_IN,
+        status: AppointmentStatus.CHECKED_IN,
+      },
+      include: { patient: true, doctor: true },
+    });
+  }
+
+  async reschedule(tx: Tx, clinicId: string, id: string, startsAt: Date, now = new Date()) {
+    const appt = await this.mustFind(tx, clinicId, id);
+    if (appt.status !== AppointmentStatus.BOOKED) throw new BadRequestException('Only booked appointments can be moved');
+    await tx.appointment.update({ where: { id }, data: { status: AppointmentStatus.CANCELLED, notes: 'Rescheduled' } });
+    return this.book(
+      tx,
+      clinicId,
+      { patientId: appt.patientId, doctorId: appt.doctorId, startsAt, source: appt.source, notes: appt.notes ?? undefined },
+      now,
+    );
+  }
+
+  async setStatus(tx: Tx, clinicId: string, id: string, status: AppointmentStatus) {
+    const appt = await this.mustFind(tx, clinicId, id);
+    if (appt.status === status) return appt;
+    if (!TRANSITIONS[appt.status].includes(status)) {
+      throw new BadRequestException(`Cannot change from ${appt.status} to ${status}`);
+    }
+    return tx.appointment.update({ where: { id }, data: { status } });
+  }
+
+  /** Today's (or a date's) queue in token order. */
+  queue(tx: Tx, clinicId: string, date: string, doctorId?: string) {
+    return tx.appointment.findMany({
+      where: { clinicId, date: dbDate(date), ...(doctorId ? { doctorId } : {}) },
+      orderBy: [{ doctorId: 'asc' }, { token: 'asc' }],
+      include: {
+        patient: { select: { id: true, name: true, mobile: true, ageYears: true, gender: true } },
+        doctor: { select: { id: true, name: true } },
+        visit: { select: { id: true, prescription: { select: { id: true, status: true } } } },
+      },
+    });
+  }
+
+  /** Patients waiting ahead of this appointment (for "queue position" on WhatsApp). */
+  async position(tx: Tx, clinicId: string, id: string) {
+    const appt = await this.mustFind(tx, clinicId, id);
+    const ahead = await tx.appointment.count({
+      where: {
+        doctorId: appt.doctorId,
+        date: appt.date,
+        token: { lt: appt.token },
+        status: { in: [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_CONSULTATION] },
+      },
+    });
+    return { token: appt.token, ahead, date: fromDbDate(appt.date) };
+  }
+
+  upcomingForPatient(tx: Tx, clinicId: string, patientIds: string[], now = new Date()) {
+    return tx.appointment.findMany({
+      where: { clinicId, patientId: { in: patientIds }, status: AppointmentStatus.BOOKED, startsAt: { gte: now } },
+      orderBy: { startsAt: 'asc' },
+      include: { doctor: { select: { id: true, name: true } }, patient: { select: { id: true, name: true } } },
+    });
+  }
+
+  private async nextToken(tx: Tx, doctorId: string, date: string): Promise<number> {
+    // Lock per doctor-day so two bookings at once cannot take the same token.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${doctorId}:${date}`}))`;
+    const max = await tx.appointment.aggregate({ where: { doctorId, date: dbDate(date) }, _max: { token: true } });
+    return (max._max.token ?? 0) + 1;
+  }
+
+  private async mustFind(tx: Tx, clinicId: string, id: string) {
+    const a = await tx.appointment.findFirst({ where: { id, clinicId } });
+    if (!a) throw new NotFoundException('Appointment not found');
+    return a;
+  }
+
+  private async mustPatient(tx: Tx, clinicId: string, id: string) {
+    const p = await tx.patient.findFirst({ where: { id, clinicId }, select: { id: true } });
+    if (!p) throw new NotFoundException('Patient not found');
+  }
+}
+
