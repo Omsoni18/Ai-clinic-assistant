@@ -8,6 +8,7 @@ interface Session {
   user: { id: string; mobile: string; name: string | null };
   clinics: { id: string; name: string; role: Role; suspended?: boolean }[];
   platformAdmin?: boolean;
+  subscription?: { plan: string; status: 'TRIAL' | 'ACTIVE' | 'GRACE' | 'EXPIRED'; endsOn: string | null; daysLeft: number } | null;
   doctorId: string | null;
   clinicId: string | null;
   role: Role | null;

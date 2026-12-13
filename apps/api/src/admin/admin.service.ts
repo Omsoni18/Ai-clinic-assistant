@@ -1,6 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { Role } from '../../generated/prisma/enums';
+import { fromDbDate } from '../common/time';
+import { planOf, subscriptionStatus } from '../plans/plans';
+import { SubscriptionsService } from '../plans/subscriptions.service';
+import type { Cycle, PlanCode } from '../plans/plans';
 
 const DAY = 24 * 3600_000;
 
@@ -12,7 +16,7 @@ export interface AdminActor { userId: string | null; ip?: string }
  */
 @Injectable()
 export class AdminService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(private readonly db: PrismaService, private readonly subs: SubscriptionsService = new SubscriptionsService(db)) {}
 
   async clinics(q?: string) {
     return this.db.system(async (tx) => {
@@ -23,6 +27,7 @@ export class AdminService {
         select: {
           id: true, name: true, city: true, phone: true, plan: true, createdAt: true,
           suspendedAt: true, suspendedReason: true, whatsappPhoneNumberId: true,
+          billingCycle: true, trialEndsAt: true, paidUntil: true,
           memberships: { where: { active: true }, select: { role: true, user: { select: { name: true, mobile: true } } } },
         },
       });
@@ -36,7 +41,9 @@ export class AdminService {
       return clinics.map((c) => {
         const owner = c.memberships.find((m) => m.role === Role.OWNER)?.user;
         return {
-          id: c.id, name: c.name, city: c.city, phone: c.phone, plan: c.plan, createdAt: c.createdAt,
+          id: c.id, name: c.name, city: c.city, phone: c.phone, plan: c.plan, planName: planOf(c.plan).name, createdAt: c.createdAt,
+          cycle: c.billingCycle, paidUntil: c.paidUntil ? fromDbDate(c.paidUntil) : null, trialEndsAt: c.trialEndsAt,
+          subscription: subscriptionStatus(c),
           suspendedAt: c.suspendedAt, suspendedReason: c.suspendedReason,
           whatsappConnected: !!c.whatsappPhoneNumberId,
           owner: owner ? { name: owner.name, mobile: owner.mobile } : null,
@@ -81,6 +88,22 @@ export class AdminService {
         clinic: clinics.find((c) => c.id === r.clinicId) ?? null,
       }));
     });
+  }
+
+  subscription(clinicId: string) {
+    return this.subs.overview(clinicId);
+  }
+
+  async setPlan(actor: AdminActor, clinicId: string, input: { plan?: PlanCode; cycle?: Cycle; trialEndsOn?: string | null }) {
+    const r = await this.subs.setPlan(clinicId, input);
+    await this.db.system((tx) => this.record(tx, actor, 'set_plan', clinicId, r as unknown as Record<string, unknown>));
+    return r.after;
+  }
+
+  async recordPayment(actor: AdminActor, clinicId: string, input: { method: string; reference?: string }) {
+    const p = await this.subs.recordPayment(clinicId, actor.userId, input);
+    await this.db.system((tx) => this.record(tx, actor, 'subscription_payment', clinicId, { number: p.number, totalPaise: p.totalPaise, periodEnd: p.periodEnd, method: p.method }));
+    return p;
   }
 
   /** Grant or remove platform admin. Only the command line calls this. */

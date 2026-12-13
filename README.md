@@ -133,6 +133,12 @@ Patients sign in at the same page with their mobile number and tap **My appointm
 
 Platform staff are made admins from the server only: `pnpm --filter @clinic/api platform-admin grant <mobile>` (or `revoke`). The **Platform admin** page lists clinics and can pause or resume one; a paused clinic's staff cannot use the app and no WhatsApp messages go out. Admins never see patient records.
 
+## Plans and subscriptions
+
+Plans follow the spec: Starter ₹1,999 a month (1 doctor), Clinic ₹3,999 (3 doctors), Pro ₹6,999 (10 doctors, several branches), plus 18% GST. Yearly costs 10 months; monthly plans pay a one-time ₹2,999 set-up fee. New clinics get a free trial of the Clinic plan (`TRIAL_DAYS`, default 14). Adding a doctor or branch beyond the plan is refused with a message.
+
+The owner sees the plan, usage, next amount and invoices under Settings → Plan and billing, and a warning banner when the trial or paid period is ending or over. Nothing locks automatically: platform admin decides whether to pause a clinic that has not paid. Platform admin changes plans and records payments received (UPI, bank transfer and so on) on the Platform admin page; each payment extends the paid period and creates a numbered GST invoice (`SUB/2026-27/0001`, SAC 998314, CGST and SGST or IGST from the GSTIN state codes). Set `PLATFORM_LEGAL_NAME`, `PLATFORM_GSTIN` and `PLATFORM_ADDRESS` before issuing real invoices. Online checkout for plans is not built yet.
+
 ## Backups
 
 `pnpm --filter @clinic/api backup` saves the database and all stored files into one encrypted file; `backup:verify` restores it into a temporary database to prove it works; `restore` brings it back on a new server. Schedule, keys and the restore steps are in [docs/BACKUP.md](docs/BACKUP.md).

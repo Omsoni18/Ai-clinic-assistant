@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { settingsOf } from '../reminders/reminders.service';
 import { Role } from '../../generated/prisma/enums';
 import { dbDate, minutes } from '../common/time';
+import { SubscriptionsService } from '../plans/subscriptions.service';
 
 const clinicPatch = z.object({
   name: z.string().min(2),
@@ -49,7 +50,7 @@ const scheduleInput = z.array(
 
 @Controller()
 export class ClinicsController {
-  constructor(private readonly db: PrismaService, private readonly auditLog: AuditService) {}
+  constructor(private readonly db: PrismaService, private readonly auditLog: AuditService, private readonly subs: SubscriptionsService) {}
 
   // ----- Clinic profile -----
 
@@ -75,10 +76,25 @@ export class ClinicsController {
     });
   }
 
+  // ----- Plan and subscription (owner) -----
+
+  @Roles() @Get('clinic/subscription')
+  subscription(@Auth() auth: AuthContext) {
+    return this.subs.overview(auth.clinicId);
+  }
+
+  @Roles() @Get('clinic/subscription/payments/:id')
+  subscriptionInvoice(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.subs.invoice(auth.clinicId, id);
+  }
+
   @Roles() @Post('clinic/branches')
   addBranch(@Auth() auth: AuthContext, @Body() body: unknown) {
     const data = parse(z.object({ name: z.string().min(2), address: z.string().optional() }), body);
-    return this.db.tenant(auth.clinicId, (tx) => tx.branch.create({ data: { ...data, clinicId: auth.clinicId } }));
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      await this.subs.assertWithinLimit(tx, auth.clinicId, 'branches');
+      return tx.branch.create({ data: { ...data, clinicId: auth.clinicId } });
+    });
   }
 
   // ----- Staff -----
@@ -167,6 +183,7 @@ export class ClinicsController {
   @Roles() @Post('doctors')
   async addDoctor(@Auth() auth: AuthContext, @Body() body: unknown) {
     const { mobile, ...data } = parse(doctorInput, body);
+    await this.db.tenant(auth.clinicId, (tx) => this.subs.assertWithinLimit(tx, auth.clinicId, 'doctors'));
     let userId: string | undefined;
     if (mobile) userId = (await this.addMember(auth.clinicId, mobile, data.name, Role.DOCTOR, true)).userId;
     return this.db.tenant(auth.clinicId, (tx) => tx.doctor.create({ data: { ...data, clinicId: auth.clinicId, userId } }));
@@ -178,6 +195,7 @@ export class ClinicsController {
     return this.db.tenant(auth.clinicId, async (tx) => {
       const d = await tx.doctor.findFirst({ where: { id, clinicId: auth.clinicId } });
       if (!d) throw new NotFoundException();
+      if (data.active && !d.active) await this.subs.assertWithinLimit(tx, auth.clinicId, 'doctors');
       return tx.doctor.update({ where: { id }, data });
     });
   }

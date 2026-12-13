@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { AiModule } from './ai/ai.module';
 import { AdminController } from './admin/admin.controller';
 import { AdminService } from './admin/admin.service';
+import { SubscriptionsService } from './plans/subscriptions.service';
 import { PortalController } from './portal/portal.controller';
 import { PortalService } from './portal/portal.service';
 import { AppointmentsController } from './appointments/appointments.controller';
@@ -63,6 +64,7 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     { provide: APP_GUARD, useClass: AuthGuard },
     AuthService,
     AdminService,
+    SubscriptionsService,
     PortalService,
     PatientsService,
     AppointmentsService,

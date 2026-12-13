@@ -103,33 +103,40 @@ model Drug {
 // ---------- Clinic-scoped tables ----------
 
 model Clinic {
-  id                       String           @id @default(uuid()) @db.Uuid
+  id                       String                @id @default(uuid()) @db.Uuid
   name                     String
   address                  String?
   city                     String?
   phone                    String?
-  mapUrl                   String?          @map("map_url")
+  mapUrl                   String?               @map("map_url")
   gstin                    String?
-  plan                     String           @default("starter")
+  /// starter | clinic | pro (see src/plans/plans.ts)
+  plan                     String                @default("starter")
+  billingCycle             BillingCycle          @default(MONTHLY) @map("billing_cycle")
+  /// Free trial end. Null once the clinic has paid or when there was no trial.
+  trialEndsAt              DateTime?             @map("trial_ends_at")
+  /// Last day covered by a recorded subscription payment (IST date).
+  paidUntil                DateTime?             @map("paid_until") @db.Date
   /// Display number patients message, e.g. +919876543210
-  whatsappNumber           String?          @unique @map("whatsapp_number")
+  whatsappNumber           String?               @unique @map("whatsapp_number")
   /// Meta Cloud API phone_number_id, used to route incoming webhooks
-  whatsappPhoneNumberId    String?          @unique @map("whatsapp_phone_number_id")
+  whatsappPhoneNumberId    String?               @unique @map("whatsapp_phone_number_id")
   faq                      String?
   /// Which automatic WhatsApp reminders this clinic sends. Missing keys mean "on".
-  reminderSettings         Json?            @map("reminder_settings")
+  reminderSettings         Json?                 @map("reminder_settings")
   /// Last invoice number used; the next invoice takes this plus one.
-  invoiceSeq               Int              @default(0) @map("invoice_seq")
+  invoiceSeq               Int                   @default(0) @map("invoice_seq")
   /// Set by platform admin to pause the clinic's account: staff cannot sign in and no
   /// WhatsApp messages go out. Patients can still see and download their own records.
-  suspendedAt              DateTime?        @map("suspended_at")
-  suspendedReason          String?          @map("suspended_reason")
+  suspendedAt              DateTime?             @map("suspended_at")
+  suspendedReason          String?               @map("suspended_reason")
   /// Razorpay account of the clinic. The secrets are stored encrypted (AES-256-GCM).
-  razorpayKeyId            String?          @map("razorpay_key_id")
-  razorpaySecretEnc        String?          @map("razorpay_secret_enc")
-  razorpayWebhookSecretEnc String?          @map("razorpay_webhook_secret_enc")
-  createdAt                DateTime         @default(now()) @map("created_at")
+  razorpayKeyId            String?               @map("razorpay_key_id")
+  razorpaySecretEnc        String?               @map("razorpay_secret_enc")
+  razorpayWebhookSecretEnc String?               @map("razorpay_webhook_secret_enc")
+  createdAt                DateTime              @default(now()) @map("created_at")
   branches                 Branch[]
+  subscriptionPayments     SubscriptionPayment[]
   memberships              Membership[]
   doctors                  Doctor[]
   patients                 Patient[]
@@ -722,4 +729,43 @@ model PlatformAuditLog {
 
   @@index([at])
   @@map("platform_audit_logs")
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+/// A subscription payment from a clinic to the platform, recorded by platform admin.
+/// Doubles as the platform's tax invoice to the clinic (18% GST). Never changed or deleted.
+model SubscriptionPayment {
+  id            String       @id @default(uuid()) @db.Uuid
+  clinicId      String       @map("clinic_id") @db.Uuid
+  clinic        Clinic       @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  /// e.g. SUB/2026-27/0001, one series for the whole platform
+  number        String       @unique
+  plan          String
+  cycle         BillingCycle
+  periodStart   DateTime     @map("period_start") @db.Date
+  periodEnd     DateTime     @map("period_end") @db.Date
+  basePaise     Int          @map("base_paise")
+  setupFeePaise Int          @default(0) @map("setup_fee_paise")
+  gstPaise      Int          @map("gst_paise")
+  totalPaise    Int          @map("total_paise")
+  /// upi | bank_transfer | card | cash | cheque
+  method        String
+  reference     String?
+  recordedById  String?      @map("recorded_by_id") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@index([clinicId, createdAt])
+  @@map("subscription_payments")
+}
+
+/// Platform-wide counters (e.g. subscription invoice numbers per financial year).
+model PlatformCounter {
+  key   String @id
+  value Int    @default(0)
+
+  @@map("platform_counters")
 }
