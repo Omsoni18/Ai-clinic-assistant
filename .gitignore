@@ -9,3 +9,4 @@ apps/api/storage
 apps/api/backups
 *.log
 *.tsbuildinfo
+deploy/.env.prod

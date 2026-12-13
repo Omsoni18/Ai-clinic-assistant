@@ -169,6 +169,16 @@ A payment link stays "waiting" and is not counted until Razorpay's signed webhoo
 
 The link and the receipt go out as the `payment_link` and `payment_receipt` templates in the patient's language, so in Cloud mode they reach patients who have not messaged the clinic recently, once those templates are approved in Meta's WhatsApp Manager (see Message templates).
 
+### Treatment packages and GST summary
+
+For treatments over several sittings (root canal, aligners), the owner sets up packages in Settings with a fixed price, number of sittings and GST rate. The desk or the doctor starts a package from the patient page, which issues one bill for the full price; payment is taken on that bill as usual. Doctors, nurses and the desk tick off each sitting, once per visit, and the package completes after the last one. Only the accountant (or owner) can stop a package, and cancelling the bill closes its package. Everything is in the audit log.
+
+Billing → GST summary (accountant and owner) totals bills by GST rate for any range of dates up to a year, split into CGST and SGST, with cancelled bills listed but not counted, and downloads it as a CSV for the clinic's accountant. Patient services are treated as supplied within the clinic's state.
+
+## Deploying
+
+[docs/DEPLOY.md](docs/DEPLOY.md) covers a single-server setup with Docker (Postgres, API, web and Caddy for HTTPS), the settings checklist, backups inside Docker, and what must be in place before a real launch (an SMS provider first: without it nobody can sign in in production).
+
 ## Status
 
 What is done, what is missing and what each next cycle covers is tracked in [docs/STATUS.md](docs/STATUS.md).
@@ -178,6 +188,6 @@ What is done, what is missing and what each next cycle covers is tracked in [doc
 - Speech-to-text provider not chosen yet.
 - The drug list is a small sample; production needs a licensed drug database.
 - PDFs use Latin fonts only; Indic fonts come with milestone 2.
-- OTP is not sent by SMS yet (needs an SMS provider with DLT registration).
+- OTP is not sent by SMS yet (needs an SMS provider with DLT registration). This blocks signing in on a production server.
 - Files are stored on local disk; production should use object storage in an India region.
 - Prisma logs a harmless pg deprecation warning ("client.query while executing").

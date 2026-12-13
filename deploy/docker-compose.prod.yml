@@ -1,0 +1,66 @@
+# Single-server production setup: Postgres, API, web and Caddy (HTTPS).
+# Copy deploy/.env.prod.example to deploy/.env.prod, fill it in, then see docs/DEPLOY.md.
+name: clinic
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: clinic
+      POSTGRES_DB: clinic
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clinic -d clinic"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: { context: .., target: api }
+    image: clinic-api
+    restart: unless-stopped
+    env_file: .env.prod
+    environment:
+      DATABASE_URL: postgresql://clinic_app:${APP_DB_PASSWORD}@postgres:5432/clinic
+      MIGRATION_DATABASE_URL: postgresql://clinic:${DB_OWNER_PASSWORD}@postgres:5432/clinic
+      PORT: "4000"
+      STORAGE_DIR: /app/apps/api/storage
+      BACKUP_DIR: /app/apps/api/backups
+    volumes:
+      - storage:/app/apps/api/storage
+      - backups:/app/apps/api/backups
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  web:
+    build:
+      context: ..
+      target: web
+      args: { API_INTERNAL_URL: "http://api:4000" }
+    image: clinic-web
+    restart: unless-stopped
+    environment:
+      # Caddy sets X-Forwarded-For itself and ignores what the browser sends.
+      WEB_TRUST_FORWARDED_FOR: "true"
+    depends_on: [api]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS}
+    ports: ["${HTTP_PORT:-80}:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [api, web]
+
+volumes:
+  pgdata:
+  storage:
+  backups:
+  caddy_data:
