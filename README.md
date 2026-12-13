@@ -20,6 +20,12 @@ apps/api   NestJS API, Prisma, Postgres (port 4000)
 apps/web   Next.js web app (port 3000)
 ```
 
+## Try it in your browser (GitHub Codespaces)
+
+No installs needed. On the repository page click **Code**, then the **Codespaces** tab, then **Create codespace on main**. If you want AI features, GitHub asks for an `ANTHROPIC_API_KEY` on the create page; you can leave it empty. The first start takes about 5 minutes while it installs everything and loads demo data. When the terminal says the app is starting, open the **Ports** tab and click the globe next to port **3000**.
+
+The setup lives in `.devcontainer/`. The web app forwards `/api/*` to the API, so only port 3000 needs to be open in the browser.
+
 ## Running locally
 
 Requirements: Node 22+, pnpm 10, Docker (or your own Postgres 16 and Redis 7).
