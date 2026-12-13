@@ -52,7 +52,7 @@ Last updated: cycle 4 (2026-12-13).
 | M1 | Waitlist for full days. | VERIFIED (cycle 6) |
 | M2 | Report and image uploads on the patient record. | VERIFIED (cycle 7) |
 | M3 | Consent and communication preferences (opt-in, opt-out, promotional). | VERIFIED (cycle 3): patient page, STOP/START, consent history. |
-| M4 | Data export and deletion workflow for a patient (DPDP). | NOT STARTED |
+| M4 | Data export and deletion workflow for a patient (DPDP). | VERIFIED (cycle 8) |
 | M5 | Backup and restore procedure: not documented or tested. | NOT STARTED |
 | M6 | Subscription and plan management. | NOT STARTED |
 | M7 | Live queue refresh. | VERIFIED: already refreshes every 20 seconds (cycle 1 report was wrong). |
@@ -141,3 +141,11 @@ Last updated: cycle 4 (2026-12-13).
 - Tests: 78 API tests pass (7 new): encrypted on disk and identical bytes back, wrong type, empty and over 10 MB refused, nurse allowed, receptionist and accountant refused, clinic isolation, visit must belong to the patient, only doctors remove, audit trail, legacy unencrypted files and path traversal. Browser check: a doctor uploaded an X-ray and a report, the X-ray opened in the viewer, a fake PDF was refused with a clear message, a receptionist saw no files section and got 403 from the API, the consultation page worked on a phone in Gujarati, and the file on disk starts with the encryption header.
 - Not done: removed files keep their encrypted bytes until patient data deletion (M4). Files patients send on WhatsApp are not yet saved to their record.
 - Next: M4 patient data export and deletion (DPDP).
+
+### Cycle 8: patient data export and erasure (M4, DPDP)
+
+- Built: the clinic owner can download a patient's full record as a ZIP (details, consents, appointments, visits and prescriptions, bills and payments, reminders, waitlist, WhatsApp messages, prescription PDFs and uploaded files, with a README), and can erase a patient's personal data after typing their name.
+- Erasure removes name, number, date of birth, ABHA id and notes, deletes WhatsApp chats (kept but unlinked when family members share the number), reminders, uploaded files and prescription PDFs (the bytes too), withdraws consents, and cancels upcoming appointments and waitlist places. Visits, prescriptions and bills stay, without name or number, because medical and tax rules require clinics to keep them. Erased patients no longer show in search. Both actions are owner only and audited.
+- Tests: 82 API tests pass (4 new): ZIP contents match the record byte for byte, roles, name confirmation, everything erased or kept as listed, files gone from disk, family-shared chats kept. Browser check: downloaded a ZIP (valid, with the X-ray), erased a test patient through the confirmation, the page shows "Erased patient" and search finds nothing; no page errors.
+- Open question for the clinic: how long to keep de-identified treatment records and bills (commonly 3 years for medical records under the medical council rules and 6 years for GST records). There is no automatic purge after that yet.
+- Next: M5 backup and restore.

@@ -8,6 +8,7 @@ import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell
 import { PatientPicker } from '@/components/PatientPicker';
 import { VisitCard } from '@/components/VisitCard';
 import { PatientFiles } from '@/components/PatientFiles';
+import { PatientPrivacy } from '@/components/PatientPrivacy';
 import { tk, useT } from '@/lib/i18n';
 
 export default function PatientPage() {
@@ -81,6 +82,7 @@ export default function PatientPage() {
           </section>
           {clinical && <PatientFiles patientId={p.id} onError={setError} />}
           <Preferences p={p} onChange={load} onError={setError} />
+          {session?.role === 'OWNER' && <PatientPrivacy p={p} onDone={load} onError={setError} />}
           <section className="card">
             <h2 className="h2 mb-2">{t('Appointments')}</h2>
             <ul className="space-y-1 text-sm">

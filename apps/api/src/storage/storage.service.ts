@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
-import { mkdir, readFile, rename, writeFile } from 'fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
 import { dirname, join, resolve } from 'path';
 import { env } from '../config/env';
 import { dataKey, encryptionReady } from '../common/crypto';
@@ -34,6 +34,11 @@ export class StorageService {
 
   async get(key: string): Promise<Buffer> {
     return this.open(await readFile(this.path(key)));
+  }
+
+  /** Deletes a file for good. Missing files are ignored. */
+  async delete(key: string): Promise<void> {
+    await rm(this.path(key), { force: true });
   }
 
   /** Whether files written now are encrypted. */

@@ -23,6 +23,8 @@ import { RemindersController } from './reminders/reminders.controller';
 import { RemindersService } from './reminders/reminders.service';
 import { StorageService } from './storage/storage.service';
 import { BotService } from './whatsapp/bot.service';
+import { PrivacyController } from './privacy/privacy.controller';
+import { PrivacyService } from './privacy/privacy.service';
 import { FilesController } from './files/files.controller';
 import { FilesService } from './files/files.service';
 import { WaitlistController } from './waitlist/waitlist.controller';
@@ -43,6 +45,7 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     AppointmentsController,
     WaitlistController,
     FilesController,
+    PrivacyController,
     ConsultationsController,
     WebhookController,
     InboxController,
@@ -57,6 +60,7 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     AppointmentsService,
     WaitlistService,
     FilesService,
+    PrivacyService,
     ConsultationsService,
     PrescriptionAiService,
     PdfService,
