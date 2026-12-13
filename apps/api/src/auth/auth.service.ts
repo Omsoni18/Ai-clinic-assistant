@@ -4,6 +4,7 @@ import { PrismaService } from '../db/prisma.service';
 import { type SessionMeta, startSession } from '../common/auth';
 import { env } from '../config/env';
 import { Role } from '../../generated/prisma/enums';
+import { planOf, subscriptionStatus, trialDays } from '../plans/plans';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
@@ -126,7 +127,11 @@ export class AuthService {
   async createClinic(userId: string, sessionId: string, input: { clinicName: string; ownerName: string; city?: string; address?: string; phone?: string }, meta: SessionMeta = {}) {
     return this.db.system(async (tx) => {
       const clinic = await tx.clinic.create({
-        data: { name: input.clinicName, city: input.city, address: input.address, phone: input.phone },
+        // New clinics try the Clinic plan free; platform admin moves them to a paid plan.
+        data: {
+          name: input.clinicName, city: input.city, address: input.address, phone: input.phone,
+          plan: 'clinic', trialEndsAt: new Date(Date.now() + trialDays() * 86_400_000),
+        },
       });
       await tx.user.update({ where: { id: userId }, data: { name: input.ownerName } });
       await tx.membership.create({ data: { userId, clinicId: clinic.id, role: Role.OWNER } });
@@ -143,6 +148,9 @@ export class AuthService {
         where: { userId, active: true },
         include: { clinic: { select: { id: true, name: true, suspendedAt: true } } },
       });
+      const clinic = clinicId && role === Role.OWNER
+        ? await tx.clinic.findUnique({ where: { id: clinicId }, select: { plan: true, trialEndsAt: true, paidUntil: true } })
+        : null;
       const doctor = clinicId
         ? await tx.doctor.findFirst({ where: { clinicId, userId }, select: { id: true } })
         : null;
@@ -150,6 +158,8 @@ export class AuthService {
         user: { id: user.id, mobile: user.mobile, name: user.name },
         clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt })),
         platformAdmin: user.platformAdmin,
+        // Owners see a warning when the trial or paid period is ending or over.
+        subscription: clinic ? { plan: planOf(clinic.plan).name, ...subscriptionStatus(clinic) } : null,
         doctorId: doctor?.id ?? null,
         clinicId: clinicId ?? null,
         role: role ?? null,

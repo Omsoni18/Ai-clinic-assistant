@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { api, type Role } from '@/lib/api';
+import { api, dateLabel, type Role } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { LangSwitch, tk, useT } from '@/lib/i18n';
 
@@ -80,7 +80,28 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </header>
+      <PlanBanner />
       <main className="mx-auto max-w-7xl px-4 py-6 print:p-0">{children}</main>
+    </div>
+  );
+}
+
+/** Owner-only reminder when the trial or paid period is ending or over. Nothing is locked by it. */
+function PlanBanner() {
+  const { session } = useSession();
+  const t = useT();
+  const sub = session?.subscription;
+  if (!sub || sub.status === 'ACTIVE' || (sub.status === 'TRIAL' && sub.daysLeft > 3)) return null;
+  const text =
+    sub.status === 'TRIAL' ? t('Your free trial ends on {date}.', { date: dateLabel(sub.endsOn!) })
+    : sub.status === 'GRACE' ? t('Your plan ended on {date}. Please pay within {days} days to avoid interruption.', { date: dateLabel(sub.endsOn!), days: sub.daysLeft })
+    : t('Your plan has ended. Please pay to keep using the app.');
+  return (
+    <div className={`print:hidden ${sub.status === 'TRIAL' ? 'bg-sky-50 text-sky-800' : 'bg-amber-50 text-amber-900'}`}>
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm">
+        <span>{text}</span>
+        <Link href="/settings/plan" className="font-medium underline">{t('Plan and billing')}</Link>
+      </div>
     </div>
   );
 }

@@ -8,7 +8,7 @@ Last updated: cycle 4 (2026-12-13).
 
 | Module | Status | Notes |
 |---|---|---|
-| 1. Clinic setup and administration | IN PROGRESS | Profile, branches, doctors, timings, holidays, fees, staff and roles are done. Missing: subscription plans, staff invitation messages, branch selection in the UI. |
+| 1. Clinic setup and administration | IN PROGRESS | Profile, branches, doctors, timings, holidays, fees, staff and roles are done. Missing: staff invitation messages, branch selection in the UI. Plans and subscriptions added in cycle 11. |
 | 2. Appointments and queue | IN PROGRESS | Slots, booking, walk-ins, tokens, statuses, reschedule, cancel, no-show and live refresh are done. Missing: waitlist, week calendar view. |
 | 3. WhatsApp AI receptionist | IN PROGRESS | Booking, cancel, reschedule, queue position, FAQ, prescription resend, safety and handoff, opt-out and templates, and sharing unpaid bills with a payment link are done. Missing: voice notes (needs STT). |
 | 4. Patient records | IN PROGRESS | Profiles, family, visits, vitals, allergies, conditions, prescriptions, search, audit are done. Missing: report and image uploads, consent screen for staff, data export. |
@@ -54,7 +54,7 @@ Last updated: cycle 4 (2026-12-13).
 | M3 | Consent and communication preferences (opt-in, opt-out, promotional). | VERIFIED (cycle 3): patient page, STOP/START, consent history. |
 | M4 | Data export and deletion workflow for a patient (DPDP). | VERIFIED (cycle 8) |
 | M5 | Backup and restore procedure: not documented or tested. | VERIFIED (cycle 9) |
-| M6 | Subscription and plan management. | NOT STARTED |
+| M6 | Subscription and plan management. | VERIFIED (cycle 11). Online checkout for plans not built (needs the platform's own payment gateway account). |
 | M7 | Live queue refresh. | VERIFIED: already refreshes every 20 seconds (cycle 1 report was wrong). |
 | M8 | Today's queue is not available offline. | NOT STARTED |
 | M9 | Security headers on the API (HSTS, no sniffing, no framing). | VERIFIED (cycle 1) |
@@ -164,4 +164,12 @@ Last updated: cycle 4 (2026-12-13).
 - Tests: 96 API tests pass (10 new): admin-only access, no patient data in the admin list, pause blocks staff and WhatsApp and resume restores them, audit in both logs, the app role cannot change the platform log; the portal shows family records across clinics and nothing else, PDF download and cancel only for one's own records, patients cannot reach staff endpoints. Browser check: patient signed in on a phone, cancelled one of two appointments, page works in Gujarati; another patient opened a prescription PDF; admin paused the demo clinic, the receptionist then saw it marked Paused at sign-in, and after resume signed straight in. No page errors.
 - Not done: patients cannot book or reschedule from the portal yet (WhatsApp does this). Plan and billing for clinics (M6) is next to the pause switch but not built.
 - Next: M6 subscriptions and plans.
+
+### Cycle 11: plans and subscriptions (M6)
+
+- Built: the three plans from the spec with doctor and branch limits, monthly or yearly billing (yearly = 10 months, no set-up fee), the ₹2,999 set-up fee on the first monthly payment, 18% GST, and a 14-day free trial of the Clinic plan for new clinics (existing clinics got a 14-day trial too). Owners get a Plan and billing page and a banner when the trial or payment is ending or over. Platform admin changes plan, cycle or trial end and records payments received; each payment extends the paid period from the last paid day and creates a numbered tax invoice with CGST/SGST or IGST. Payments cannot be changed or deleted, and every admin action is in the platform log and the clinic's log.
+- Decision taken: nothing locks automatically when a plan lapses. There is a 7-day "payment due" period, then "expired"; platform admin pauses an account by hand. This avoids cutting off a clinic mid-day over a late bank transfer.
+- Tests: 107 API tests pass (11 new): prices, periods, financial year, status changes; new-clinic trial; owner only; doctor and branch limits (refused doctor creates no login, deactivating frees a place, reactivating is checked, admin cannot downgrade below usage); admin only; payments chain periods and number invoices across clinics; GST split by state; other clinics get 404; payments are immutable. Browser check: admin set the demo trial to have ended, the owner saw the warning banner and "Payment due", admin recorded a UPI payment, the banner went away and the owner opened the printed tax invoice; a receptionist was refused the plan page. No page errors.
+- Not done: online checkout for plans (needs the platform's own Razorpay account and webhook), WhatsApp fair-use message limits per plan, and the Pro plan's extra features (ABDM, teleconsultation).
+- Next: M11 WhatsApp Utility templates for payment links and receipts.
 

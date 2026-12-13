@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, rupees } from '@/lib/api';
 import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
@@ -14,7 +15,10 @@ export default function SettingsPage() {
   const wrap = (fn: () => Promise<unknown>) => async () => { setError(null); try { await fn(); } catch (e) { setError((e as Error).message); } };
   return (
     <Shell>
-      <h1 className="h1 mb-4">{t('Clinic settings')}</h1>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="h1">{t('Clinic settings')}</h1>
+        <Link href="/settings/plan" className="btn-secondary">{t('Plan and billing')}</Link>
+      </div>
       <ErrorNote error={error} />
       <div className="mt-3 grid gap-4 lg:grid-cols-2">
         <ClinicProfile wrap={wrap} />
