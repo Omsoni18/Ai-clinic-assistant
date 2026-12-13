@@ -1,0 +1,14 @@
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+// Tests run against a separate database. The app connects as the restricted role so RLS is exercised.
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? 'postgresql://clinic_app:clinic_app@localhost:5432/clinic_test';
+process.env.MIGRATION_DATABASE_URL = process.env.TEST_MIGRATION_DATABASE_URL ?? 'postgresql://clinic:clinic@localhost:5432/clinic_test';
+process.env.JWT_SECRET = 'test-secret';
+process.env.OTP_DEV_MODE = 'true';
+process.env.NODE_ENV = 'test';
+process.env.STORAGE_DIR = join(tmpdir(), 'clinic-test-storage');
+process.env.WHATSAPP_MODE = 'simulator';
+process.env.WHATSAPP_APP_SECRET = '';
+process.env.PUBLIC_BASE_URL = 'https://app.example.test';
+process.env.API_PUBLIC_URL = 'https://api.example.test';

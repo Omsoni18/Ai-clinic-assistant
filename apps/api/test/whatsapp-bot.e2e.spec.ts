@@ -1,0 +1,159 @@
+import type { INestApplication } from '@nestjs/common';
+import { createHmac } from 'crypto';
+import { bootApp, FakeClaude, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse } from './helpers';
+
+describe('WhatsApp AI receptionist', () => {
+  let app: INestApplication;
+  let claude: FakeClaude;
+  let c: Awaited<ReturnType<typeof seedClinic>>;
+  let token: string;
+  const monday = nextMonday();
+  const sim = (from: string, body: Record<string, unknown>) => http(app, token).post('/whatsapp/simulator').send({ from, ...body }).expect(201);
+
+  beforeAll(async () => {
+    await resetDb();
+    c = await seedClinic();
+    ({ app, claude } = await bootApp());
+    token = (await login(app, c.users.receptionist.mobile)).token;
+  });
+  afterAll(async () => {
+    await app.close();
+    await owner.$disconnect();
+  });
+  beforeEach(() => {
+    claude.createQueue = [];
+    claude.calls = [];
+  });
+
+  it('answers emergency words instantly, without the AI, and alerts the clinic', async () => {
+    const res = await sim('9811100001', { text: 'Papa ko seene mein dard ho raha hai' });
+    expect(claude.calls).toHaveLength(0);
+    expect(res.body.mode).toBe('HUMAN');
+    expect(res.body.alert).toMatch(/^EMERGENCY/);
+    expect(res.body.messages.at(-1).content).toContain('108');
+  });
+
+  it('hands over to staff when the patient asks for a person', async () => {
+    const res = await sim('9811100002', { text: 'Please call me, I want to talk to staff' });
+    expect(res.body.mode).toBe('HUMAN');
+    expect(claude.calls).toHaveLength(0);
+  });
+
+  it('books a new patient end to end through tools', async () => {
+    const from = '9811100003';
+    // Turn 1: patient asks; bot checks slots and offers them as buttons
+    claude.createQueue.push(
+      toolUse('get_slots', { doctor_id: c.doctor.id, date: monday }),
+      toolUse('offer_choices', {
+        text: 'Dr. Test Doctor ke free slots:',
+        choices: [{ id: `slot:${monday}T10:00:00+05:30`, title: '10:00 AM', description: null }],
+      }),
+      say(''),
+    );
+    let res = await sim(from, { text: 'Somvar ko doctor se milna hai' });
+    const offered = res.body.messages.at(-1);
+    expect(offered.kind).toBe('interactive');
+    expect(offered.payload.choices[0].title).toBe('10:00 AM');
+    // The AI saw the doctor list and clinic details in its context
+    const firstCall = claude.calls[0].params;
+    expect(firstCall.system[1].text).toContain(c.doctor.id);
+    expect(firstCall.system[1].text).toContain('No patient is registered on this number yet');
+
+    // Turn 2: taps the slot; bot registers and books
+    claude.createQueue.push(
+      toolUse('register_patient', { name: 'Ravi Kumar', age_years: 40, gender: 'male' }),
+    );
+    // patient_id comes from the tool result; resolve it lazily
+    const realCreate = claude.api.beta.messages.create;
+    claude.api.beta.messages.create = async (params: any) => {
+      const last = params.messages.at(-1);
+      const result = Array.isArray(last.content) ? last.content.find((b: any) => b.type === 'tool_result') : null;
+      if (result && claude.createQueue.length === 0 && result.content.includes('patient_id')) {
+        const { patient_id } = JSON.parse(result.content);
+        claude.createQueue.push(
+          toolUse('book_appointment', { patient_id, doctor_id: c.doctor.id, starts_at: `${monday}T10:00:00+05:30` }),
+          say('Booked! Token 1 with Dr. Test Doctor, 10:00 AM.'),
+        );
+      }
+      return realCreate(params);
+    };
+    const turn2 = claude.calls.length;
+    res = await sim(from, { choice: { id: `slot:${monday}T10:00:00+05:30`, title: '10:00 AM' } });
+    claude.api.beta.messages.create = realCreate;
+    expect(res.body.messages.at(-1).content).toContain('Token 1');
+
+    const rec = await http(app, token).get(`/appointments/queue?date=${monday}`).expect(200);
+    expect(rec.body).toHaveLength(1);
+    expect(rec.body[0]).toMatchObject({ source: 'WHATSAPP', token: 1, patient: { name: 'Ravi Kumar', mobile: '919811100003' } });
+    // History sent to the model shows the tapped button
+    const sentHistory = JSON.stringify(claude.calls[turn2].params.messages);
+    expect(sentHistory).toContain('Tapped \\"10:00 AM\\"');
+  });
+
+  it('will not book or cancel for a patient on another number', async () => {
+    claude.createQueue.push(
+      toolUse('book_appointment', { patient_id: c.patients[0].id, doctor_id: c.doctor.id, starts_at: `${monday}T10:30:00+05:30` }),
+      say('Sorry, I could not do that.'),
+    );
+    await sim('9811100004', { text: 'Book for Amit Joshi' });
+    const toolResult = claude.calls[1].params.messages.at(-1).content[0];
+    expect(toolResult.is_error).toBe(true);
+    expect(toolResult.content).toMatch(/not registered on this WhatsApp number/);
+  });
+
+  it('hands over after two failed attempts', async () => {
+    const from = '9811100005';
+    claude.createQueue.push(toolUse('cannot_help', { reason: 'unclear' }), say('Sorry, could you say that another way?'));
+    let res = await sim(from, { text: 'asdf qwer' });
+    expect(res.body.mode).toBe('BOT');
+    claude.createQueue.push(toolUse('cannot_help', { reason: 'unclear again' }), say('Staff will reply.'));
+    res = await sim(from, { text: 'zxcv' });
+    expect(res.body.mode).toBe('HUMAN');
+    expect(res.body.alert).toMatch(/could not help twice/);
+
+    // In staff mode, the AI stays quiet
+    claude.calls = [];
+    await sim(from, { text: 'hello?' });
+    expect(claude.calls).toHaveLength(0);
+  });
+
+  it('falls back to staff if the AI errors', async () => {
+    const res = await sim('9811100006', { text: 'Timings?' }); // no queued response → error
+    expect(res.body.mode).toBe('HUMAN');
+    expect(res.body.alert).toMatch(/error/);
+  });
+
+  it('staff can reply and hand the chat back to the AI', async () => {
+    const list = await http(app, token).get('/whatsapp/conversations?alerts=true').expect(200);
+    const conv = list.body[0];
+    await http(app, token).post(`/whatsapp/conversations/${conv.id}/reply`).send({ text: 'Hi, this is Komal from the clinic' }).expect(201);
+    const after = await http(app, token).post(`/whatsapp/conversations/${conv.id}/release`).expect(201);
+    expect(after.body.mode).toBe('BOT');
+    expect(after.body.alert).toBeNull();
+  });
+
+  it('routes a signed Cloud API webhook to the right clinic', async () => {
+    process.env.WHATSAPP_APP_SECRET = 'app-secret';
+    await owner.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+      await tx.clinic.update({ where: { id: c.clinic.id }, data: { whatsappPhoneNumberId: 'PNID1' } });
+    });
+    const body = {
+      entry: [{ changes: [{ value: {
+        metadata: { phone_number_id: 'PNID1' },
+        contacts: [{ wa_id: '919811100007', profile: { name: 'Meena' } }],
+        messages: [{ id: 'wamid.1', from: '919811100007', type: 'text', text: { body: 'saans nahi aa rahi' } }],
+      } }] }],
+    };
+    const raw = JSON.stringify(body);
+    const sig = `sha256=${createHmac('sha256', 'app-secret').update(raw).digest('hex')}`;
+    await http(app).post('/whatsapp/webhook').set('content-type', 'application/json').set('x-hub-signature-256', 'sha256=bad').send(raw).expect(403);
+    await http(app).post('/whatsapp/webhook').set('content-type', 'application/json').set('x-hub-signature-256', sig).send(raw).expect(200);
+    await http(app).post('/whatsapp/webhook').set('content-type', 'application/json').set('x-hub-signature-256', sig).send(raw).expect(200); // retry is ignored
+    await new Promise((r) => setTimeout(r, 300));
+    const thread = await http(app, token).get('/whatsapp/simulator?from=9811100007').expect(200);
+    expect(thread.body.alert).toMatch(/^EMERGENCY/);
+    expect(thread.body.messages.filter((m: { direction: string }) => m.direction === 'IN')).toHaveLength(1);
+    process.env.WHATSAPP_APP_SECRET = '';
+  });
+});

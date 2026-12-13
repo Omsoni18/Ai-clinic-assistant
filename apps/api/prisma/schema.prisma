@@ -1,0 +1,403 @@
+// Data model for the AI clinic assistant (milestone 1).
+// Every table with a clinic_id is protected by Postgres row-level security; see the
+// tenant_isolation migration. Money is stored in paise (integer).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  OWNER
+  DOCTOR
+  RECEPTIONIST
+  NURSE
+  ACCOUNTANT
+}
+
+enum AppointmentStatus {
+  BOOKED
+  CHECKED_IN
+  IN_CONSULTATION
+  DONE
+  NO_SHOW
+  CANCELLED
+}
+
+enum AppointmentSource {
+  WHATSAPP
+  DESK
+  WALK_IN
+}
+
+enum PrescriptionStatus {
+  DRAFT
+  SIGNED
+}
+
+enum ConversationMode {
+  BOT
+  HUMAN
+}
+
+enum MessageDirection {
+  IN
+  OUT
+}
+
+enum MessageAuthor {
+  PATIENT
+  AI
+  STAFF
+  SYSTEM
+}
+
+// ---------- Global tables (no clinic_id) ----------
+
+model User {
+  id          String       @id @default(uuid()) @db.Uuid
+  mobile      String       @unique
+  name        String?
+  createdAt   DateTime     @default(now()) @map("created_at")
+  memberships Membership[]
+  doctor      Doctor[]
+
+  @@map("users")
+}
+
+model OtpCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  mobile     String
+  codeHash   String    @map("code_hash")
+  expiresAt  DateTime  @map("expires_at")
+  attempts   Int       @default(0)
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([mobile, createdAt])
+  @@map("otp_codes")
+}
+
+/// Licensed drug list used for medicine auto-complete. Shared across clinics.
+model Drug {
+  id       String  @id @default(uuid()) @db.Uuid
+  brand    String
+  generic  String
+  strength String?
+  form     String?
+
+  @@index([brand])
+  @@index([generic])
+  @@map("drugs")
+}
+
+// ---------- Clinic-scoped tables ----------
+
+model Clinic {
+  id                    String         @id @default(uuid()) @db.Uuid
+  name                  String
+  address               String?
+  city                  String?
+  phone                 String?
+  mapUrl                String?        @map("map_url")
+  gstin                 String?
+  plan                  String         @default("starter")
+  /// Display number patients message, e.g. +919876543210
+  whatsappNumber        String?        @unique @map("whatsapp_number")
+  /// Meta Cloud API phone_number_id, used to route incoming webhooks
+  whatsappPhoneNumberId String?        @unique @map("whatsapp_phone_number_id")
+  faq                   String?
+  createdAt             DateTime       @default(now()) @map("created_at")
+  branches              Branch[]
+  memberships           Membership[]
+  doctors               Doctor[]
+  patients              Patient[]
+  appointments          Appointment[]
+  visits                Visit[]
+  prescriptions         Prescription[]
+  conversations         Conversation[]
+  messages              Message[]
+  consents              Consent[]
+  auditLogs             AuditLog[]
+  schedules             DoctorSchedule[]
+  holidays              Holiday[]
+
+  @@map("clinics")
+}
+
+model Branch {
+  id        String           @id @default(uuid()) @db.Uuid
+  clinicId  String           @map("clinic_id") @db.Uuid
+  clinic    Clinic           @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  name      String
+  address   String?
+  schedules DoctorSchedule[]
+
+  @@index([clinicId])
+  @@map("branches")
+}
+
+model Membership {
+  id        String   @id @default(uuid()) @db.Uuid
+  clinicId  String   @map("clinic_id") @db.Uuid
+  clinic    Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, clinicId])
+  @@index([clinicId])
+  @@map("memberships")
+}
+
+model Doctor {
+  id                  String           @id @default(uuid()) @db.Uuid
+  clinicId            String           @map("clinic_id") @db.Uuid
+  clinic              Clinic           @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  userId              String?          @map("user_id") @db.Uuid
+  user                User?            @relation(fields: [userId], references: [id])
+  name                String
+  qualification       String
+  registrationNumber  String           @map("registration_number")
+  registrationCouncil String           @map("registration_council")
+  specialty           String
+  /// Consultation fee in paise
+  feePaise            Int              @map("fee_paise")
+  slotMinutes         Int              @default(15) @map("slot_minutes")
+  active              Boolean          @default(true)
+  schedules           DoctorSchedule[]
+  holidays            Holiday[]
+  appointments        Appointment[]
+  visits              Visit[]
+  prescriptions       Prescription[]
+
+  @@unique([clinicId, userId])
+  @@index([clinicId])
+  @@map("doctors")
+}
+
+/// A weekly working block, e.g. Monday 09:00–13:00. Times are clinic-local (IST).
+model DoctorSchedule {
+  id        String  @id @default(uuid()) @db.Uuid
+  clinicId  String  @map("clinic_id") @db.Uuid
+  clinic    Clinic  @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  doctorId  String  @map("doctor_id") @db.Uuid
+  doctor    Doctor  @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  branchId  String? @map("branch_id") @db.Uuid
+  branch    Branch? @relation(fields: [branchId], references: [id])
+  /// 0 = Sunday … 6 = Saturday
+  weekday   Int
+  startTime String  @map("start_time")
+  endTime   String  @map("end_time")
+
+  @@index([clinicId, doctorId])
+  @@map("doctor_schedules")
+}
+
+/// A day off. doctorId null means the whole clinic is closed.
+model Holiday {
+  id       String   @id @default(uuid()) @db.Uuid
+  clinicId String   @map("clinic_id") @db.Uuid
+  clinic   Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  doctorId String?  @map("doctor_id") @db.Uuid
+  doctor   Doctor?  @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  date     DateTime @db.Date
+  reason   String?
+
+  @@index([clinicId, date])
+  @@map("holidays")
+}
+
+model Patient {
+  id                String         @id @default(uuid()) @db.Uuid
+  clinicId          String         @map("clinic_id") @db.Uuid
+  clinic            Clinic         @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  name              String
+  mobile            String
+  dob               DateTime?      @db.Date
+  ageYears          Int?           @map("age_years")
+  gender            String?
+  language          String         @default("hi")
+  allergies         String[]
+  chronicConditions String[]       @map("chronic_conditions")
+  abhaId            String?        @map("abha_id")
+  /// Patients sharing a familyGroupId are one family (e.g. a parent managing children).
+  familyGroupId     String?        @map("family_group_id") @db.Uuid
+  notes             String?
+  createdAt         DateTime       @default(now()) @map("created_at")
+  appointments      Appointment[]
+  visits            Visit[]
+  prescriptions     Prescription[]
+  consents          Consent[]
+  conversations     Conversation[]
+
+  @@index([clinicId, mobile])
+  @@index([clinicId, name])
+  @@map("patients")
+}
+
+model Appointment {
+  id        String            @id @default(uuid()) @db.Uuid
+  clinicId  String            @map("clinic_id") @db.Uuid
+  clinic    Clinic            @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId String            @map("patient_id") @db.Uuid
+  patient   Patient           @relation(fields: [patientId], references: [id])
+  doctorId  String            @map("doctor_id") @db.Uuid
+  doctor    Doctor            @relation(fields: [doctorId], references: [id])
+  /// Clinic-local calendar date of the appointment
+  date      DateTime          @db.Date
+  startsAt  DateTime          @map("starts_at")
+  endsAt    DateTime          @map("ends_at")
+  /// Queue token for this doctor on this date, starting at 1
+  token     Int
+  status    AppointmentStatus @default(BOOKED)
+  source    AppointmentSource
+  notes     String?
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+  visit     Visit?
+
+  @@unique([doctorId, date, token])
+  @@index([clinicId, date])
+  @@index([patientId])
+  @@map("appointments")
+}
+
+model Visit {
+  id            String        @id @default(uuid()) @db.Uuid
+  clinicId      String        @map("clinic_id") @db.Uuid
+  clinic        Clinic        @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  appointmentId String?       @unique @map("appointment_id") @db.Uuid
+  appointment   Appointment?  @relation(fields: [appointmentId], references: [id])
+  patientId     String        @map("patient_id") @db.Uuid
+  patient       Patient       @relation(fields: [patientId], references: [id])
+  doctorId      String        @map("doctor_id") @db.Uuid
+  doctor        Doctor        @relation(fields: [doctorId], references: [id])
+  /// { bpSystolic, bpDiastolic, pulse, weightKg, heightCm, tempC, spo2, sugarMgDl }
+  vitals        Json?
+  complaints    String?
+  findings      String?
+  /// As stated by the doctor. The AI never suggests a diagnosis.
+  diagnosis     String?
+  notes         String?
+  createdAt     DateTime      @default(now()) @map("created_at")
+  prescription  Prescription?
+
+  @@index([clinicId, patientId])
+  @@map("visits")
+}
+
+model Prescription {
+  id           String             @id @default(uuid()) @db.Uuid
+  clinicId     String             @map("clinic_id") @db.Uuid
+  clinic       Clinic             @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  visitId      String             @unique @map("visit_id") @db.Uuid
+  visit        Visit              @relation(fields: [visitId], references: [id])
+  patientId    String             @map("patient_id") @db.Uuid
+  patient      Patient            @relation(fields: [patientId], references: [id])
+  doctorId     String             @map("doctor_id") @db.Uuid
+  doctor       Doctor             @relation(fields: [doctorId], references: [id])
+  status       PrescriptionStatus @default(DRAFT)
+  /// Raw dictation transcript the draft was built from
+  transcript   String?
+  complaints   String?
+  findings     String?
+  diagnosis    String?
+  /// [{ name, generic, strength, form, dose, frequency, duration, timing, instructions, drugId }]
+  medicines    Json               @default("[]")
+  advice       String?
+  tests        String[]
+  followUpDate DateTime?          @map("follow_up_date") @db.Date
+  /// Warnings shown to the doctor before signing (unmatched drugs, odd doses…)
+  warnings     String[]
+  language     String             @default("en")
+  signedAt     DateTime?          @map("signed_at")
+  pdfPath      String?            @map("pdf_path")
+  verifyToken  String             @unique @default(uuid()) @map("verify_token")
+  createdAt    DateTime           @default(now()) @map("created_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+
+  @@index([clinicId, patientId])
+  @@map("prescriptions")
+}
+
+model Conversation {
+  id             String           @id @default(uuid()) @db.Uuid
+  clinicId       String           @map("clinic_id") @db.Uuid
+  clinic         Clinic           @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId      String?          @map("patient_id") @db.Uuid
+  patient        Patient?         @relation(fields: [patientId], references: [id])
+  /// Patient's WhatsApp number (E.164 without +)
+  waId           String           @map("wa_id")
+  mode           ConversationMode @default(BOT)
+  failedAttempts Int              @default(0) @map("failed_attempts")
+  /// Set when staff must look: emergency words, handoff, bot failure
+  alert          String?
+  lastMessageAt  DateTime         @default(now()) @map("last_message_at")
+  messages       Message[]
+
+  @@unique([clinicId, waId])
+  @@map("conversations")
+}
+
+model Message {
+  id             String           @id @default(uuid()) @db.Uuid
+  clinicId       String           @map("clinic_id") @db.Uuid
+  clinic         Clinic           @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  conversationId String           @map("conversation_id") @db.Uuid
+  conversation   Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  direction      MessageDirection
+  author         MessageAuthor
+  /// text | audio | interactive | document | template
+  kind           String           @default("text")
+  content        String
+  /// Buttons, document link, transcription, etc.
+  payload        Json?
+  status         String           @default("sent")
+  waMessageId    String?          @unique @map("wa_message_id")
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model Consent {
+  id          String    @id @default(uuid()) @db.Uuid
+  clinicId    String    @map("clinic_id") @db.Uuid
+  clinic      Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId   String    @map("patient_id") @db.Uuid
+  patient     Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  /// e.g. "records", "whatsapp_reminders", "promotions"
+  purpose     String
+  scope       String?
+  givenAt     DateTime  @default(now()) @map("given_at")
+  withdrawnAt DateTime? @map("withdrawn_at")
+
+  @@index([clinicId, patientId])
+  @@map("consents")
+}
+
+model AuditLog {
+  id       String   @id @default(uuid()) @db.Uuid
+  clinicId String   @map("clinic_id") @db.Uuid
+  clinic   Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  userId   String?  @map("user_id") @db.Uuid
+  /// read | create | update | sign | ...
+  action   String
+  entity   String
+  entityId String   @map("entity_id")
+  ip       String?
+  meta     Json?
+  at       DateTime @default(now())
+
+  @@index([clinicId, entity, entityId])
+  @@index([clinicId, at])
+  @@map("audit_logs")
+}

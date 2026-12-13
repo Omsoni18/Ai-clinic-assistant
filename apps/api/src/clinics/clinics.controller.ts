@@ -1,0 +1,194 @@
+import { Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { z } from 'zod';
+import { Auth, type AuthContext, Roles } from '../common/auth';
+import { dateSchema, mobileSchema, parse, timeSchema } from '../common/validate';
+import { PrismaService } from '../db/prisma.service';
+import { Role } from '../../generated/prisma/enums';
+import { dbDate, minutes } from '../common/time';
+
+const clinicPatch = z.object({
+  name: z.string().min(2),
+  address: z.string(),
+  city: z.string(),
+  phone: z.string(),
+  mapUrl: z.url(),
+  gstin: z.string().regex(/^[0-9A-Z]{15}$/, 'GSTIN has 15 characters'),
+  faq: z.string().max(4000),
+  whatsappNumber: z.string(),
+  whatsappPhoneNumberId: z.string(),
+}).partial();
+
+const doctorInput = z.object({
+  name: z.string().min(2),
+  qualification: z.string().min(2),
+  registrationNumber: z.string().min(2),
+  registrationCouncil: z.string().min(2),
+  specialty: z.string().min(2),
+  feePaise: z.number().int().min(0),
+  slotMinutes: z.number().int().min(5).max(120).default(15),
+  /** Doctor's own mobile so they can sign in; optional for visiting doctors */
+  mobile: mobileSchema.optional(),
+});
+
+const scheduleInput = z.array(
+  z.object({
+    weekday: z.number().int().min(0).max(6),
+    startTime: timeSchema,
+    endTime: timeSchema,
+    branchId: z.uuid().optional(),
+  }).refine((b) => minutes(b.endTime) > minutes(b.startTime), 'End time must be after start time'),
+);
+
+@Controller()
+export class ClinicsController {
+  constructor(private readonly db: PrismaService) {}
+
+  // ----- Clinic profile -----
+
+  @Get('clinic')
+  getClinic(@Auth() auth: AuthContext) {
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, include: { branches: true } }),
+    );
+  }
+
+  @Roles() @Patch('clinic')
+  updateClinic(@Auth() auth: AuthContext, @Body() body: unknown) {
+    const data = parse(clinicPatch, body);
+    if (data.whatsappNumber) data.whatsappNumber = data.whatsappNumber.replace(/\D/g, '');
+    return this.db.tenant(auth.clinicId, (tx) => tx.clinic.update({ where: { id: auth.clinicId }, data }));
+  }
+
+  @Roles() @Post('clinic/branches')
+  addBranch(@Auth() auth: AuthContext, @Body() body: unknown) {
+    const data = parse(z.object({ name: z.string().min(2), address: z.string().optional() }), body);
+    return this.db.tenant(auth.clinicId, (tx) => tx.branch.create({ data: { ...data, clinicId: auth.clinicId } }));
+  }
+
+  // ----- Staff -----
+
+  @Roles() @Get('clinic/staff')
+  listStaff(@Auth() auth: AuthContext) {
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      const rows = await tx.membership.findMany({ where: { clinicId: auth.clinicId }, orderBy: { createdAt: 'asc' } });
+      // users is a global table; read names through a narrow select
+      const users = await tx.$queryRaw<{ id: string; mobile: string; name: string | null }[]>`
+        SELECT id::text, mobile, name FROM users WHERE id = ANY(${rows.map((r) => r.userId)}::uuid[])`;
+      const byId = new Map(users.map((u) => [u.id, u]));
+      return rows.map((r) => ({ ...r, user: byId.get(r.userId) }));
+    });
+  }
+
+  @Roles() @Post('clinic/staff')
+  addStaff(@Auth() auth: AuthContext, @Body() body: unknown) {
+    const input = parse(
+      z.object({ mobile: mobileSchema, name: z.string().min(2), role: z.enum(Role).exclude([Role.OWNER]).or(z.literal(Role.OWNER)) }),
+      body,
+    );
+    return this.addMember(auth.clinicId, input.mobile, input.name, input.role);
+  }
+
+  @Roles() @Patch('clinic/staff/:id')
+  updateStaff(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const data = parse(z.object({ role: z.enum(Role), active: z.boolean() }).partial(), body);
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      const m = await tx.membership.findFirst({ where: { id, clinicId: auth.clinicId } });
+      if (!m) throw new NotFoundException();
+      if (m.userId === auth.userId && (data.active === false || (data.role && data.role !== Role.OWNER))) {
+        throw new NotFoundException('You cannot remove your own owner access');
+      }
+      return tx.membership.update({ where: { id }, data });
+    });
+  }
+
+  @Roles() @Get('clinic/audit')
+  audit(@Auth() auth: AuthContext, @Query('entityId') entityId?: string) {
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.auditLog.findMany({
+        where: { clinicId: auth.clinicId, ...(entityId ? { entityId } : {}) },
+        orderBy: { at: 'desc' },
+        take: 200,
+      }),
+    );
+  }
+
+  // ----- Doctors -----
+
+  @Get('doctors')
+  listDoctors(@Auth() auth: AuthContext) {
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.doctor.findMany({
+        where: { clinicId: auth.clinicId },
+        include: { schedules: { orderBy: [{ weekday: 'asc' }, { startTime: 'asc' }] } },
+        orderBy: { name: 'asc' },
+      }),
+    );
+  }
+
+  @Roles() @Post('doctors')
+  async addDoctor(@Auth() auth: AuthContext, @Body() body: unknown) {
+    const { mobile, ...data } = parse(doctorInput, body);
+    let userId: string | undefined;
+    if (mobile) userId = (await this.addMember(auth.clinicId, mobile, data.name, Role.DOCTOR, true)).userId;
+    return this.db.tenant(auth.clinicId, (tx) => tx.doctor.create({ data: { ...data, clinicId: auth.clinicId, userId } }));
+  }
+
+  @Roles() @Patch('doctors/:id')
+  updateDoctor(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const data = parse(doctorInput.omit({ mobile: true }).partial().extend({ active: z.boolean().optional() }), body);
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      const d = await tx.doctor.findFirst({ where: { id, clinicId: auth.clinicId } });
+      if (!d) throw new NotFoundException();
+      return tx.doctor.update({ where: { id }, data });
+    });
+  }
+
+  /** Replaces the doctor's weekly timings. */
+  @Roles() @Put('doctors/:id/schedule')
+  setSchedule(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const blocks = parse(scheduleInput, body);
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      const d = await tx.doctor.findFirst({ where: { id, clinicId: auth.clinicId } });
+      if (!d) throw new NotFoundException();
+      await tx.doctorSchedule.deleteMany({ where: { doctorId: id } });
+      await tx.doctorSchedule.createMany({ data: blocks.map((b) => ({ ...b, doctorId: id, clinicId: auth.clinicId })) });
+      return tx.doctorSchedule.findMany({ where: { doctorId: id }, orderBy: [{ weekday: 'asc' }, { startTime: 'asc' }] });
+    });
+  }
+
+  // ----- Holidays -----
+
+  @Get('holidays')
+  listHolidays(@Auth() auth: AuthContext) {
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.holiday.findMany({ where: { clinicId: auth.clinicId, date: { gte: dbDate(new Date().toISOString().slice(0, 10)) } }, orderBy: { date: 'asc' } }),
+    );
+  }
+
+  @Roles(Role.RECEPTIONIST) @Post('holidays')
+  addHoliday(@Auth() auth: AuthContext, @Body() body: unknown) {
+    const input = parse(z.object({ date: dateSchema, doctorId: z.uuid().optional(), reason: z.string().optional() }), body);
+    return this.db.tenant(auth.clinicId, (tx) =>
+      tx.holiday.create({ data: { clinicId: auth.clinicId, date: dbDate(input.date), doctorId: input.doctorId, reason: input.reason } }),
+    );
+  }
+
+  @Roles(Role.RECEPTIONIST) @Delete('holidays/:id')
+  async deleteHoliday(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    await this.db.tenant(auth.clinicId, (tx) => tx.holiday.deleteMany({ where: { id, clinicId: auth.clinicId } }));
+    return { ok: true };
+  }
+
+  /** Creates the user if needed and adds them to the clinic. users is global, so this runs as system with an explicit clinicId. */
+  private addMember(clinicId: string, mobile: string, name: string, role: Role, keepExistingRole = false) {
+    return this.db.system(async (tx) => {
+      const user = await tx.user.upsert({ where: { mobile }, create: { mobile, name }, update: {} });
+      if (!user.name) await tx.user.update({ where: { id: user.id }, data: { name } });
+      return tx.membership.upsert({
+        where: { userId_clinicId: { userId: user.id, clinicId } },
+        create: { userId: user.id, clinicId, role },
+        update: keepExistingRole ? { active: true } : { role, active: true },
+      });
+    });
+  }
+}
