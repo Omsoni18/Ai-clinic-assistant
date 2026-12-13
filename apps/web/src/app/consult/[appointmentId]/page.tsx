@@ -6,6 +6,7 @@ import { api, ApiError, openPdf } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { VisitCard } from '@/components/VisitCard';
+import { PatientFiles } from '@/components/PatientFiles';
 import { tk, useT } from '@/lib/i18n';
 
 interface Med {
@@ -58,6 +59,7 @@ export default function ConsultPage() {
             <p><span className="text-slate-500">{t('Conditions')}: </span>{p.chronicConditions?.join(', ') || t('None recorded')}</p>
           </section>
           <Vitals visitId={visit.id} initial={visit.vitals ?? {}} onError={setError} />
+          <PatientFiles patientId={p.id} visitId={visit.id} onError={setError} />
           {visit.history?.length > 0 && (
             <section className="card space-y-2">
               <h2 className="h2">{t('Past visits')}</h2>

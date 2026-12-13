@@ -141,6 +141,7 @@ model Clinic {
   refunds                  Refund[]
   waitlistEntries          WaitlistEntry[]
   waitlistOffers           WaitlistOffer[]
+  patientFiles             PatientFile[]
 
   @@map("clinics")
 }
@@ -260,6 +261,7 @@ model Patient {
   reminders         Reminder[]
   invoices          Invoice[]
   waitlist          WaitlistEntry[]
+  files             PatientFile[]
 
   @@index([clinicId, mobile])
   @@index([clinicId, name])
@@ -660,4 +662,38 @@ model WaitlistOffer {
   @@unique([entryId, startsAt])
   @@index([status, expiresAt])
   @@map("waitlist_offers")
+}
+
+enum FileKind {
+  XRAY
+  REPORT
+  PHOTO
+  CONSENT_FORM
+  OTHER
+}
+
+/// An X-ray, lab report, photo or signed form on a patient's record. The bytes live in
+/// StorageService (encrypted); only clinical staff can open them, and every open is audited.
+model PatientFile {
+  id           String    @id @default(uuid()) @db.Uuid
+  clinicId     String    @map("clinic_id") @db.Uuid
+  clinic       Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId    String    @map("patient_id") @db.Uuid
+  patient      Patient   @relation(fields: [patientId], references: [id])
+  /// Set when uploaded during a consultation
+  visitId      String?   @map("visit_id") @db.Uuid
+  kind         FileKind
+  title        String
+  mimeType     String    @map("mime_type")
+  sizeBytes    Int       @map("size_bytes")
+  sha256       String
+  storageKey   String    @unique @map("storage_key")
+  uploadedById String    @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at")
+  /// Removed from the record (kept for the audit trail; bytes deleted with the patient's data)
+  deletedAt    DateTime? @map("deleted_at")
+  deletedById  String?   @map("deleted_by_id") @db.Uuid
+
+  @@index([clinicId, patientId, createdAt])
+  @@map("patient_files")
 }

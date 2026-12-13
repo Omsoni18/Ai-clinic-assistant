@@ -36,7 +36,7 @@ Last updated: cycle 4 (2026-12-13).
 | H3 | Hindi and Gujarati screens and PDFs. The spec requires all three languages at launch. | VERIFIED (cycle 5) |
 | H4 | Mobile layout: below tablet width the main navigation is hidden and the queue table overflows, so the app is not usable on a phone. | VERIFIED (cycle 2): checked at 390px, 800px and 1280px. |
 | H5 | Speech-to-text for doctor dictation and patient voice notes. | BLOCKED: provider not chosen (needs account and India data terms). Doctor can type or paste meanwhile. |
-| H6 | Files (prescription PDFs) are stored unencrypted on the server's disk. Spec requires encrypted storage in an Indian region. | NOT STARTED: needs an S3-compatible bucket in Mumbai or similar. |
+| H6 | Files (prescription PDFs) are stored unencrypted on the server's disk. Spec requires encrypted storage in an Indian region. | IN PROGRESS: files are now AES-256-GCM encrypted before they reach disk (cycle 7). Still needed: a storage volume or S3-compatible bucket in an Indian region (hosting choice). |
 | H7 | Patient portal and platform admin roles from the spec do not exist yet. Patients use WhatsApp only. | NOT STARTED |
 
 ### Critical found in cycle 3
@@ -50,7 +50,7 @@ Last updated: cycle 4 (2026-12-13).
 | # | Issue | Status |
 |---|---|---|
 | M1 | Waitlist for full days. | VERIFIED (cycle 6) |
-| M2 | Report and image uploads on the patient record. | NOT STARTED |
+| M2 | Report and image uploads on the patient record. | VERIFIED (cycle 7) |
 | M3 | Consent and communication preferences (opt-in, opt-out, promotional). | VERIFIED (cycle 3): patient page, STOP/START, consent history. |
 | M4 | Data export and deletion workflow for a patient (DPDP). | NOT STARTED |
 | M5 | Backup and restore procedure: not documented or tested. | NOT STARTED |
@@ -133,3 +133,11 @@ Last updated: cycle 4 (2026-12-13).
 - Tests: 71 API tests pass (8 new). Browser check: a full day on the Book page offered "Add to waitlist"; cancelling a booking on Today sent the offer within 3 seconds; tapping "बुक करें" in the simulator booked the slot (token 29) and the Today list showed it booked; Hindi phone layout checked; no page errors.
 - Not tested: the `waitlist_offer` template on the real WhatsApp Cloud API (needs Meta approval like the other templates).
 - Next: M2 uploads (X-rays and reports on the patient record).
+
+### Cycle 7: X-rays and reports (M2), files encrypted at rest (part of H6)
+
+- Built: doctors and nurses upload X-rays, lab reports, photos and signed forms to a patient (PDF, JPG, PNG, WebP up to 10 MB; phones can take a photo directly). Files show on the patient page and in the consultation (uploads there are linked to the visit). Images open in a viewer, PDFs in a new tab. Doctors can remove a file from the record.
+- Security: every file, and every new prescription PDF, is encrypted with AES-256-GCM (`DATA_ENCRYPTION_KEY`) before it is written, and written atomically. Older unencrypted files still open. The real file type is checked from its bytes, not its name. Receptionists and accountants cannot list or open files, other clinics get "not found", and every upload, list, view and removal is in the audit log. Downloads are sent with no-store and nosniff headers. In production the server refuses to store files without the key.
+- Tests: 78 API tests pass (7 new): encrypted on disk and identical bytes back, wrong type, empty and over 10 MB refused, nurse allowed, receptionist and accountant refused, clinic isolation, visit must belong to the patient, only doctors remove, audit trail, legacy unencrypted files and path traversal. Browser check: a doctor uploaded an X-ray and a report, the X-ray opened in the viewer, a fake PDF was refused with a clear message, a receptionist saw no files section and got 403 from the API, the consultation page worked on a phone in Gujarati, and the file on disk starts with the encryption header.
+- Not done: removed files keep their encrypted bytes until patient data deletion (M4). Files patients send on WhatsApp are not yet saved to their record.
+- Next: M4 patient data export and deletion (DPDP).
