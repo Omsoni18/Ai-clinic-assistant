@@ -66,18 +66,20 @@ export class AuthService {
       const user = await tx.user.upsert({ where: { mobile }, create: { mobile }, update: {} });
       const memberships = await tx.membership.findMany({
         where: { userId: user.id, active: true },
-        include: { clinic: { select: { id: true, name: true } } },
+        include: { clinic: { select: { id: true, name: true, suspendedAt: true } } },
         orderBy: { createdAt: 'asc' },
       });
       const first = memberships[0];
-      // With one clinic, sign straight in. With none or several, the session has no clinic yet.
-      const token = await startSession(tx, user.id, memberships.length === 1 ? first.clinicId : null, meta);
+      // With one clinic (that is not paused), sign straight in. Otherwise the session has no clinic yet.
+      const direct = memberships.length === 1 && !first.clinic.suspendedAt && !user.platformAdmin;
+      const token = await startSession(tx, user.id, direct ? first.clinicId : null, meta);
       return {
         user: { id: user.id, mobile: user.mobile, name: user.name },
-        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role })),
+        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt })),
+        platformAdmin: user.platformAdmin,
         token,
-        clinicId: memberships.length === 1 ? first.clinicId : null,
-        role: memberships.length === 1 ? first.role : null,
+        clinicId: direct ? first.clinicId : null,
+        role: direct ? first.role : null,
       };
     });
   }
@@ -85,8 +87,9 @@ export class AuthService {
   /** Moves this device to another clinic: the old session ends and a new one starts. */
   async switchClinic(userId: string, sessionId: string, clinicId: string, meta: SessionMeta = {}) {
     return this.db.system(async (tx) => {
-      const m = await tx.membership.findUnique({ where: { userId_clinicId: { userId, clinicId } } });
+      const m = await tx.membership.findUnique({ where: { userId_clinicId: { userId, clinicId } }, include: { clinic: { select: { suspendedAt: true } } } });
       if (!m || !m.active) throw new ForbiddenException('You are not a member of this clinic');
+      if (m.clinic.suspendedAt) throw new ForbiddenException("This clinic's account is paused. Please contact support.");
       await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date() } });
       return { token: await startSession(tx, userId, clinicId, meta), clinicId, role: m.role };
     });
@@ -138,14 +141,15 @@ export class AuthService {
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
       const memberships = await tx.membership.findMany({
         where: { userId, active: true },
-        include: { clinic: { select: { id: true, name: true } } },
+        include: { clinic: { select: { id: true, name: true, suspendedAt: true } } },
       });
       const doctor = clinicId
         ? await tx.doctor.findFirst({ where: { clinicId, userId }, select: { id: true } })
         : null;
       return {
         user: { id: user.id, mobile: user.mobile, name: user.name },
-        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role })),
+        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt })),
+        platformAdmin: user.platformAdmin,
         doctorId: doctor?.id ?? null,
         clinicId: clinicId ?? null,
         role: role ?? null,

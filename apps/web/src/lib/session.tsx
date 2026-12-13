@@ -6,7 +6,8 @@ import { api, getToken, type Role, setToken } from './api';
 
 interface Session {
   user: { id: string; mobile: string; name: string | null };
-  clinics: { id: string; name: string; role: Role }[];
+  clinics: { id: string; name: string; role: Role; suspended?: boolean }[];
+  platformAdmin?: boolean;
   doctorId: string | null;
   clinicId: string | null;
   role: Role | null;
@@ -15,6 +16,8 @@ interface Session {
 const Ctx = createContext<{ session: Session | null; refresh: () => Promise<void>; signOut: () => void } | null>(null);
 
 const PUBLIC = ['/login', '/verify'];
+/** Pages for a signed-in person who has no clinic picked: patients and platform admins. */
+const NO_CLINIC = ['/me', '/admin'];
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -22,6 +25,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const path = usePathname();
   const isPublic = PUBLIC.some((p) => path.startsWith(p));
+  const noClinic = NO_CLINIC.some((p) => path.startsWith(p));
 
   const refresh = useCallback(async () => {
     const token = getToken();
@@ -41,8 +45,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!ready || isPublic) return;
-    if (!session || !session.clinicId) router.replace('/login');
-  }, [ready, session, isPublic, router]);
+    if (!session || (!session.clinicId && !noClinic)) router.replace('/login');
+  }, [ready, session, isPublic, noClinic, router]);
 
   const signOut = () => {
     // End the session on the server too, so this token cannot be reused.

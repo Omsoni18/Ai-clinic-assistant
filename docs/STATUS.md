@@ -37,7 +37,7 @@ Last updated: cycle 4 (2026-12-13).
 | H4 | Mobile layout: below tablet width the main navigation is hidden and the queue table overflows, so the app is not usable on a phone. | VERIFIED (cycle 2): checked at 390px, 800px and 1280px. |
 | H5 | Speech-to-text for doctor dictation and patient voice notes. | BLOCKED: provider not chosen (needs account and India data terms). Doctor can type or paste meanwhile. |
 | H6 | Files (prescription PDFs) are stored unencrypted on the server's disk. Spec requires encrypted storage in an Indian region. | IN PROGRESS: files are now AES-256-GCM encrypted before they reach disk (cycle 7). Still needed: a storage volume or S3-compatible bucket in an Indian region (hosting choice). |
-| H7 | Patient portal and platform admin roles from the spec do not exist yet. Patients use WhatsApp only. | NOT STARTED |
+| H7 | Patient portal and platform admin roles from the spec do not exist yet. Patients use WhatsApp only. | VERIFIED (cycle 10) |
 
 ### Critical found in cycle 3
 
@@ -156,4 +156,12 @@ Last updated: cycle 4 (2026-12-13).
 - Tests: 86 API tests pass (4 new): the file holds no readable names and a restore drill matches every table and file; a wrong key or a changed byte is refused; restore will not overwrite a database that has data; old backups are pruned. Manual run on the demo data: 322 rows and 3 files backed up and verified in under a second; the restored database kept its row security (the app role sees nothing without a clinic set); no patient names found in the file.
 - Not done: the nightly schedule and off-site copy depend on the hosting choice (H6), so they are documented but not set up. No point-in-time recovery.
 - Next: H7 patient and platform admin roles.
+
+### Cycle 10: patient access and platform admin (H7)
+
+- Built, patients: anyone can sign in with their mobile and OTP and open "My appointments and prescriptions". It shows, for every clinic that registered that number, upcoming appointments (with Cancel, which frees the slot for the waitlist), signed prescriptions with PDF download, and bills. Family members sharing a number are shown together, as on WhatsApp. Erased patients, notes, allergies and other patients are never shown. Every view, download and cancel is in the clinic's audit log, marked as from the portal.
+- Built, platform admin: granted only from the server command line (`pnpm platform-admin grant <mobile>`). The admin page lists clinics with owner, staff, patient and 30-day visit counts, WhatsApp status and plan, and can pause or resume a clinic with a reason. A paused clinic's staff are blocked (the app says the account is paused), no WhatsApp messages, reminders or waitlist offers go out, and incoming messages are kept for later. Patients can still see their own records. Admins cannot enter a clinic or see patient data. Actions go to an append-only platform log and to the clinic's own audit log.
+- Tests: 96 API tests pass (10 new): admin-only access, no patient data in the admin list, pause blocks staff and WhatsApp and resume restores them, audit in both logs, the app role cannot change the platform log; the portal shows family records across clinics and nothing else, PDF download and cancel only for one's own records, patients cannot reach staff endpoints. Browser check: patient signed in on a phone, cancelled one of two appointments, page works in Gujarati; another patient opened a prescription PDF; admin paused the demo clinic, the receptionist then saw it marked Paused at sign-in, and after resume signed straight in. No page errors.
+- Not done: patients cannot book or reschedule from the portal yet (WhatsApp does this). Plan and billing for clinics (M6) is next to the pause switch but not built.
+- Next: M6 subscriptions and plans.
 

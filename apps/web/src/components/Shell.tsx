@@ -36,6 +36,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, [role]);
 
   if (!session?.clinicId) return null;
+  if (clinic?.suspended) {
+    return (
+      <PlainShell title={clinic.name}>
+        <div className="card max-w-lg space-y-2">
+          <h1 className="h1">{t('This clinic’s account is paused')}</h1>
+          <p className="text-sm text-slate-600">{t('Staff cannot use the app and no WhatsApp messages are sent until it is resumed. Please contact support.')}</p>
+        </div>
+      </PlainShell>
+    );
+  }
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b print:hidden border-slate-200 bg-white/90 backdrop-blur">
@@ -71,6 +81,34 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-4 py-6 print:p-0">{children}</main>
+    </div>
+  );
+}
+
+/** Header for pages that need a signed-in person but no clinic: patient records and platform admin. */
+export function PlainShell({ title, children }: { title: string; children: React.ReactNode }) {
+  const { session, signOut } = useSession();
+  const t = useT();
+  if (!session) return null;
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur print:hidden">
+        <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
+          <div className="grid h-8 w-8 place-items-center rounded-lg bg-brand-600 text-sm font-bold text-white">C</div>
+          <div className="min-w-0 leading-tight">
+            <div className="truncate text-sm font-semibold">{title}</div>
+            <div className="text-xs text-slate-500">{session.user.name ?? session.user.mobile.replace(/^91/, '')}</div>
+          </div>
+          <div className="ml-auto flex items-center gap-4">
+            <LangSwitch />
+            {(session.clinics.length > 0 || session.platformAdmin) && (
+              <Link href="/login?switch=1" className="whitespace-nowrap text-sm text-slate-500 hover:text-slate-800">{t('Switch')}</Link>
+            )}
+            <button onClick={signOut} className="whitespace-nowrap text-sm text-slate-500 hover:text-slate-800">{t('Sign out')}</button>
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto max-w-5xl px-4 py-6">{children}</main>
     </div>
   );
 }

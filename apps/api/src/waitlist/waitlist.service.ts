@@ -164,7 +164,7 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
       await tx.waitlistEntry.updateMany({ where: { status: WaitlistStatus.WAITING, date: { lt: today } }, data: { status: WaitlistStatus.CLOSED, closedReason: 'Day passed' } });
     });
     const groups = await this.db.system((tx) =>
-      tx.waitlistEntry.groupBy({ by: ['clinicId', 'doctorId', 'date'], where: { status: WaitlistStatus.WAITING } }),
+      tx.waitlistEntry.groupBy({ by: ['clinicId', 'doctorId', 'date'], where: { status: WaitlistStatus.WAITING, clinic: { suspendedAt: null } } }),
     );
     let offered = 0;
     let failed = 0;
