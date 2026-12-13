@@ -35,7 +35,8 @@ export default function InboxPage() {
       <h1 className="h1 mb-4">WhatsApp</h1>
       <ErrorNote error={error} />
       <div className="mt-3 grid h-[calc(100vh-12rem)] gap-4 lg:grid-cols-[22rem_1fr]">
-        <div className="card overflow-y-auto p-0">
+        {/* Phones show either the list or the open chat; larger screens show both. */}
+        <div className={`card overflow-y-auto p-0 ${open ? 'max-lg:hidden' : ''}`}>
           {list.length === 0 && <p className="p-6 text-sm text-slate-500">No chats yet. Try the Simulator.</p>}
           {list.map((c) => (
             <button key={c.id} onClick={() => loadOpen(c.id)}
@@ -49,11 +50,12 @@ export default function InboxPage() {
             </button>
           ))}
         </div>
-        <div className="card flex flex-col p-0">
+        <div className={`card flex min-h-0 flex-col p-0 ${open ? '' : 'max-lg:hidden'}`}>
           {!open ? <p className="m-auto text-sm text-slate-500">Pick a chat</p> : (
             <>
-              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-                <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                <button className="text-sm text-brand-700 lg:hidden" onClick={() => setOpen(null)}>← All chats</button>
+                <div className="min-w-0 flex-1">
                   <div className="font-medium">{open.patient?.name ?? `+${open.waId}`}</div>
                   <div className="text-xs text-slate-500">+{open.waId} · {open.mode === 'BOT' ? 'AI is replying' : 'Staff is handling this chat'}</div>
                 </div>
