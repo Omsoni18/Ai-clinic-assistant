@@ -7,6 +7,7 @@ import { addDays, fromDbDate, istDate, istTime } from '../common/time';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
 import type { Message } from '../../generated/prisma/client';
+import { BillingService, rupees } from '../billing/billing.service';
 import { ConsultationsLinks } from './consultations-links';
 import { MessagingService } from './messaging.service';
 import { detectSafety, emergencyReply, handoffReply, selfHarmReply, voiceNoteReply } from './safety';
@@ -33,7 +34,9 @@ const RULES = `You are the WhatsApp receptionist for an Indian clinic. You talk 
 families on the clinic's WhatsApp number.
 
 You can: share timings, fees, address and location; book, reschedule and cancel appointments;
-tell a patient their token and queue position; send a signed prescription the patient asks for.
+tell a patient their token and queue position; send a signed prescription the patient asks for;
+share what is due on their bill with a payment link (get_bill). Never say a payment went through:
+only the clinic's system confirms payments, and it sends the receipt itself.
 
 You must not give medical advice of any kind: no diagnosis, no opinion on symptoms, no medicine,
 dose or home-remedy suggestions, no interpretation of reports. If a patient describes symptoms or
@@ -106,6 +109,7 @@ const tools: Anthropic.Beta.BetaTool[] = [
       },
     },
   }),
+  tool('get_bill', "Unpaid bills of the patients on this number, and a secure link to pay the newest one online (UPI or card). Send the link exactly as returned.", {}),
   tool('handoff_to_staff', 'Hand the chat to clinic staff. Use when the patient asks for a person or needs something you cannot do.', {
     reason: { type: 'string' },
   }),
@@ -141,6 +145,7 @@ export class BotService {
     private readonly appts: AppointmentsService,
     private readonly messaging: MessagingService,
     private readonly links: ConsultationsLinks,
+    private readonly billing: BillingService,
   ) {}
 
   async handle(m: Inbound): Promise<void> {
@@ -289,6 +294,20 @@ export class BotService {
           return { handedOff: true, note: 'Tell the patient a staff member will reply shortly.' };
         }
         return { handedOff: false, note: 'Ask the patient to say it another way.' };
+      }
+      case 'get_bill': {
+        const unpaid = await this.db.tenant(clinicId, async (tx) => {
+          const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true } });
+          return this.billing.unpaidFor(tx, clinicId, mine.map((p) => p.id));
+        });
+        if (!unpaid.length) return { unpaid: [] };
+        const bills = unpaid.map((i) => ({ number: i.number, date: istDate(i.createdAt), due: rupees(i.totalPaise - i.receivedPaise) }));
+        try {
+          const link = await this.billing.paymentLink(clinicId, unpaid[0].id, { send: false });
+          return { unpaid: bills, pay_link_for: unpaid[0].number, amount: rupees(link.amountPaise), link: link.url };
+        } catch (e) {
+          return { unpaid: bills, link: null, note: `Online payment is not available (${(e as Error).message}). The patient can pay at the clinic by cash, card or UPI.` };
+        }
       }
     }
 

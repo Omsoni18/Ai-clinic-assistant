@@ -3,6 +3,9 @@ import { APP_GUARD } from '@nestjs/core';
 import { AiModule } from './ai/ai.module';
 import { AppointmentsController } from './appointments/appointments.controller';
 import { AppointmentsService } from './appointments/appointments.service';
+import { BillingController, RazorpayWebhookController } from './billing/billing.controller';
+import { BillingService } from './billing/billing.service';
+import { RazorpayClient } from './billing/razorpay.client';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { ClinicsController } from './clinics/clinics.controller';
@@ -38,6 +41,8 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     WebhookController,
     InboxController,
     RemindersController,
+    BillingController,
+    RazorpayWebhookController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
@@ -54,6 +59,8 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     BotService,
     ConsultationsLinks,
     RemindersService,
+    BillingService,
+    RazorpayClient,
   ],
 })
 export class AppModule {}

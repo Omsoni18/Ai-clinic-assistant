@@ -57,7 +57,7 @@ export class ClinicsController {
   getClinic(@Auth() auth: AuthContext) {
     return this.db.tenant(auth.clinicId, (tx) =>
       tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, include: { branches: true } })
-        .then((c) => ({ ...c, reminderSettings: settingsOf(c.reminderSettings) })),
+        .then(({ razorpaySecretEnc: _s, razorpayWebhookSecretEnc: _w, ...c }) => ({ ...c, reminderSettings: settingsOf(c.reminderSettings) })),
     );
   }
 
@@ -70,7 +70,8 @@ export class ClinicsController {
         const current = await tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, select: { reminderSettings: true } });
         data.reminderSettings = settingsOf({ ...settingsOf(current.reminderSettings), ...data.reminderSettings });
       }
-      return tx.clinic.update({ where: { id: auth.clinicId }, data });
+      const { razorpaySecretEnc: _s, razorpayWebhookSecretEnc: _w, ...updated } = await tx.clinic.update({ where: { id: auth.clinicId }, data });
+      return updated;
     });
   }
 

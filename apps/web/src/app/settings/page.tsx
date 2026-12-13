@@ -20,6 +20,7 @@ export default function SettingsPage() {
         <div className="lg:col-span-2"><Doctors wrap={wrap} /></div>
         <Holidays wrap={wrap} />
         <ReminderSettings wrap={wrap} />
+        <PaymentSettings wrap={wrap} />
       </div>
     </Shell>
   );
@@ -216,6 +217,61 @@ function ReminderSettings({ wrap }: { wrap: Wrap }) {
         </label>
       ))}
       <p className="text-xs text-slate-500">Patients get buttons to confirm, change the time or cancel. Patients who replied STOP get nothing. Real WhatsApp needs the approved templates listed in the README.</p>
+    </section>
+  );
+}
+
+interface PaySettings {
+  keyId: string | null; hasKeySecret: boolean; hasWebhookSecret: boolean; ready: boolean; webhookUrl: string; webhookEvents: string[];
+}
+
+/** Clinic's own Razorpay account. Secrets are write-only: they are encrypted on the server and never shown again. */
+function PaymentSettings({ wrap }: { wrap: Wrap }) {
+  const [s, setS] = useState<PaySettings | null>(null);
+  const [form, setForm] = useState({ keyId: '', keySecret: '', webhookSecret: '' });
+  const [saved, setSaved] = useState(false);
+  const load = () => api<PaySettings>('/billing/settings').then((r) => { setS(r); setForm({ keyId: r.keyId ?? '', keySecret: '', webhookSecret: '' }); });
+  useEffect(() => { load().catch(() => undefined); }, []);
+  if (!s) return null;
+  return (
+    <section className="card space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="h2">Online payments (Razorpay)</h2>
+        <span className={`badge ${s.ready ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{s.ready ? 'Connected' : 'Not set up'}</span>
+      </div>
+      <p className="text-sm text-slate-600">Patients pay bills by UPI or card through a link sent on WhatsApp. Money goes straight to the clinic&apos;s Razorpay account. Cash, card and UPI at the desk work without this.</p>
+      <form className="grid gap-2 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); wrap(async () => {
+        await api('/billing/settings', { method: 'PUT', json: {
+          keyId: form.keyId.trim(),
+          keySecret: form.keySecret.trim() || undefined,
+          webhookSecret: form.webhookSecret.trim() || undefined,
+        } });
+        await load();
+        setSaved(true);
+      })(); }}>
+        <div>
+          <label className="label" htmlFor="rzp-key">Key id</label>
+          <input id="rzp-key" className="input" placeholder="rzp_live_…" value={form.keyId} onChange={(e) => setForm({ ...form, keyId: e.target.value })} />
+        </div>
+        <div>
+          <label className="label" htmlFor="rzp-secret">Key secret</label>
+          <input id="rzp-secret" type="password" autoComplete="off" className="input" placeholder={s.hasKeySecret ? 'Saved · type to replace' : ''} value={form.keySecret} onChange={(e) => setForm({ ...form, keySecret: e.target.value })} />
+        </div>
+        <div>
+          <label className="label" htmlFor="rzp-wh">Webhook secret</label>
+          <input id="rzp-wh" type="password" autoComplete="off" className="input" placeholder={s.hasWebhookSecret ? 'Saved · type to replace' : ''} value={form.webhookSecret} onChange={(e) => setForm({ ...form, webhookSecret: e.target.value })} />
+        </div>
+        <div className="flex items-center gap-3 sm:col-span-3">
+          <button className="btn-primary btn-sm" type="submit">Save</button>
+          {s.keyId && <button className="btn-danger btn-sm" type="button" onClick={wrap(async () => { await api('/billing/settings', { method: 'DELETE' }); await load(); })}>Disconnect</button>}
+          {saved && <span className="text-xs text-emerald-700">Saved. Secrets are stored encrypted.</span>}
+        </div>
+      </form>
+      <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+        In the Razorpay dashboard, add a webhook with this URL and the same webhook secret:
+        <code className="mt-1 block break-all rounded bg-white px-2 py-1 text-slate-800">{s.webhookUrl}</code>
+        <span className="mt-1 block">Events: {s.webhookEvents.join(', ')}</span>
+      </div>
     </section>
   );
 }

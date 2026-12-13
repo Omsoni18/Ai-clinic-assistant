@@ -13,3 +13,4 @@ process.env.WHATSAPP_APP_SECRET = '';
 process.env.PUBLIC_BASE_URL = 'https://app.example.test';
 process.env.API_PUBLIC_URL = 'https://api.example.test';
 process.env.REMINDERS_ENABLED = 'false';
+process.env.DATA_ENCRYPTION_KEY = '0'.repeat(63) + '1';
