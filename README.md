@@ -92,6 +92,8 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `WHATSAPP_MODE` | `simulator` or `cloud` |
 | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_GRAPH_VERSION` | WhatsApp Cloud API |
 | `DATA_ENCRYPTION_KEY` | 64 hex characters (32 bytes). Encrypts each clinic's payment gateway secrets with AES-256-GCM. Back it up: without it saved keys cannot be read. Codespaces setup generates one |
+| `BACKUP_ENCRYPTION_KEY` | 64 hex characters. Encrypts backup files (falls back to `DATA_ENCRYPTION_KEY`) |
+| `BACKUP_DIR`, `BACKUP_KEEP` | Where backups go (default `./backups`) and how many to keep (default 14) |
 
 ## Connecting real WhatsApp
 
@@ -124,6 +126,10 @@ When a doctor's day is full, the desk (Book page) or the WhatsApp assistant can 
 ## Patient files
 
 Doctors and nurses can add X-rays, lab reports, photos and signed forms (PDF, JPG, PNG or WebP, up to 10 MB) on the patient page or during a consultation. Every file, and every prescription PDF, is encrypted with AES-256-GCM using `DATA_ENCRYPTION_KEY` before it is written under `STORAGE_DIR`; keep that key safe and backed up separately, because files cannot be read without it. In production the API refuses to store files if the key is missing. Receptionists and accountants cannot see files, and every view is in the audit log.
+
+## Backups
+
+`pnpm --filter @clinic/api backup` saves the database and all stored files into one encrypted file; `backup:verify` restores it into a temporary database to prove it works; `restore` brings it back on a new server. Schedule, keys and the restore steps are in [docs/BACKUP.md](docs/BACKUP.md).
 
 ## Patient data requests (DPDP)
 
