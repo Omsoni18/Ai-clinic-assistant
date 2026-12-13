@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, rupees } from '@/lib/api';
 import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
+import { inr, toPaise } from '@/lib/billing';
 
 const DAYS = [tk('Sun'), tk('Mon'), tk('Tue'), tk('Wed'), tk('Thu'), tk('Fri'), tk('Sat')];
 const ROLES = ['DOCTOR', 'RECEPTIONIST', 'NURSE', 'ACCOUNTANT', 'OWNER'];
@@ -27,6 +28,7 @@ export default function SettingsPage() {
         <Holidays wrap={wrap} />
         <ReminderSettings wrap={wrap} />
         <PaymentSettings wrap={wrap} />
+        <div className="lg:col-span-2"><Packages wrap={wrap} /></div>
       </div>
     </Shell>
   );
@@ -285,6 +287,53 @@ function PaymentSettings({ wrap }: { wrap: Wrap }) {
         <code className="mt-1 block break-all rounded bg-white px-2 py-1 text-slate-800">{s.webhookUrl}</code>
         <span className="mt-1 block">{t('Events')}: {s.webhookEvents.join(', ')}</span>
       </div>
+    </section>
+  );
+}
+
+interface Pkg { id: string; name: string; sittings: number; pricePaise: number; gstRate: number; active: boolean }
+const blankPkg = { name: '', sittings: '3', price: '', gstRate: '0' };
+
+/** Fixed-price treatments over several sittings. Prices here are what the bill will show. */
+function Packages({ wrap }: { wrap: Wrap }) {
+  const t = useT();
+  const [rows, setRows] = useState<Pkg[]>([]);
+  const [f, setF] = useState(blankPkg);
+  const load = useCallback(() => api<Pkg[]>('/packages?all=true').then(setRows), []);
+  useEffect(() => { load().catch(() => undefined); }, [load]);
+  const price = toPaise(f.price);
+  return (
+    <section className="card space-y-3">
+      <h2 className="h2">{t('Treatment packages')}</h2>
+      <p className="text-sm text-slate-600">{t('For treatments done over several sittings, such as a root canal or aligners. The patient gets one bill and staff tick off each sitting.')}</p>
+      <ul className="divide-y divide-slate-100 text-sm">
+        {rows.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span className={p.active ? '' : 'text-slate-400 line-through'}>
+              {p.name} · {t('{n} sittings', { n: p.sittings })} · {inr(p.pricePaise)}{p.gstRate ? ` + ${p.gstRate}% GST` : ''}
+            </span>
+            <button className="text-xs text-slate-500 hover:text-slate-800" onClick={wrap(async () => { await api(`/packages/${p.id}`, { method: 'PATCH', json: { active: !p.active } }); await load(); })}>
+              {p.active ? t('Stop offering') : t('Offer again')}
+            </button>
+          </li>
+        ))}
+        {rows.length === 0 && <li className="py-1 text-slate-500">{t('No packages yet.')}</li>}
+      </ul>
+      <form className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); wrap(async () => {
+        await api('/packages', { method: 'POST', json: { name: f.name.trim(), sittings: Number(f.sittings), pricePaise: price, gstRate: Number(f.gstRate) } });
+        setF(blankPkg);
+        await load();
+      })(); }}>
+        <div><label className="label" htmlFor="pkg-name">{t('Name')}</label><input id="pkg-name" className="input" placeholder={t('Root canal, molar')} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+        <div><label className="label" htmlFor="pkg-sit">{t('Sittings')}</label><input id="pkg-sit" type="number" min={2} max={100} className="input" value={f.sittings} onChange={(e) => setF({ ...f, sittings: e.target.value })} /></div>
+        <div><label className="label" htmlFor="pkg-price">{t('Price (₹)')}</label><input id="pkg-price" inputMode="decimal" className="input" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></div>
+        <div><label className="label" htmlFor="pkg-gst">GST</label>
+          <select id="pkg-gst" className="input" value={f.gstRate} onChange={(e) => setF({ ...f, gstRate: e.target.value })}>
+            {['0', '5', '18', '40'].map((r) => <option key={r} value={r}>{r === '0' ? t('None (exempt)') : `${r}%`}</option>)}
+          </select>
+        </div>
+        <button className="btn-primary" type="submit" disabled={!f.name.trim() || !(price >= 0)}>{t('Add')}</button>
+      </form>
     </section>
   );
 }

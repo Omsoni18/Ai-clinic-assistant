@@ -8,12 +8,17 @@ import { env } from './config/env';
 export async function createApp() {
   // rawBody is needed to check WhatsApp webhook signatures.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  configureApp(app);
+  return app;
+}
+
+export function configureApp(app: NestExpressApplication) {
   // Standard security headers (HSTS, no sniffing, no framing, strict referrer).
   app.use(helmet());
   app.enableCors({ origin: env.webOrigin.split(','), credentials: false });
-  app.set('trust proxy', 1);
+  // The user's real address (device list, audit log) comes from trusted proxies only.
+  app.set('trust proxy', env.trustProxy);
   app.enableShutdownHooks();
-  return app;
 }
 
 if (require.main === module) {

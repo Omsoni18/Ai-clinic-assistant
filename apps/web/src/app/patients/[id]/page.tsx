@@ -9,6 +9,7 @@ import { PatientPicker } from '@/components/PatientPicker';
 import { VisitCard } from '@/components/VisitCard';
 import { PatientFiles } from '@/components/PatientFiles';
 import { PatientPrivacy } from '@/components/PatientPrivacy';
+import { PatientPackages } from '@/components/PatientPackages';
 import { tk, useT } from '@/lib/i18n';
 
 export default function PatientPage() {
@@ -80,6 +81,7 @@ export default function PatientPage() {
               catch (e) { setError((e as Error).message); }
             }} />}
           </section>
+          <PatientPackages patientId={p.id} onError={setError} />
           {clinical && <PatientFiles patientId={p.id} onError={setError} />}
           <Preferences p={p} onChange={load} onError={setError} />
           {session?.role === 'OWNER' && <PatientPrivacy p={p} onDone={load} onError={setError} />}

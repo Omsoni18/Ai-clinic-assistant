@@ -2,7 +2,7 @@
 
 Living document, updated at the end of every development cycle. Statuses: NOT STARTED, IN PROGRESS, IMPLEMENTED, TESTING, VERIFIED, BLOCKED. VERIFIED means covered by passing automated tests and checked in a browser. IMPLEMENTED means code exists but is not yet fully tested.
 
-Last updated: cycle 4 (2026-12-13).
+Last updated: cycle 14 (2026-12-13).
 
 ## Summary
 
@@ -14,7 +14,7 @@ Last updated: cycle 4 (2026-12-13).
 | 4. Patient records | IN PROGRESS | Profiles, family, visits, vitals, allergies, conditions, prescriptions, search, audit are done. Missing: report and image uploads, consent screen for staff, data export. |
 | 5. AI voice prescriptions | IN PROGRESS | Draft from dictation, drug matching, warnings, edit, sign, PDF, QR, WhatsApp delivery are done. Missing: speech-to-text provider, Hindi and Gujarati fonts in the PDF, licensed drug database. |
 | 6. Reminders and follow-ups | IN PROGRESS | Appointment reminders (day before, 2 hours before), one-tap confirm, change time and cancel, follow-up and missed follow-up reminders, STOP/START, per-patient preferences with consent records, per-clinic settings, reminders log: VERIFIED in simulator mode. Real WhatsApp needs approved templates (BLOCKED on Meta account). Chronic-care and vaccination reminders: NOT STARTED (optional; not relevant to dental launch). |
-| 7. Billing and payments | IN PROGRESS | Bills with GST rules, cash/card/UPI-at-desk payments, part payments, refunds, cancellation, daily cash-up for the accountant, printable bill, Razorpay payment links with QR and signed webhook confirmation, encrypted gateway keys: VERIFIED with tests and a browser check against a local stand-in for Razorpay. Live Razorpay: BLOCKED (needs the clinic's Razorpay account; api.razorpay.com is not reachable from the build environment). Not built: treatment packages, Cashfree, GST return export. |
+| 7. Billing and payments | IN PROGRESS | Bills with GST rules, cash/card/UPI-at-desk payments, part payments, refunds, cancellation, daily cash-up for the accountant, printable bill, Razorpay payment links with QR and signed webhook confirmation, encrypted gateway keys: VERIFIED with tests and a browser check against a local stand-in for Razorpay. Live Razorpay: BLOCKED (needs the clinic's Razorpay account; api.razorpay.com is not reachable from the build environment). Treatment packages and a GST summary with CSV export added in cycle 14. Not built: Cashfree, filing GST returns directly (the CSV is for the clinic's accountant). |
 
 ## Gap report
 
@@ -36,7 +36,7 @@ Last updated: cycle 4 (2026-12-13).
 | H3 | Hindi and Gujarati screens and PDFs. The spec requires all three languages at launch. | VERIFIED (cycle 5) |
 | H4 | Mobile layout: below tablet width the main navigation is hidden and the queue table overflows, so the app is not usable on a phone. | VERIFIED (cycle 2): checked at 390px, 800px and 1280px. |
 | H5 | Speech-to-text for doctor dictation and patient voice notes. | BLOCKED: provider not chosen (needs account and India data terms). Doctor can type or paste meanwhile. |
-| H6 | Files (prescription PDFs) are stored unencrypted on the server's disk. Spec requires encrypted storage in an Indian region. | IN PROGRESS: files are now AES-256-GCM encrypted before they reach disk (cycle 7). Still needed: a storage volume or S3-compatible bucket in an Indian region (hosting choice). |
+| H6 | Files (prescription PDFs) are stored unencrypted on the server's disk. Spec requires encrypted storage in an Indian region. | IN PROGRESS: files are now AES-256-GCM encrypted before they reach disk (cycle 7). Deployment guide with Indian-region hosting added (cycle 14, docs/DEPLOY.md). Still needed: the actual server and an S3-compatible bucket in India (hosting account). |
 | H7 | Patient portal and platform admin roles from the spec do not exist yet. Patients use WhatsApp only. | VERIFIED (cycle 10) |
 
 ### Critical found in cycle 3
@@ -59,8 +59,11 @@ Last updated: cycle 4 (2026-12-13).
 | M8 | Today's queue is not available offline. | NOT STARTED |
 | M9 | Security headers on the API (HSTS, no sniffing, no framing). | VERIFIED (cycle 1) |
 | M11 | Payment link and receipt messages are free-form WhatsApp text, so in Cloud mode they only reach patients who wrote in the last 24 hours. Needs a Utility template. | VERIFIED (cycle 12) in tests and simulator. Real delivery needs the two templates approved in Meta's WhatsApp Manager. |
-| M12 | Treatment packages (multi-sitting plans billed together) and a GST summary export for the accountant. | NOT STARTED |
-| M10 | Device list shows the web server's address, not the user's, when requests come through the web app's `/api` proxy. | NOT STARTED |
+| M12 | Treatment packages (multi-sitting plans billed together) and a GST summary export for the accountant. | VERIFIED (cycle 14) |
+| M10 | Device list shows the web server's address, not the user's, when requests come through the web app's `/api` proxy. | VERIFIED (cycle 13). Shows the real address once a reverse proxy in front sets X-Forwarded-For (deployment). |
+
+| M13 | Docker images are about 3 GB each because they carry all build tools. | NOT STARTED (works, only slower to ship) |
+| M14 | Deployment: no production setup existed, and `pnpm start` for the API pointed at a file the build does not produce. | VERIFIED (cycle 14): images built, stack run behind Caddy, start command fixed. Real HTTPS certificate needs a domain. |
 
 ### Low
 
@@ -181,3 +184,17 @@ Last updated: cycle 4 (2026-12-13).
 - Needs from you: register `payment_link` and `payment_receipt` (category Utility, en/hi/gu) in WhatsApp Manager with the wording in `apps/api/src/reminders/reminder-texts.ts`.
 - Next: M10 real client address behind the web proxy, then M12 treatment packages and GST export.
 
+### Cycle 13: real user address behind the web proxy (M10)
+
+- Built: the web app's `/api` pass-through now drops `X-Forwarded-For`, `X-Real-IP` and `Forwarded` sent by browsers (unless `WEB_TRUST_FORWARDED_FOR=true`), and the API believes `X-Forwarded-For` only from proxies on the machine or a private network (`TRUST_PROXY`). The Account page hides private addresses instead of showing the server's.
+- Tests: 4 new API tests on which addresses are believed. Checked by hand that forged headers are removed by the web app.
+
+### Cycle 14: treatment packages, GST summary (M12) and deployment (M14)
+
+- Built: package catalogue (owner), selling a package issues its bill in the same step, sittings counted once per visit up to the number sold, completion, stopping by the accountant, and cancelling a bill closes its package. All audited, all isolated per clinic. GST summary by rate with CGST/SGST and CSV download for the accountant and owner. Patient page card, bill page card, Settings section and GST page, in English, Hindi and Gujarati.
+- Deployment: root `Dockerfile` (API and web images), `deploy/docker-compose.prod.yml` with Postgres, API, web and Caddy, a database init script that takes the app password from settings, `docs/DEPLOY.md`. Fixed the API start command (`dist/src/main.js`).
+- Tests: 120 API tests pass (7 new for packages and GST: roles, one-step bill, other clinics refused, sitting limits and repeats, accountant-only stop, bill cancel closes package, GST by rate with cancelled bills left out, CSV totals, odd-paisa split). Web build, type check and the translation check (0 problems) pass.
+- Browser check: owner added a package, receptionist started it for a patient and opened its bill, a nurse on a phone-sized screen recorded a sitting and had no option to sell, the accountant opened the GST summary and downloaded the CSV, a receptionist was refused the GST page. No page errors. Screenshots in the project files (cycle14).
+- Docker check: both images built; with the stack running, migrations applied, health answered through Caddy, the sign-in page loaded, a sign-in with a forged `X-Forwarded-For` was recorded with the real address, and a backup was written and passed the restore check inside the container.
+- Not checked: a real HTTPS certificate and real webhooks (need a public domain).
+- Needs from you: an SMS provider with DLT registration (without it nobody can sign in on a production server), a server in an Indian region and a domain.

@@ -1,0 +1,14 @@
+# HTTPS in front of the app. Caddy gets and renews the certificate itself.
+# SITE_ADDRESS is the clinic app's domain, e.g. app.example.in (":80" for a local test).
+{$SITE_ADDRESS}
+
+encode gzip
+
+# API (also receives WhatsApp and Razorpay webhooks). The /api prefix is removed.
+handle_path /api/* {
+	reverse_proxy api:4000
+}
+
+handle {
+	reverse_proxy web:3000
+}

@@ -61,6 +61,7 @@ export default function BillingPage() {
               <button className="btn-secondary" onClick={() => setDate(addDays(date, 1))} aria-label={t('Next day')}>›</button>
             </>
           )}
+          {can(role, 'ACCOUNTANT') && <Link href="/billing/gst" className="btn-secondary">{t('GST summary')}</Link>}
           <Link href="/billing/new" className="btn-primary">{t('New bill')}</Link>
         </div>
       </div>

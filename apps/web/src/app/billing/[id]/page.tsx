@@ -3,10 +3,11 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { api, dateLabel, timeIST } from '@/lib/api';
+import { api, dateLabel, timeIST, type Role } from '@/lib/api';
 import { can, useSession } from '@/lib/session';
 import { INVOICE_STATUS, inr, METHOD_LABEL, toPaise, type InvoiceStatus, type PaymentMethod } from '@/lib/billing';
 import { ErrorNote, Shell } from '@/components/Shell';
+import { PACKAGE_STATUS } from '@/components/PatientPackages';
 import { tk, useT } from '@/lib/i18n';
 
 interface Refund { id: string; amountPaise: number; reason: string; status: 'PENDING' | 'PROCESSED' | 'FAILED'; createdAt: string }
@@ -22,6 +23,7 @@ interface Invoice {
   appointment: { startsAt: string; doctor: { name: string } } | null;
   clinic: { name: string; address: string | null; city: string | null; phone: string | null; gstin: string | null };
   payments: Payment[];
+  patientPackage: { id: string; name: string; sittingsTotal: number; sittingsUsed: number; status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED'; cancelledReason: string | null } | null;
 }
 
 const PAY_STATUS: Record<Payment['status'], string> = {
@@ -141,6 +143,7 @@ export default function InvoicePage() {
               ))}
             </section>
           )}
+          {inv.patientPackage && <PackageOnBill pp={inv.patientPackage} patientId={inv.patient.id} role={role} busy={busy} act={act} />}
           {open && can(role, 'ACCOUNTANT') && inv.paidPaise === 0 && <CancelInvoice id={inv.id} busy={busy} act={act} />}
         </aside>
       </div>
@@ -246,6 +249,36 @@ function PaymentRow({ p, role, busy, act }: { p: Payment; role: string | null | 
         )
       )}
     </div>
+  );
+}
+
+/** The treatment package this bill paid for. Only the accountant can stop a package (for a refund, say). */
+function PackageOnBill({ pp, patientId, role, busy, act }: { pp: NonNullable<Invoice['patientPackage']>; patientId: string; role: Role | null | undefined; busy: boolean; act: Act }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  return (
+    <section className="card space-y-2 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="h2">{t('Treatment package')}</h2>
+        <span className={`badge ${PACKAGE_STATUS[pp.status].style}`}>{t(PACKAGE_STATUS[pp.status].label)}</span>
+      </div>
+      <p>{pp.name} · {t('{used} of {total} sittings done', { used: pp.sittingsUsed, total: pp.sittingsTotal })}</p>
+      {pp.cancelledReason && <p className="text-xs text-slate-500">{pp.cancelledReason}</p>}
+      {can(role, 'RECEPTIONIST', 'DOCTOR') && <Link className="text-brand-700 hover:underline" href={`/patients/${patientId}`}>{t('Open patient')}</Link>}
+      {pp.status === 'ACTIVE' && can(role, 'ACCOUNTANT') && (open ? (
+        <div className="space-y-2">
+          <input className="input" placeholder={t('Why is this package stopped?')} value={reason} onChange={(e) => setReason(e.target.value)} aria-label={t('Reason')} />
+          <div className="flex gap-2">
+            <button className="btn-danger btn-sm" disabled={busy || reason.trim().length < 3} onClick={() => act(() => api(`/patient-packages/${pp.id}/cancel`, { method: 'POST', json: { reason } }), t('Package stopped.'))}>{t('Stop package')}</button>
+            <button className="btn-secondary btn-sm" onClick={() => setOpen(false)}>{t('Keep it')}</button>
+          </div>
+          <p className="text-xs text-slate-500">{t('The bill stays as it is. Refund any unused sittings from the payment above.')}</p>
+        </div>
+      ) : (
+        <button className="btn-secondary btn-sm" onClick={() => setOpen(true)}>{t('Stop this package…')}</button>
+      ))}
+    </section>
   );
 }
 
