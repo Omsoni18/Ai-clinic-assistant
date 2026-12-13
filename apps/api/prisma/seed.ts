@@ -4,7 +4,7 @@
  * brand and generic drug database.
  *
  * Sign in with any of these mobiles (OTP is shown in dev mode):
- *   9000000001 owner · 9000000002 doctor · 9000000003 receptionist · 9000000004 nurse
+ *   9000000001 owner · 9000000002 doctor · 9000000003 receptionist · 9000000004 nurse · 9000000005 accountant
  */
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client';
@@ -80,12 +80,14 @@ async function main() {
     const doc = await user('919000000002', 'Dr. Rahul Mehta');
     const rec = await user('919000000003', 'Komal Patel');
     const nurse = await user('919000000004', 'Neha Desai');
+    const accountant = await user('919000000005', 'Jignesh Shah');
     await tx.membership.createMany({
       data: [
         { clinicId: clinic.id, userId: owner.id, role: 'OWNER' },
         { clinicId: clinic.id, userId: doc.id, role: 'DOCTOR' },
         { clinicId: clinic.id, userId: rec.id, role: 'RECEPTIONIST' },
         { clinicId: clinic.id, userId: nurse.id, role: 'NURSE' },
+        { clinicId: clinic.id, userId: accountant.id, role: 'ACCOUNTANT' },
       ],
     });
 

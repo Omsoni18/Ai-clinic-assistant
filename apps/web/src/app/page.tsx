@@ -25,7 +25,7 @@ export default function TodayPage() {
   const role = session?.role;
 
   useEffect(() => {
-    if (role === 'ACCOUNTANT') return;
+    if (role === 'ACCOUNTANT') { router.replace('/billing'); return; }
     api('/doctors').then((d) => {
       setDoctors(d);
       // Doctors see their own queue by default
@@ -59,9 +59,7 @@ export default function TodayPage() {
     noShow: live.filter((r) => r.status === 'NO_SHOW').length,
   };
 
-  if (role === 'ACCOUNTANT') {
-    return <Shell><div className="card text-sm text-slate-600">Invoices, collections and GST reports arrive with billing in the next milestone.</div></Shell>;
-  }
+  if (role === 'ACCOUNTANT') return null; // sent to Billing above
 
   return (
     <Shell>
@@ -127,6 +125,12 @@ export default function TodayPage() {
                         <button className="btn-secondary btn-sm" onClick={() => openPdf(`/prescriptions/${a.visit!.prescription!.id}/pdf`).catch((e) => setError(e.message))}>
                           Prescription PDF
                         </button>
+                      )}
+                      {['CHECKED_IN', 'IN_CONSULTATION', 'DONE'].includes(a.status) && can(role, 'RECEPTIONIST') && (
+                        <Link className="btn-secondary btn-sm"
+                          href={`/billing/new?${new URLSearchParams({ appointmentId: a.id, patientId: a.patient.id, name: a.patient.name, mobile: a.patient.mobile, doctorId: a.doctor.id })}`}>
+                          Bill
+                        </Link>
                       )}
                       {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && role === 'RECEPTIONIST' && (
                         <ResendButton rxId={a.visit.prescription.id} onError={setError} />

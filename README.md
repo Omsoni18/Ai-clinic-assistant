@@ -50,6 +50,7 @@ Open http://localhost:3000 and log in with one of the demo numbers. In dev mode 
 | 9000000002 | Dr. Rahul Mehta | Doctor |
 | 9000000003 | Komal Patel | Receptionist |
 | 9000000004 | Neha Desai | Nurse |
+| 9000000005 | Jignesh Shah | Accountant |
 
 To try the bot, open **WhatsApp simulator** in the menu and message the clinic as a patient.
 
@@ -90,6 +91,7 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `STT_PROVIDER` | `none` for now |
 | `WHATSAPP_MODE` | `simulator` or `cloud` |
 | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_GRAPH_VERSION` | WhatsApp Cloud API |
+| `DATA_ENCRYPTION_KEY` | 64 hex characters (32 bytes). Encrypts each clinic's payment gateway secrets with AES-256-GCM. Back it up: without it saved keys cannot be read. Codespaces setup generates one |
 
 ## Connecting real WhatsApp
 
@@ -113,6 +115,20 @@ WhatsApp only lets a business start a conversation (for example a reminder) with
 If you register them under other names, set `WHATSAPP_TEMPLATE_APPOINTMENT_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_REMINDER` and `WHATSAPP_TEMPLATE_FOLLOW_UP_MISSED`. In simulator mode no templates are needed.
 
 When reminders go out: a day before (only for bookings made more than a day ahead), 2 hours before (only for bookings made more than 3 hours ahead), 2 days before a follow-up date the doctor set (unless a visit is already booked), and once after a missed follow-up. Follow-up reminders are sent between 10 am and 8 pm. Patients who reply STOP get none until they reply START. Each clinic can switch each kind off in Settings.
+
+## Billing and online payments
+
+Bills work without any gateway: staff create a bill (from the queue's **Bill** button or Billing → New bill), and record cash, card or UPI received at the desk. Invoice numbers run per financial year (`INV/2026-27/0001`). GST can only be charged once the clinic's GSTIN is set (slabs 5, 18 and 40 percent; clinical care is normally exempt), and it is shown as CGST and SGST. Refunds and cancelling a bill are for the accountant or owner; every bill, payment, refund and cancellation is written to the audit log.
+
+Online payment uses the clinic's own Razorpay account:
+
+1. In Razorpay, create API keys (test keys first) and a webhook secret.
+2. In the app, Settings → Online payments: enter the key id, key secret and webhook secret. Secrets are encrypted with `DATA_ENCRYPTION_KEY` and never shown again.
+3. In the Razorpay dashboard add a webhook to the URL shown there (`{API_PUBLIC_URL}/payments/razorpay/webhook/{clinicId}`) with events `payment_link.paid`, `payment_link.expired`, `payment_link.cancelled`, `refund.processed`, `refund.failed`.
+
+A payment link stays "waiting" and is not counted until Razorpay's signed webhook says it was paid; unsigned or wrongly signed calls are refused, and retried deliveries are applied once. The patient gets the link and the receipt on WhatsApp, and the bill page shows a QR code of the link for paying at the desk. Refunds of online payments go through Razorpay and are counted when Razorpay reports them processed. Without keys, the payment link button says online payment is not set up.
+
+In WhatsApp Cloud mode, the link and receipt are ordinary messages, so they only reach patients who messaged the clinic in the last 24 hours; otherwise staff show the QR. A Utility template for payment links is a planned follow-up.
 
 ## Status
 

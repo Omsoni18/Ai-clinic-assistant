@@ -2,7 +2,7 @@
 
 Living document, updated at the end of every development cycle. Statuses: NOT STARTED, IN PROGRESS, IMPLEMENTED, TESTING, VERIFIED, BLOCKED. VERIFIED means covered by passing automated tests and checked in a browser. IMPLEMENTED means code exists but is not yet fully tested.
 
-Last updated: cycle 3 (2026-12-13).
+Last updated: cycle 4 (2026-12-13).
 
 ## Summary
 
@@ -10,11 +10,11 @@ Last updated: cycle 3 (2026-12-13).
 |---|---|---|
 | 1. Clinic setup and administration | IN PROGRESS | Profile, branches, doctors, timings, holidays, fees, staff and roles are done. Missing: subscription plans, staff invitation messages, branch selection in the UI. |
 | 2. Appointments and queue | IN PROGRESS | Slots, booking, walk-ins, tokens, statuses, reschedule, cancel, no-show and live refresh are done. Missing: waitlist, week calendar view. |
-| 3. WhatsApp AI receptionist | IN PROGRESS | Booking, cancel, reschedule, queue position, FAQ, prescription resend, safety and handoff, opt-out and templates are done. Missing: voice notes (needs STT), payment links (needs Module 7). |
+| 3. WhatsApp AI receptionist | IN PROGRESS | Booking, cancel, reschedule, queue position, FAQ, prescription resend, safety and handoff, opt-out and templates, and sharing unpaid bills with a payment link are done. Missing: voice notes (needs STT). |
 | 4. Patient records | IN PROGRESS | Profiles, family, visits, vitals, allergies, conditions, prescriptions, search, audit are done. Missing: report and image uploads, consent screen for staff, data export. |
 | 5. AI voice prescriptions | IN PROGRESS | Draft from dictation, drug matching, warnings, edit, sign, PDF, QR, WhatsApp delivery are done. Missing: speech-to-text provider, Hindi and Gujarati fonts in the PDF, licensed drug database. |
 | 6. Reminders and follow-ups | IN PROGRESS | Appointment reminders (day before, 2 hours before), one-tap confirm, change time and cancel, follow-up and missed follow-up reminders, STOP/START, per-patient preferences with consent records, per-clinic settings, reminders log: VERIFIED in simulator mode. Real WhatsApp needs approved templates (BLOCKED on Meta account). Chronic-care and vaccination reminders: NOT STARTED (optional; not relevant to dental launch). |
-| 7. Billing and payments | NOT STARTED | Needs a Razorpay or Cashfree account for live payments; invoices, cash and card records can be built first. |
+| 7. Billing and payments | IN PROGRESS | Bills with GST rules, cash/card/UPI-at-desk payments, part payments, refunds, cancellation, daily cash-up for the accountant, printable bill, Razorpay payment links with QR and signed webhook confirmation, encrypted gateway keys: VERIFIED with tests and a browser check against a local stand-in for Razorpay. Live Razorpay: BLOCKED (needs the clinic's Razorpay account; api.razorpay.com is not reachable from the build environment). Not built: treatment packages, Cashfree, GST return export. |
 
 ## Gap report
 
@@ -32,7 +32,7 @@ Last updated: cycle 3 (2026-12-13).
 | # | Issue | Status |
 |---|---|---|
 | H1 | Reminders and follow-ups (Module 6). | VERIFIED (cycle 3) in simulator mode; real sending needs approved templates. |
-| H2 | Billing and payments (Module 7): no invoices, UPI links, payment records or webhook verification. | NOT STARTED |
+| H2 | Billing and payments (Module 7): no invoices, UPI links, payment records or webhook verification. | VERIFIED (cycle 4), except live Razorpay calls: BLOCKED on a Razorpay account. |
 | H3 | Hindi and Gujarati screens and PDFs. The spec requires all three languages at launch. | NOT STARTED |
 | H4 | Mobile layout: below tablet width the main navigation is hidden and the queue table overflows, so the app is not usable on a phone. | VERIFIED (cycle 2): checked at 390px, 800px and 1280px. |
 | H5 | Speech-to-text for doctor dictation and patient voice notes. | BLOCKED: provider not chosen (needs account and India data terms). Doctor can type or paste meanwhile. |
@@ -58,6 +58,8 @@ Last updated: cycle 3 (2026-12-13).
 | M7 | Live queue refresh. | VERIFIED: already refreshes every 20 seconds (cycle 1 report was wrong). |
 | M8 | Today's queue is not available offline. | NOT STARTED |
 | M9 | Security headers on the API (HSTS, no sniffing, no framing). | VERIFIED (cycle 1) |
+| M11 | Payment link and receipt messages are free-form WhatsApp text, so in Cloud mode they only reach patients who wrote in the last 24 hours. Needs a Utility template. | NOT STARTED (staff can show the QR meanwhile) |
+| M12 | Treatment packages (multi-sitting plans billed together) and a GST summary export for the accountant. | NOT STARTED |
 | M10 | Device list shows the web server's address, not the user's, when requests come through the web app's `/api` proxy. | NOT STARTED |
 
 ### Low
@@ -74,7 +76,7 @@ Last updated: cycle 3 (2026-12-13).
 | Claude API key | Prescription drafting, WhatsApp bot | Code ready. Set `ANTHROPIC_API_KEY`. Not tested live yet. |
 | Meta WhatsApp Business (Cloud API) | Real patient messages, reminders | Code ready for messages. Needs phone number ID, token, app secret, and approved templates for reminders. |
 | Speech-to-text provider | Dictation, voice notes | Not chosen. |
-| Razorpay or Cashfree | UPI links, QR, payment webhooks | Not set up. |
+| Razorpay | Payment links, QR, refunds, webhooks | Code ready and tested against a stand-in. Needs the clinic's key id, key secret and webhook secret (Settings → Online payments), and `DATA_ENCRYPTION_KEY` on the server. Not tested live. |
 | SMS provider with DLT registration | Sending OTPs by SMS | Not set up. OTP shows on screen in dev mode only. |
 | S3-compatible storage in India | Encrypted file storage, backups | Not set up. |
 
@@ -105,3 +107,13 @@ Last updated: cycle 3 (2026-12-13).
 - Tests: 47 API tests pass (9 new: 24-hour and 2-hour rules, late bookings, walk-ins, opt-outs, clinic settings, one-tap confirm and cancel only from the patient's number, STOP/START with consent, follow-up due and already-booked, missed follow-up, Cloud API template format, allergies kept on edit, preference consent). Browser check: the live scheduler sent a Hindi reminder for a demo booking; tapping "पक्का करें" in the simulator confirmed it; the queue and Reminders page show "Confirmed"; preferences save with consent history.
 - Not tested: sending through the real WhatsApp Cloud API (needs Meta account and approved templates).
 - Next: Module 7, billing and payments.
+
+### Cycle 4: billing and payments (Module 7)
+
+- Built: bills with line items, per-financial-year numbers and GST (only with a GSTIN; CGST and SGST shown), cash, card and UPI-at-desk payments with part payments and an overpayment guard, Razorpay payment links (sent on WhatsApp, QR on the bill page, reused while unchanged, withdrawn when the amount changes), a signed webhook that confirms link payments and refunds exactly once, refunds (desk refunds recorded at once, online refunds through Razorpay), cancelling unpaid bills, the accountant's daily cash-up by method, a printable bill, owner-only gateway settings with AES-256-GCM encrypted secrets, and a `get_bill` tool for the WhatsApp assistant.
+- Roles: receptionist, accountant and doctor create bills; receptionist and accountant take payments; only accountant and owner refund, cancel and see the cash-up; nurses have no billing access. The accountant searches patients by name and number only and still cannot open clinical records. The accountant now lands on Billing.
+- Safety rules kept: a link payment is never counted until Razorpay's signed webhook says so; unsigned or wrongly signed webhooks are refused; retries are applied once; money paid on a withdrawn link is still recorded and the bill shows the overpayment to refund; the clinic API no longer returns the encrypted gateway secrets.
+- Found and fixed during the cycle: a refund first reopened the bill as "due" (inviting staff to collect again); bills now track received and refunded separately.
+- Tests: 59 API tests pass (12 new). Browser check: receptionist billed a finished visit from the queue (doctor fee prefilled), took ₹500 cash, saw the "not set up" message, owner saved Razorpay test keys, the link with QR went out on WhatsApp, a forged webhook got 403, the signed one marked the bill Paid and sent a receipt, the accountant landed on Billing with the cash-up and recorded a refund, phone layout checked, no page errors.
+- Not tested: real Razorpay (api.razorpay.com is blocked in the build environment, so a local stand-in answered the API calls).
+- Next: H3 Hindi and Gujarati screens and PDFs.

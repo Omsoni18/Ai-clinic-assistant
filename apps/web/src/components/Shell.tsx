@@ -12,6 +12,7 @@ const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: '/patients', label: 'Patients', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
   { href: '/inbox', label: 'WhatsApp', roles: ['OWNER', 'RECEPTIONIST'] },
   { href: '/reminders', label: 'Reminders', roles: ['OWNER', 'RECEPTIONIST'] },
+  { href: '/billing', label: 'Billing', roles: ['OWNER', 'RECEPTIONIST', 'ACCOUNTANT'] },
   { href: '/simulator', label: 'Simulator', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
   { href: '/settings', label: 'Settings', roles: ['OWNER'] },
 ];
@@ -35,7 +36,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   if (!session?.clinicId) return null;
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b print:hidden border-slate-200 bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
           <div className="flex items-center gap-2">
             <div className="grid h-8 w-8 place-items-center rounded-lg bg-brand-600 text-sm font-bold text-white">C</div>
@@ -66,7 +67,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+      <main className="mx-auto max-w-7xl px-4 py-6 print:p-0">{children}</main>
     </div>
   );
 }

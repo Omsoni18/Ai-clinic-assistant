@@ -1,0 +1,274 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { api, dateLabel, timeIST } from '@/lib/api';
+import { can, useSession } from '@/lib/session';
+import { INVOICE_STATUS, inr, METHOD_LABEL, toPaise, type InvoiceStatus, type PaymentMethod } from '@/lib/billing';
+import { ErrorNote, Shell } from '@/components/Shell';
+
+interface Refund { id: string; amountPaise: number; reason: string; status: 'PENDING' | 'PROCESSED' | 'FAILED'; createdAt: string }
+interface Payment {
+  id: string; method: PaymentMethod; amountPaise: number; status: 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
+  reference: string | null; linkUrl: string | null; qr: string | null; createdAt: string; confirmedAt: string | null; refunds: Refund[];
+}
+interface Invoice {
+  id: string; number: string; status: InvoiceStatus; createdAt: string; notes: string | null;
+  items: { description: string; qty: number; unitPaise: number; gstRate: number }[];
+  subtotalPaise: number; gstPaise: number; totalPaise: number; receivedPaise: number; paidPaise: number; duePaise: number; refundedPaise: number;
+  patient: { id: string; name: string; mobile: string };
+  appointment: { startsAt: string; doctor: { name: string } } | null;
+  clinic: { name: string; address: string | null; city: string | null; phone: string | null; gstin: string | null };
+  payments: Payment[];
+}
+
+const PAY_STATUS: Record<Payment['status'], string> = {
+  PENDING: 'Waiting for payment',
+  SUCCEEDED: 'Received',
+  FAILED: 'Could not create link',
+  CANCELLED: 'Withdrawn',
+};
+
+export default function InvoicePage() {
+  const { id } = useParams<{ id: string }>();
+  const { session } = useSession();
+  const role = session?.role;
+  const [inv, setInv] = useState<Invoice | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => api<Invoice>(`/billing/invoices/${id}`).then(setInv).catch((e) => setError(e.message)), [id]);
+  useEffect(() => { load(); }, [load]);
+  // While a link is out, check every 10 seconds for Razorpay's confirmation.
+  const waiting = inv?.payments.some((p) => p.status === 'PENDING');
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [waiting, load]);
+
+  const act = async (fn: () => Promise<unknown>, done?: string) => {
+    setBusy(true); setError(null); setNote(null);
+    try { await fn(); await load(); if (done) setNote(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+
+  if (!inv) return <Shell><ErrorNote error={error} />{!error && <p className="text-sm text-slate-500">Loading…</p>}</Shell>;
+  const cgst = Math.floor(inv.gstPaise / 2);
+  const open = inv.status === 'ISSUED' || inv.status === 'PARTIALLY_PAID';
+  const front = can(role, 'RECEPTIONIST', 'ACCOUNTANT');
+
+  return (
+    <Shell>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
+        <Link href="/billing" className="text-sm text-slate-500 hover:text-slate-800">← Billing</Link>
+        <button className="btn-secondary" onClick={() => window.print()}>Print</button>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
+        {/* The bill itself: this is what prints. */}
+        <article className="card print:border-0 print:shadow-none">
+          <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+            <div>
+              <div className="text-lg font-semibold">{inv.clinic.name}</div>
+              <div className="text-xs text-slate-600">{[inv.clinic.address, inv.clinic.city].filter(Boolean).join(', ')}</div>
+              {inv.clinic.phone && <div className="text-xs text-slate-600">{inv.clinic.phone}</div>}
+              {inv.clinic.gstin && <div className="text-xs text-slate-600">GSTIN {inv.clinic.gstin}</div>}
+            </div>
+            <div className="text-right">
+              <div className="text-sm font-semibold">{inv.gstPaise > 0 ? 'Tax invoice' : 'Bill of supply'}</div>
+              <div className="text-sm tabular-nums">{inv.number}</div>
+              <div className="text-xs text-slate-600">{dateLabel(inv.createdAt)}, {timeIST(inv.createdAt)}</div>
+              <span className={`badge mt-1 ${INVOICE_STATUS[inv.status].style}`}>{INVOICE_STATUS[inv.status].label}</span>
+            </div>
+          </header>
+          <div className="py-3 text-sm">
+            <div className="text-xs text-slate-500">Billed to</div>
+            <div className="font-medium">{inv.patient.name}</div>
+            <div className="text-xs text-slate-600">+{inv.patient.mobile}{inv.appointment ? ` · ${inv.appointment.doctor.name}, ${dateLabel(inv.appointment.startsAt)}` : ''}</div>
+          </div>
+          <table className="w-full text-sm">
+            <thead className="border-y border-slate-200 text-left text-xs text-slate-500">
+              <tr><th className="py-2">Item</th><th className="py-2 pl-3 text-right">Qty</th><th className="py-2 pl-3 text-right">Rate</th>{inv.gstPaise > 0 && <th className="py-2 pl-3 text-right">GST</th>}<th className="py-2 pl-3 text-right">Amount</th></tr>
+            </thead>
+            <tbody>
+              {inv.items.map((it, i) => (
+                <tr key={i} className="border-b border-slate-100">
+                  <td className="py-2 pr-2">{it.description}</td>
+                  <td className="py-2 pl-3 text-right tabular-nums whitespace-nowrap">{it.qty}</td>
+                  <td className="py-2 pl-3 text-right tabular-nums whitespace-nowrap">{inr(it.unitPaise)}</td>
+                  {inv.gstPaise > 0 && <td className="py-2 pl-3 text-right tabular-nums whitespace-nowrap">{it.gstRate}%</td>}
+                  <td className="py-2 pl-3 text-right tabular-nums whitespace-nowrap">{inr(it.qty * it.unitPaise)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <dl className="ml-auto mt-3 w-full max-w-xs space-y-1 text-sm">
+            <Line label="Subtotal" value={inr(inv.subtotalPaise)} />
+            {inv.gstPaise > 0 && <Line label="CGST" value={inr(cgst)} />}
+            {inv.gstPaise > 0 && <Line label="SGST" value={inr(inv.gstPaise - cgst)} />}
+            <Line label="Total" value={inr(inv.totalPaise)} bold />
+            <Line label="Received" value={inr(inv.receivedPaise)} />
+            {inv.refundedPaise > 0 && <Line label="Refunded" value={`−${inr(inv.refundedPaise)}`} />}
+            {inv.status !== 'CANCELLED' && <Line label="Due" value={inr(inv.duePaise)} bold />}
+          </dl>
+          {inv.paidPaise > inv.totalPaise && (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 print:hidden">
+              Overpaid by {inr(inv.paidPaise - inv.totalPaise)} (for example a withdrawn link that was paid anyway). Refund the difference.
+            </p>
+          )}
+          {inv.notes && <p className="mt-3 text-xs text-slate-600">{inv.notes}</p>}
+          {inv.payments.some((p) => p.status === 'SUCCEEDED') && (
+            <div className="mt-4 border-t border-slate-200 pt-2 text-xs text-slate-600">
+              {inv.payments.filter((p) => p.status === 'SUCCEEDED').map((p) => (
+                <div key={p.id}>{METHOD_LABEL[p.method]} {inr(p.amountPaise)} on {dateLabel(p.confirmedAt ?? p.createdAt)}{p.reference ? ` (ref ${p.reference})` : ''}</div>
+              ))}
+            </div>
+          )}
+        </article>
+
+        <aside className="space-y-4 print:hidden">
+          <ErrorNote error={error} />
+          {note && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{note}</div>}
+          {open && front && inv.duePaise > 0 && <TakePayment inv={inv} busy={busy} act={act} />}
+          {inv.payments.length > 0 && (
+            <section className="card space-y-3">
+              <h2 className="h2">Payments</h2>
+              {inv.payments.map((p) => (
+                <PaymentRow key={p.id} p={p} role={role} busy={busy} act={act} />
+              ))}
+            </section>
+          )}
+          {open && can(role, 'ACCOUNTANT') && inv.paidPaise === 0 && <CancelInvoice id={inv.id} busy={busy} act={act} />}
+        </aside>
+      </div>
+    </Shell>
+  );
+}
+
+type Act = (fn: () => Promise<unknown>, done?: string) => Promise<void>;
+
+function TakePayment({ inv, busy, act }: { inv: Invoice; busy: boolean; act: Act }) {
+  const [method, setMethod] = useState<'CASH' | 'CARD' | 'UPI' | 'OTHER'>('CASH');
+  const [amount, setAmount] = useState(String(inv.duePaise / 100));
+  const [reference, setReference] = useState('');
+  useEffect(() => setAmount(String(inv.duePaise / 100)), [inv.duePaise]);
+  const pending = inv.payments.find((p) => p.status === 'PENDING');
+  return (
+    <section className="card space-y-3">
+      <h2 className="h2">Take payment · {inr(inv.duePaise)} due</h2>
+      <div className="flex flex-wrap gap-1">
+        {(['CASH', 'CARD', 'UPI', 'OTHER'] as const).map((m) => (
+          <button key={m} className={method === m ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="label" htmlFor="amt">Amount ₹</label>
+          <input id="amt" className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor="ref">{method === 'CARD' ? 'Slip no.' : method === 'UPI' ? 'UPI ref' : 'Reference'}</label>
+          <input id="ref" className="input" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Optional" />
+        </div>
+      </div>
+      <button className="btn-primary w-full" disabled={busy} onClick={() => act(async () => {
+        const amountPaise = toPaise(amount);
+        if (!Number.isFinite(amountPaise) || amountPaise <= 0) throw new Error('Enter the amount received.');
+        await api(`/billing/invoices/${inv.id}/payments`, { method: 'POST', json: { method, amountPaise, reference: reference.trim() || undefined } });
+      }, 'Payment recorded.')}>
+        Record {METHOD_LABEL[method].toLowerCase()} received
+      </button>
+      <div className="border-t border-slate-100 pt-3">
+        <button className="btn-secondary w-full" disabled={busy} onClick={() => act(async () => {
+          const r = await api(`/billing/invoices/${inv.id}/payment-link`, { method: 'POST', json: { send: true } });
+          if (!r.sent) throw new Error(`Link ready, but WhatsApp could not deliver it. Show the QR or share: ${r.url}`);
+        }, 'Payment link sent on WhatsApp. It will show as paid once Razorpay confirms.')}>
+          {pending ? 'Send the payment link again' : 'Send payment link on WhatsApp'}
+        </button>
+        <p className="mt-1 text-xs text-slate-500">UPI or card through the clinic's Razorpay account. Counted only after Razorpay confirms.</p>
+      </div>
+    </section>
+  );
+}
+
+function PaymentRow({ p, role, busy, act }: { p: Payment; role: string | null | undefined; busy: boolean; act: Act }) {
+  const [refunding, setRefunding] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const refundable = p.amountPaise - p.refunds.filter((r) => r.status !== 'FAILED').reduce((a, r) => a + r.amountPaise, 0);
+  return (
+    <div className="rounded-lg border border-slate-200 p-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <div className="font-medium">{METHOD_LABEL[p.method]} · {inr(p.amountPaise)}</div>
+          <div className="text-xs text-slate-500">{PAY_STATUS[p.status]} · {dateLabel(p.confirmedAt ?? p.createdAt)} {timeIST(p.confirmedAt ?? p.createdAt)}{p.reference ? ` · ${p.reference}` : ''}</div>
+        </div>
+        {p.status === 'PENDING' && <span className="badge bg-amber-50 text-amber-700">Unpaid link</span>}
+      </div>
+      {p.status === 'PENDING' && p.linkUrl && (
+        <div className="mt-2 flex items-center gap-3">
+          {p.qr && <img src={p.qr} alt="QR code of the payment link" className="h-28 w-28 rounded border border-slate-200" />}
+          <div className="min-w-0 space-y-1">
+            <a href={p.linkUrl} target="_blank" rel="noreferrer" className="block truncate text-xs text-brand-700 underline">{p.linkUrl}</a>
+            <p className="text-xs text-slate-500">Patient can scan this at the desk.</p>
+            {(role === 'OWNER' || role === 'RECEPTIONIST' || role === 'ACCOUNTANT') && (
+              <button className="btn-secondary btn-sm" disabled={busy} onClick={() => act(() => api(`/billing/payments/${p.id}/cancel-link`, { method: 'POST' }), 'Link withdrawn.')}>Withdraw link</button>
+            )}
+          </div>
+        </div>
+      )}
+      {p.refunds.map((r) => (
+        <div key={r.id} className="mt-1 text-xs text-red-700">
+          Refund {inr(r.amountPaise)} · {r.status === 'PENDING' ? 'waiting for Razorpay' : r.status === 'FAILED' ? 'failed' : 'done'} · {r.reason}
+        </div>
+      ))}
+      {p.status === 'SUCCEEDED' && refundable > 0 && (role === 'OWNER' || role === 'ACCOUNTANT') && (
+        refunding ? (
+          <div className="mt-2 space-y-2">
+            <input className="input" inputMode="decimal" placeholder={`Up to ${inr(refundable)}`} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Refund amount in rupees" />
+            <input className="input" placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Refund reason" />
+            <div className="flex gap-2">
+              <button className="btn-danger btn-sm" disabled={busy} onClick={() => act(async () => {
+                const r = await api(`/billing/payments/${p.id}/refund`, { method: 'POST', json: { amountPaise: toPaise(amount), reason } });
+                setRefunding(false);
+                return r;
+              }, p.method === 'UPI_LINK' ? 'Refund requested from Razorpay.' : 'Refund recorded. Hand the money back to the patient.')}>Refund</button>
+              <button className="btn-secondary btn-sm" onClick={() => setRefunding(false)}>Back</button>
+            </div>
+          </div>
+        ) : (
+          <button className="btn-secondary btn-sm mt-2" onClick={() => { setAmount(String(refundable / 100)); setRefunding(true); }}>Refund…</button>
+        )
+      )}
+    </div>
+  );
+}
+
+function CancelInvoice({ id, busy, act }: { id: string; busy: boolean; act: Act }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  return (
+    <section className="card">
+      {open ? (
+        <div className="space-y-2">
+          <input className="input" placeholder="Why is this bill cancelled?" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Cancel reason" />
+          <div className="flex gap-2">
+            <button className="btn-danger btn-sm" disabled={busy} onClick={() => act(() => api(`/billing/invoices/${id}/cancel`, { method: 'POST', json: { reason } }), 'Bill cancelled.')}>Cancel bill</button>
+            <button className="btn-secondary btn-sm" onClick={() => setOpen(false)}>Keep it</button>
+          </div>
+        </div>
+      ) : (
+        <button className="btn-danger btn-sm" onClick={() => setOpen(true)}>Cancel this bill…</button>
+      )}
+    </section>
+  );
+}
+
+function Line({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
+  return (
+    <div className={`flex justify-between ${bold ? 'font-semibold' : 'text-slate-600'}`}>
+      <dt>{label}</dt><dd className="tabular-nums">{value}</dd>
+    </div>
+  );
+}

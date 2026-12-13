@@ -115,6 +115,12 @@ model Clinic {
   faq                   String?
   /// Which automatic WhatsApp reminders this clinic sends. Missing keys mean "on".
   reminderSettings      Json?          @map("reminder_settings")
+  /// Last invoice number used; the next invoice takes this plus one.
+  invoiceSeq            Int            @default(0) @map("invoice_seq")
+  /// Razorpay account of the clinic. The secrets are stored encrypted (AES-256-GCM).
+  razorpayKeyId         String?        @map("razorpay_key_id")
+  razorpaySecretEnc     String?        @map("razorpay_secret_enc")
+  razorpayWebhookSecretEnc String?     @map("razorpay_webhook_secret_enc")
   createdAt             DateTime       @default(now()) @map("created_at")
   branches              Branch[]
   memberships           Membership[]
@@ -130,6 +136,9 @@ model Clinic {
   schedules             DoctorSchedule[]
   holidays              Holiday[]
   reminders             Reminder[]
+  invoices              Invoice[]
+  payments              Payment[]
+  refunds               Refund[]
 
   @@map("clinics")
 }
@@ -246,6 +255,7 @@ model Patient {
   consents          Consent[]
   conversations     Conversation[]
   reminders         Reminder[]
+  invoices          Invoice[]
 
   @@index([clinicId, mobile])
   @@index([clinicId, name])
@@ -275,6 +285,7 @@ model Appointment {
   updatedAt DateTime          @updatedAt @map("updated_at")
   visit     Visit?
   reminders Reminder[]
+  invoices  Invoice[]
 
   @@unique([doctorId, date, token])
   @@index([clinicId, date])
@@ -469,4 +480,117 @@ model Reminder {
   @@unique([kind, prescriptionId])
   @@index([clinicId, createdAt])
   @@map("reminders")
+}
+
+enum InvoiceStatus {
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  UPI_LINK
+  OTHER
+}
+
+/// PENDING is only used for payment links: the money is not counted until the gateway confirms it.
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+/// A bill for one patient. Amounts are in paise. Items: [{description, qty, unitPaise, gstRate}].
+model Invoice {
+  id            String        @id @default(uuid()) @db.Uuid
+  clinicId      String        @map("clinic_id") @db.Uuid
+  clinic        Clinic        @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId     String        @map("patient_id") @db.Uuid
+  patient       Patient       @relation(fields: [patientId], references: [id])
+  appointmentId String?       @map("appointment_id") @db.Uuid
+  appointment   Appointment?  @relation(fields: [appointmentId], references: [id])
+  /// e.g. INV/2026-27/0001, unique per clinic
+  number        String
+  items         Json
+  subtotalPaise Int           @map("subtotal_paise")
+  gstPaise      Int           @map("gst_paise")
+  totalPaise    Int           @map("total_paise")
+  /// Confirmed payments. A bill is settled when this reaches the total; refunds do not reopen it.
+  receivedPaise Int           @default(0) @map("received_paise")
+  /// Confirmed payments minus processed refunds: what the clinic kept.
+  paidPaise     Int           @default(0) @map("paid_paise")
+  status        InvoiceStatus @default(ISSUED)
+  notes         String?
+  createdById   String?       @map("created_by_id") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at")
+  cancelledAt   DateTime?     @map("cancelled_at")
+  payments      Payment[]
+
+  @@unique([clinicId, number])
+  @@index([clinicId, createdAt])
+  @@index([patientId])
+  @@map("invoices")
+}
+
+model Payment {
+  id               String        @id @default(uuid()) @db.Uuid
+  clinicId         String        @map("clinic_id") @db.Uuid
+  clinic           Clinic        @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  invoiceId        String        @map("invoice_id") @db.Uuid
+  invoice          Invoice       @relation(fields: [invoiceId], references: [id])
+  method           PaymentMethod
+  amountPaise      Int           @map("amount_paise")
+  status           PaymentStatus
+  /// Card slip or UPI reference typed by staff
+  reference        String?
+  gatewayLinkId    String?       @unique @map("gateway_link_id")
+  gatewayPaymentId String?       @unique @map("gateway_payment_id")
+  linkUrl          String?       @map("link_url")
+  recordedById     String?       @map("recorded_by_id") @db.Uuid
+  createdAt        DateTime      @default(now()) @map("created_at")
+  confirmedAt      DateTime?     @map("confirmed_at")
+  refunds          Refund[]
+
+  @@index([clinicId, createdAt])
+  @@index([invoiceId])
+  @@map("payments")
+}
+
+model Refund {
+  id              String       @id @default(uuid()) @db.Uuid
+  clinicId        String       @map("clinic_id") @db.Uuid
+  clinic          Clinic       @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  paymentId       String       @map("payment_id") @db.Uuid
+  payment         Payment      @relation(fields: [paymentId], references: [id])
+  amountPaise     Int          @map("amount_paise")
+  reason          String
+  status          RefundStatus
+  gatewayRefundId String?      @unique @map("gateway_refund_id")
+  createdById     String?      @map("created_by_id") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at")
+  processedAt     DateTime?    @map("processed_at")
+
+  @@index([clinicId, createdAt])
+  @@map("refunds")
+}
+
+/// Webhook deliveries already handled, so a retried delivery is not applied twice.
+model GatewayEvent {
+  id         String   @id
+  clinicId   String   @map("clinic_id") @db.Uuid
+  event      String
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  @@map("gateway_events")
 }
