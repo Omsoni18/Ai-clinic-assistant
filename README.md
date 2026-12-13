@@ -83,6 +83,8 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `PUBLIC_BASE_URL` | Web URL, used in prescription QR codes |
 | `API_PUBLIC_URL` | API URL, used in PDF links sent to patients |
 | `WEB_ORIGIN` | Allowed CORS origin |
+| `TRUST_PROXY` | Which proxies' `X-Forwarded-For` the API believes (default: this machine and private networks) |
+| `WEB_TRUST_FORWARDED_FOR` | Web app only. `true` when a load balancer or reverse proxy in front of the web app sets `X-Forwarded-For`; otherwise the header is dropped so browsers cannot fake their address |
 | `STORAGE_DIR` | Where prescription PDFs are stored |
 | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Sign-out after inactivity (default 240 minutes) and maximum session length (default 12 hours) |
 | `OTP_DEV_MODE` | Shows OTP in the response. Ignored when `NODE_ENV=production` |

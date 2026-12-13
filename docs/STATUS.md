@@ -60,7 +60,7 @@ Last updated: cycle 4 (2026-12-13).
 | M9 | Security headers on the API (HSTS, no sniffing, no framing). | VERIFIED (cycle 1) |
 | M11 | Payment link and receipt messages are free-form WhatsApp text, so in Cloud mode they only reach patients who wrote in the last 24 hours. Needs a Utility template. | VERIFIED (cycle 12) in tests and simulator. Real delivery needs the two templates approved in Meta's WhatsApp Manager. |
 | M12 | Treatment packages (multi-sitting plans billed together) and a GST summary export for the accountant. | NOT STARTED |
-| M10 | Device list shows the web server's address, not the user's, when requests come through the web app's `/api` proxy. | NOT STARTED |
+| M10 | Device list shows the web server's address, not the user's, when requests come through the web app's `/api` proxy. | VERIFIED (cycle 13). Shows the real address once a reverse proxy in front sets X-Forwarded-For (deployment). |
 
 ### Low
 

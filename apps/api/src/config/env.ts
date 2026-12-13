@@ -14,6 +14,17 @@ export const env = {
   get port() { return Number(process.env.PORT ?? 4000); },
   get publicBaseUrl() { return process.env.PUBLIC_BASE_URL ?? 'http://localhost:3000'; },
   get apiPublicUrl() { return process.env.API_PUBLIC_URL ?? 'http://localhost:4000'; },
+  /**
+   * Which hops in X-Forwarded-For to believe. By default only proxies on this machine or the
+   * private network (the web app's /api proxy, a load balancer), so a browser talking to the
+   * API directly cannot fake its address. Set a number of hops, or a list of addresses, if the
+   * proxies are elsewhere.
+   */
+  get trustProxy(): string | number | boolean {
+    const v = (process.env.TRUST_PROXY ?? 'loopback, linklocal, uniquelocal').trim();
+    if (v === 'true' || v === 'false') return v === 'true';
+    return /^\d+$/.test(v) ? Number(v) : v;
+  },
   get webOrigin() { return process.env.WEB_ORIGIN ?? 'http://localhost:3000'; },
   get storageDir() { return process.env.STORAGE_DIR ?? './storage'; },
   get otpDevMode() { return process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production'; },

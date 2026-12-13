@@ -14,6 +14,13 @@ function describe(ua: string | null, t: T) {
   return t('{browser} on {os}', { browser, os });
 }
 
+/** Addresses of this server or the private network say nothing about the device, so they are hidden. */
+function publicIp(ip: string | null) {
+  const v = ip?.replace(/^::ffff:/, '');
+  if (!v || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$|f[cd]|fe80)/i.test(v)) return null;
+  return v;
+}
+
 export default function AccountPage() {
   const t = useT();
   const [rows, setRows] = useState<Device[] | null>(null);
@@ -40,7 +47,7 @@ export default function AccountPage() {
               <li key={d.id} className="flex items-center justify-between gap-3 py-3">
                 <div>
                   <div className="font-medium">{describe(d.userAgent, t)} {d.current && <span className="badge ml-1 bg-brand-50 text-brand-700">{t('this device')}</span>}</div>
-                  <div className="text-xs text-slate-500">{t('Last active {when}', { when: `${dateLabel(d.lastSeenAt)}, ${timeIST(d.lastSeenAt)}` })}{d.ip ? ` · ${d.ip}` : ''}</div>
+                  <div className="text-xs text-slate-500">{t('Last active {when}', { when: `${dateLabel(d.lastSeenAt)}, ${timeIST(d.lastSeenAt)}` })}{publicIp(d.ip) ? ` · ${publicIp(d.ip)}` : ''}</div>
                 </div>
                 {!d.current && <button className="btn-secondary btn-sm" onClick={() => revoke(d.id)}>{t('Sign out')}</button>}
               </li>
