@@ -52,11 +52,14 @@ export async function openPdf(path: string) {
 export const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN')}`;
 
 const IST = 'Asia/Kolkata';
+/** Dates follow the language picked in the header (digits stay 0-9). */
+const LOCALE: Record<string, string> = { hi: 'hi-IN', gu: 'gu-IN' };
+export const uiLocale = () => (typeof window !== 'undefined' && LOCALE[localStorage.getItem('lang') ?? '']) || 'en-IN';
 export const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: IST }).format(new Date());
 export const timeIST = (iso: string) =>
-  new Intl.DateTimeFormat('en-IN', { timeZone: IST, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+  new Intl.DateTimeFormat(uiLocale(), { timeZone: IST, hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 export const dateLabel = (isoOrDate: string) =>
-  new Intl.DateTimeFormat('en-IN', { timeZone: IST, weekday: 'short', day: 'numeric', month: 'short' }).format(
+  new Intl.DateTimeFormat(uiLocale(), { timeZone: IST, weekday: 'short', day: 'numeric', month: 'short' }).format(
     new Date(isoOrDate.length === 10 ? `${isoOrDate}T12:00:00+05:30` : isoOrDate),
   );
 export const addDays = (date: string, n: number) => {

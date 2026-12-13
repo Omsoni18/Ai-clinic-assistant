@@ -33,7 +33,7 @@ Last updated: cycle 4 (2026-12-13).
 |---|---|---|
 | H1 | Reminders and follow-ups (Module 6). | VERIFIED (cycle 3) in simulator mode; real sending needs approved templates. |
 | H2 | Billing and payments (Module 7): no invoices, UPI links, payment records or webhook verification. | VERIFIED (cycle 4), except live Razorpay calls: BLOCKED on a Razorpay account. |
-| H3 | Hindi and Gujarati screens and PDFs. The spec requires all three languages at launch. | NOT STARTED |
+| H3 | Hindi and Gujarati screens and PDFs. The spec requires all three languages at launch. | VERIFIED (cycle 5) |
 | H4 | Mobile layout: below tablet width the main navigation is hidden and the queue table overflows, so the app is not usable on a phone. | VERIFIED (cycle 2): checked at 390px, 800px and 1280px. |
 | H5 | Speech-to-text for doctor dictation and patient voice notes. | BLOCKED: provider not chosen (needs account and India data terms). Doctor can type or paste meanwhile. |
 | H6 | Files (prescription PDFs) are stored unencrypted on the server's disk. Spec requires encrypted storage in an Indian region. | NOT STARTED: needs an S3-compatible bucket in Mumbai or similar. |
@@ -117,3 +117,11 @@ Last updated: cycle 4 (2026-12-13).
 - Tests: 59 API tests pass (12 new). Browser check: receptionist billed a finished visit from the queue (doctor fee prefilled), took ₹500 cash, saw the "not set up" message, owner saved Razorpay test keys, the link with QR went out on WhatsApp, a forged webhook got 403, the signed one marked the bill Paid and sent a receipt, the accountant landed on Billing with the cash-up and recorded a refund, phone layout checked, no page errors.
 - Not tested: real Razorpay (api.razorpay.com is blocked in the build environment, so a local stand-in answered the API calls).
 - Next: H3 Hindi and Gujarati screens and PDFs.
+
+### Cycle 5: Hindi and Gujarati (H3)
+
+- Built: an EN / हि / ગુ switch in the header and on the login and verify pages (remembered per browser), every staff screen translated (384 strings), dates shown in the chosen language, and a `check:i18n` script that fails if any screen string is missing in Hindi or Gujarati or has mismatched placeholders.
+- Prescription PDF: Noto Sans Devanagari and Gujarati fonts (OFL) are bundled, so Hindi and Gujarati medicine instructions print correctly instead of as boxes. Section labels (Advice, Tests, Follow-up, timings) are printed in English plus the patient's language.
+- Tests: 63 API tests pass (4 new PDF tests check the right fonts are embedded per language). `check:i18n`, type check and production build pass. Browser check: Today, patient, bill, settings, reminders and consult pages in Hindi at desktop width and Gujarati at phone width, no page errors; only names, addresses and medicine names stay in English.
+- Not done: the translations are machine-quality and should be read by a native Hindi and Gujarati speaker before launch; ages still show as "34y" in the queue.
+- Next: M1 waitlist.
