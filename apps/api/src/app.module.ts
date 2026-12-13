@@ -16,6 +16,8 @@ import { DrugsService } from './drugs/drugs.service';
 import { HealthController } from './health.controller';
 import { PatientsController } from './patients/patients.controller';
 import { PatientsService } from './patients/patients.service';
+import { RemindersController } from './reminders/reminders.controller';
+import { RemindersService } from './reminders/reminders.service';
 import { StorageService } from './storage/storage.service';
 import { BotService } from './whatsapp/bot.service';
 import { ConsultationsLinks } from './whatsapp/consultations-links';
@@ -35,6 +37,7 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     ConsultationsController,
     WebhookController,
     InboxController,
+    RemindersController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
@@ -50,6 +53,7 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     MessagingService,
     BotService,
     ConsultationsLinks,
+    RemindersService,
   ],
 })
 export class AppModule {}

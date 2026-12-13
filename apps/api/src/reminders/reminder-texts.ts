@@ -1,0 +1,98 @@
+import type { Choice } from '../whatsapp/whatsapp.sender';
+
+/** Languages patients can choose. Anything else falls back to English. */
+export type Lang = 'en' | 'hi' | 'gu';
+export const lang = (l: string | null | undefined): Lang => (l === 'hi' || l === 'gu' ? l : 'en');
+
+/** WhatsApp template language codes registered in Meta's WhatsApp Manager. */
+export const TEMPLATE_LANG: Record<Lang, string> = { en: 'en', hi: 'hi', gu: 'gu' };
+
+const LOCALE: Record<Lang, string> = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN' };
+
+/** "Mon, 14 Dec" in the patient's language, in IST. */
+export function dayLabel(d: Date, l: Lang) {
+  return new Intl.DateTimeFormat(LOCALE[l], { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' }).format(d);
+}
+
+/** "10:30 am" in the patient's language, in IST. */
+export function timeLabel(d: Date, l: Lang) {
+  return new Intl.DateTimeFormat(LOCALE[l], { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' }).format(d);
+}
+
+const fill = (t: string, p: string[]) => t.replace(/\{(\d)\}/g, (_, i) => p[Number(i) - 1] ?? '');
+
+/**
+ * Template bodies. Placeholders {1}…{5} match the variables of the WhatsApp template of the
+ * same name, so the text shown in the inbox is what the patient receives. The README lists
+ * the templates to register in Meta's WhatsApp Manager.
+ */
+const BODY = {
+  appointment_reminder: {
+    // {1} patient, {2} doctor, {3} clinic, {4} day, {5} time
+    en: 'Hello {1}, this is a reminder of your appointment with {2} at {3} on {4} at {5}. Please confirm, or choose a new time.',
+    hi: 'नमस्ते {1}, {3} में {2} के साथ आपका अपॉइंटमेंट {4} को {5} बजे है। कृपया पक्का करें या नया समय चुनें।',
+    gu: 'નમસ્તે {1}, {3} માં {2} સાથે તમારી એપોઇન્ટમેન્ટ {4} ના રોજ {5} વાગ્યે છે. કૃપા કરીને કન્ફર્મ કરો અથવા નવો સમય પસંદ કરો.',
+  },
+  follow_up_reminder: {
+    // {1} patient, {2} doctor, {3} clinic, {4} follow-up day
+    en: 'Hello {1}, {2} at {3} asked you to come back for a follow-up on {4}. Tap below to book a time.',
+    hi: 'नमस्ते {1}, {3} के {2} ने आपको {4} को फॉलो-अप के लिए बुलाया है। समय बुक करने के लिए नीचे टैप करें।',
+    gu: 'નમસ્તે {1}, {3} ના {2} એ તમને {4} ના રોજ ફોલો-અપ માટે બોલાવ્યા છે. સમય બુક કરવા નીચે ટેપ કરો.',
+  },
+  follow_up_missed: {
+    // {1} patient, {2} doctor, {3} clinic, {4} follow-up day
+    en: 'Hello {1}, you were due for a follow-up with {2} at {3} on {4}. Would you like to book a visit?',
+    hi: 'नमस्ते {1}, {3} में {2} के साथ आपका फॉलो-अप {4} को था। क्या आप विज़िट बुक करना चाहेंगे?',
+    gu: 'નમસ્તે {1}, {3} માં {2} સાથે તમારું ફોલો-અપ {4} ના રોજ હતું. શું તમે વિઝિટ બુક કરવા માંગો છો?',
+  },
+} as const;
+
+export type TemplateName = keyof typeof BODY;
+
+const BUTTONS: Record<string, Record<Lang, string>> = {
+  confirm: { en: 'Confirm', hi: 'पक्का करें', gu: 'કન્ફર્મ કરો' },
+  resched: { en: 'Change time', hi: 'समय बदलें', gu: 'સમય બદલો' },
+  cancel: { en: 'Cancel', hi: 'रद्द करें', gu: 'રદ કરો' },
+  book: { en: 'Book a time', hi: 'समय बुक करें', gu: 'સમય બુક કરો' },
+};
+
+export function render(name: TemplateName, l: Lang, params: string[]) {
+  return fill(BODY[name][l], params);
+}
+
+export function appointmentButtons(appointmentId: string, l: Lang): Choice[] {
+  return (['confirm', 'resched', 'cancel'] as const).map((k) => ({ id: `rem:${k}:${appointmentId}`, title: BUTTONS[k][l] }));
+}
+
+export function followUpButtons(prescriptionId: string, l: Lang): Choice[] {
+  return [{ id: `rem:book:${prescriptionId}`, title: BUTTONS.book[l] }];
+}
+
+/** Replies to the one-tap buttons and to STOP/START. */
+export const REPLY = {
+  confirmed: {
+    en: (day: string, time: string) => `Thank you, your appointment on ${day} at ${time} is confirmed. See you then.`,
+    hi: (day: string, time: string) => `धन्यवाद, ${day} को ${time} बजे का आपका अपॉइंटमेंट पक्का है।`,
+    gu: (day: string, time: string) => `આભાર, ${day} ના રોજ ${time} વાગ્યાની તમારી એપોઇન્ટમેન્ટ કન્ફર્મ છે.`,
+  },
+  cancelled: {
+    en: 'Your appointment is cancelled. Message us any time to book again.',
+    hi: 'आपका अपॉइंटमेंट रद्द कर दिया गया है। दोबारा बुक करने के लिए कभी भी मैसेज करें।',
+    gu: 'તમારી એપોઇન્ટમેન્ટ રદ કરવામાં આવી છે. ફરી બુક કરવા માટે ગમે ત્યારે મેસેજ કરો.',
+  },
+  notActive: {
+    en: 'This appointment is no longer active. Message us if you would like to book a new one.',
+    hi: 'यह अपॉइंटमेंट अब सक्रिय नहीं है। नया अपॉइंटमेंट बुक करने के लिए मैसेज करें।',
+    gu: 'આ એપોઇન્ટમેન્ટ હવે સક્રિય નથી. નવી એપોઇન્ટમેન્ટ બુક કરવા મેસેજ કરો.',
+  },
+  stopped: {
+    en: 'You will no longer get automatic reminders from this clinic. Reply START to turn them back on.',
+    hi: 'अब आपको इस क्लिनिक से अपने-आप रिमाइंडर नहीं मिलेंगे। दोबारा चालू करने के लिए START लिखें।',
+    gu: 'હવે તમને આ ક્લિનિક તરફથી આપમેળે રિમાઇન્ડર નહીં મળે. ફરી ચાલુ કરવા START લખો.',
+  },
+  started: {
+    en: 'Reminders are on again. Reply STOP at any time to turn them off.',
+    hi: 'रिमाइंडर फिर से चालू हैं। बंद करने के लिए कभी भी STOP लिखें।',
+    gu: 'રિમાઇન્ડર ફરી ચાલુ છે. બંધ કરવા ગમે ત્યારે STOP લખો.',
+  },
+};

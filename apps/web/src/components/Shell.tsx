@@ -11,6 +11,7 @@ const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: '/book', label: 'Book', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
   { href: '/patients', label: 'Patients', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
   { href: '/inbox', label: 'WhatsApp', roles: ['OWNER', 'RECEPTIONIST'] },
+  { href: '/reminders', label: 'Reminders', roles: ['OWNER', 'RECEPTIONIST'] },
   { href: '/simulator', label: 'Simulator', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
   { href: '/settings', label: 'Settings', roles: ['OWNER'] },
 ];

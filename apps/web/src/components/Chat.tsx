@@ -25,7 +25,7 @@ export function Thread({ messages, onChoice, patientSide = false }: { messages: 
                 </a>
               ) : null}
               <div className="whitespace-pre-wrap">{m.kind === 'document' ? m.payload?.caption : m.content}</div>
-              {m.kind === 'interactive' && m.payload?.choices && (
+              {(m.kind === 'interactive' || m.kind === 'template') && m.payload?.choices && (
                 <div className="mt-2 flex flex-col gap-1 border-t border-slate-200 pt-2">
                   {m.payload.choices.map((c: { id: string; title: string; description?: string }) => (
                     <button key={c.id} disabled={!onChoice} onClick={() => onChoice?.(c)}

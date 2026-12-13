@@ -19,6 +19,7 @@ export default function SettingsPage() {
         <Staff wrap={wrap} />
         <div className="lg:col-span-2"><Doctors wrap={wrap} /></div>
         <Holidays wrap={wrap} />
+        <ReminderSettings wrap={wrap} />
       </div>
     </Shell>
   );
@@ -187,6 +188,34 @@ function Holidays({ wrap }: { wrap: Wrap }) {
         <input className="input" placeholder="Reason (optional)" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
         <button className="btn-secondary" onClick={wrap(async () => { await api('/holidays', { method: 'POST', json: { date: f.date, ...(f.reason ? { reason: f.reason } : {}) } }); setF({ date: '', reason: '' }); load(); })}>Add</button>
       </div>
+    </section>
+  );
+}
+
+const REMINDER_OPTIONS: [string, string][] = [
+  ['appointment24h', 'Appointment reminder a day before (if booked more than a day ahead)'],
+  ['appointment2h', 'Appointment reminder 2 hours before'],
+  ['followUp', 'Follow-up reminder 2 days before the date the doctor set'],
+  ['followUpMissed', 'Reminder when a follow-up was missed'],
+];
+
+function ReminderSettings({ wrap }: { wrap: Wrap }) {
+  const [s, setS] = useState<Record<string, boolean> | null>(null);
+  useEffect(() => { api('/clinic').then((c) => setS(c.reminderSettings)); }, []);
+  if (!s) return null;
+  return (
+    <section className="card space-y-2">
+      <h2 className="h2">WhatsApp reminders</h2>
+      {REMINDER_OPTIONS.map(([k, label]) => (
+        <label key={k} className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5" checked={!!s[k]} onChange={wrap(async () => {
+            const r = await api('/clinic', { method: 'PATCH', json: { reminderSettings: { [k]: !s[k] } } });
+            setS(r.reminderSettings);
+          })} />
+          {label}
+        </label>
+      ))}
+      <p className="text-xs text-slate-500">Patients get buttons to confirm, change the time or cancel. Patients who replied STOP get nothing. Real WhatsApp needs the approved templates listed in the README.</p>
     </section>
   );
 }

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { Auth, type AuthContext, Roles } from '../common/auth';
 import { parse } from '../common/validate';
 import { Role } from '../../generated/prisma/enums';
-import { patientInput, PatientsService } from './patients.service';
+import { patientInput, patientPatch, PatientsService, preferencesInput } from './patients.service';
 
 @Controller('patients')
 export class PatientsController {
@@ -30,7 +30,7 @@ export class PatientsController {
   @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE)
   @Patch(':id')
   update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    const input = parse(patientInput.partial(), body);
+    const input = parse(patientPatch, body);
     // Only clinical staff may edit allergies and chronic conditions.
     if (auth.role === Role.RECEPTIONIST) {
       delete input.allergies;
@@ -38,6 +38,13 @@ export class PatientsController {
       delete input.notes;
     }
     return this.patients.update(auth, id, input);
+  }
+
+  /** Reminders on or off, offers opt-in. Recorded as consent changes. */
+  @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE)
+  @Patch(':id/preferences')
+  preferences(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.patients.setPreferences(auth, id, parse(preferencesInput, body));
   }
 
   @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE)
