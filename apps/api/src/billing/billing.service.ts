@@ -11,7 +11,7 @@ import { parse } from '../common/validate';
 import { addDays, istDate, istDateTime } from '../common/time';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { MessagingService } from '../whatsapp/messaging.service';
-import { InvoiceStatus, MessageAuthor, PaymentMethod, PaymentStatus, RefundStatus } from '../../generated/prisma/enums';
+import { InvoiceStatus, MessageAuthor, PackageStatus, PaymentMethod, PaymentStatus, RefundStatus } from '../../generated/prisma/enums';
 import { lang, templateMessage } from '../reminders/reminder-texts';
 import { RazorpayClient, type RazorpayCreds } from './razorpay.client';
 
@@ -65,6 +65,34 @@ export function totals(items: InvoiceItem[]) {
   return { subtotalPaise, gstPaise, totalPaise: subtotalPaise + gstPaise };
 }
 
+/** Intra-state split: CGST gets the odd paisa so the halves always add up. */
+export function split(gstPaise: number) {
+  const sgstPaise = Math.floor(gstPaise / 2);
+  return { cgstPaise: gstPaise - sgstPaise, sgstPaise };
+}
+
+const csvCell = (v: string | number) => {
+  const s = String(v);
+  // Quote, and stop spreadsheet formula injection.
+  return /^[=+\-@\t\r]/.test(s) ? `"'${s.replace(/"/g, '""')}"` : /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const amt = (paise: number) => (paise / 100).toFixed(2);
+
+/** CSV of a GST report: one row per invoice and rate, then per-rate totals. */
+export function gstCsv(r: Awaited<ReturnType<BillingService['gstReport']>>): string {
+  const out: (string | number)[][] = [
+    ['Clinic', r.clinic.name], ['GSTIN', r.clinic.gstin ?? ''], ['Period', `${r.from} to ${r.to}`], [],
+    ['Invoice', 'Date', 'Status', 'GST rate %', 'Taxable value', 'CGST', 'SGST', 'Total GST', 'Invoice value'],
+  ];
+  for (const inv of r.invoices) for (const x of inv.rates) {
+    out.push([inv.number, inv.date, inv.cancelled ? 'Cancelled (not counted)' : 'Issued', x.rate, amt(x.taxablePaise), amt(x.cgstPaise), amt(x.sgstPaise), amt(x.gstPaise), amt(x.taxablePaise + x.gstPaise)]);
+  }
+  out.push([], ['Summary by rate'], ['GST rate %', 'Taxable value', 'CGST', 'SGST', 'Total GST']);
+  for (const x of r.byRate) out.push([x.rate, amt(x.taxablePaise), amt(x.cgstPaise), amt(x.sgstPaise), amt(x.gstPaise)]);
+  out.push(['Total', amt(r.totals.taxablePaise), amt(r.totals.cgstPaise), amt(r.totals.sgstPaise), amt(r.totals.gstPaise)]);
+  return out.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
 /** Indian financial year label for a date, e.g. 2026-12-13 → "2026-27" */
 export function financialYear(date: string): string {
   const [y, m] = date.split('-').map(Number);
@@ -96,33 +124,36 @@ export class BillingService {
 
   async create(auth: AuthContext, raw: unknown) {
     const input = parse(invoiceInput, raw);
-    return this.db.tenant(auth.clinicId, async (tx) => {
-      const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, select: { gstin: true } });
-      if (!clinic.gstin && input.items.some((i) => i.gstRate > 0)) {
-        throw new BadRequestException('Add the clinic GSTIN in Settings before charging GST.');
-      }
-      const patient = await tx.patient.findFirst({ where: { id: input.patientId, clinicId: auth.clinicId }, select: { id: true } });
-      if (!patient) throw new NotFoundException('Patient not found');
-      if (input.appointmentId) {
-        const appt = await tx.appointment.findFirst({ where: { id: input.appointmentId, clinicId: auth.clinicId, patientId: patient.id } });
-        if (!appt) throw new BadRequestException('That appointment is not for this patient');
-      }
-      // The row lock on the clinic makes invoice numbers gap-free and unique under concurrency.
-      const { invoiceSeq } = await tx.clinic.update({
-        where: { id: auth.clinicId }, data: { invoiceSeq: { increment: 1 } }, select: { invoiceSeq: true },
-      });
-      const number = `INV/${financialYear(istDate())}/${String(invoiceSeq).padStart(4, '0')}`;
-      const t = totals(input.items);
-      const inv = await tx.invoice.create({
-        data: {
-          clinicId: auth.clinicId, patientId: patient.id, appointmentId: input.appointmentId, number,
-          items: input.items, ...t, notes: input.notes, createdById: auth.userId,
-          status: t.totalPaise === 0 ? InvoiceStatus.PAID : InvoiceStatus.ISSUED,
-        },
-      });
-      await this.audit.log(tx, auth, 'create', 'invoice', inv.id, { number, totalPaise: t.totalPaise, patientId: patient.id });
-      return inv;
+    return this.db.tenant(auth.clinicId, (tx) => this.createInTx(tx, auth, input));
+  }
+
+  /** Issues an invoice inside the caller's transaction (also used when selling a package). */
+  async createInTx(tx: Tx, auth: AuthContext, input: z.infer<typeof invoiceInput>) {
+    const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, select: { gstin: true } });
+    if (!clinic.gstin && input.items.some((i) => i.gstRate > 0)) {
+      throw new BadRequestException('Add the clinic GSTIN in Settings before charging GST.');
+    }
+    const patient = await tx.patient.findFirst({ where: { id: input.patientId, clinicId: auth.clinicId }, select: { id: true } });
+    if (!patient) throw new NotFoundException('Patient not found');
+    if (input.appointmentId) {
+      const appt = await tx.appointment.findFirst({ where: { id: input.appointmentId, clinicId: auth.clinicId, patientId: patient.id } });
+      if (!appt) throw new BadRequestException('That appointment is not for this patient');
+    }
+    // The row lock on the clinic makes invoice numbers gap-free and unique under concurrency.
+    const { invoiceSeq } = await tx.clinic.update({
+      where: { id: auth.clinicId }, data: { invoiceSeq: { increment: 1 } }, select: { invoiceSeq: true },
     });
+    const number = `INV/${financialYear(istDate())}/${String(invoiceSeq).padStart(4, '0')}`;
+    const t = totals(input.items);
+    const inv = await tx.invoice.create({
+      data: {
+        clinicId: auth.clinicId, patientId: patient.id, appointmentId: input.appointmentId, number,
+        items: input.items, ...t, notes: input.notes, createdById: auth.userId,
+        status: t.totalPaise === 0 ? InvoiceStatus.PAID : InvoiceStatus.ISSUED,
+      },
+    });
+    await this.audit.log(tx, auth, 'create', 'invoice', inv.id, { number, totalPaise: t.totalPaise, patientId: patient.id });
+    return inv;
   }
 
   list(clinicId: string, q: { status?: InvoiceStatus; patientId?: string; date?: string }) {
@@ -153,6 +184,7 @@ export class BillingService {
           appointment: { select: { id: true, startsAt: true, doctor: { select: { name: true } } } },
           payments: { orderBy: { createdAt: 'asc' }, include: { refunds: { orderBy: { createdAt: 'asc' } } } },
           clinic: { select: { name: true, address: true, city: true, phone: true, gstin: true } },
+          patientPackage: { select: { id: true, name: true, sittingsTotal: true, sittingsUsed: true, status: true, cancelledReason: true } },
         },
       });
       if (!inv) throw new NotFoundException('Invoice not found');
@@ -180,6 +212,12 @@ export class BillingService {
       await tx.payment.updateMany({ where: { invoiceId: id, status: PaymentStatus.PENDING }, data: { status: PaymentStatus.CANCELLED } });
       await tx.invoice.update({ where: { id }, data: { status: InvoiceStatus.CANCELLED, cancelledAt: new Date() } });
       await this.audit.log(tx, auth, 'cancel', 'invoice', id, { reason });
+      // A package sold on this bill goes with it, so no unpaid sittings are left open.
+      const pp = await tx.patientPackage.findFirst({ where: { invoiceId: id, status: PackageStatus.ACTIVE } });
+      if (pp) {
+        await tx.patientPackage.update({ where: { id: pp.id }, data: { status: PackageStatus.CANCELLED, cancelledReason: `Bill cancelled: ${reason}` } });
+        await this.audit.log(tx, auth, 'cancel', 'patient_package', pp.id, { reason: 'bill cancelled', invoiceId: id });
+      }
       return pending.filter((p) => p.gatewayLinkId).map((p) => p.gatewayLinkId!);
     });
     await this.cancelLinks(auth.clinicId, links);
@@ -466,6 +504,60 @@ export class BillingService {
         outstandingPaise: sum(open.map((i) => i.totalPaise - i.receivedPaise)),
         outstandingInvoices: open.length,
         pendingLinks: { count: pendingLinks._count, amountPaise: pendingLinks._sum.amountPaise ?? 0 },
+      };
+    });
+  }
+
+  /**
+   * GST summary for a date range (IST, inclusive), for the accountant's filing.
+   * Patient bills are B2C services supplied where the clinic is, so tax is split
+   * evenly into CGST and SGST. Cancelled invoices are listed but not counted.
+   */
+  async gstReport(clinicId: string, from: string, to: string) {
+    if (to < from) throw new BadRequestException('The end date is before the start date');
+    if (addDays(from, 366) <= to) throw new BadRequestException('Pick a range of at most one year');
+    const start = istDateTime(from, '00:00');
+    const end = istDateTime(addDays(to, 1), '00:00');
+    return this.db.tenant(clinicId, async (tx) => {
+      const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { name: true, gstin: true } });
+      const invoices = await tx.invoice.findMany({
+        where: { clinicId, createdAt: { gte: start, lt: end } },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, number: true, createdAt: true, status: true, items: true },
+      });
+      const byRate = new Map<number, { taxablePaise: number; gstPaise: number }>();
+      const rows = invoices.map((inv) => {
+        const cancelled = inv.status === InvoiceStatus.CANCELLED;
+        const lines = (inv.items as InvoiceItem[]).map((i) => {
+          const base = i.qty * i.unitPaise;
+          return { rate: i.gstRate, base, gst: Math.round((base * i.gstRate) / 100) };
+        });
+        const rates = new Map<number, { taxablePaise: number; gstPaise: number }>();
+        for (const l of lines) {
+          const r = rates.get(l.rate) ?? { taxablePaise: 0, gstPaise: 0 };
+          r.taxablePaise += l.base; r.gstPaise += l.gst;
+          rates.set(l.rate, r);
+          if (!cancelled) {
+            const t = byRate.get(l.rate) ?? { taxablePaise: 0, gstPaise: 0 };
+            t.taxablePaise += l.base; t.gstPaise += l.gst;
+            byRate.set(l.rate, t);
+          }
+        }
+        return {
+          id: inv.id, number: inv.number, date: istDate(inv.createdAt), cancelled,
+          rates: [...rates.entries()].sort((a, b) => a[0] - b[0]).map(([rate, v]) => ({ rate, ...v, ...split(v.gstPaise) })),
+        };
+      });
+      const totalsByRate = [...byRate.entries()].sort((a, b) => a[0] - b[0])
+        .map(([rate, v]) => ({ rate, ...v, ...split(v.gstPaise) }));
+      const taxablePaise = sum(totalsByRate.map((r) => r.taxablePaise));
+      const gstPaise = sum(totalsByRate.map((r) => r.gstPaise));
+      return {
+        clinic: { name: clinic.name, gstin: clinic.gstin },
+        from, to,
+        invoices: rows,
+        byRate: totalsByRate,
+        totals: { invoices: rows.filter((r) => !r.cancelled).length, cancelled: rows.filter((r) => r.cancelled).length, taxablePaise, gstPaise, ...split(gstPaise), totalPaise: taxablePaise + gstPaise },
       };
     });
   }

@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { Auth, type AuthContext, Public, Roles } from '../common/auth';
 import { dateSchema, parse } from '../common/validate';
@@ -7,9 +7,10 @@ import { istDate } from '../common/time';
 import { env } from '../config/env';
 import { PrismaService } from '../db/prisma.service';
 import { InvoiceStatus, Role } from '../../generated/prisma/enums';
-import { BillingService } from './billing.service';
+import { BillingService, gstCsv } from './billing.service';
 
 const FRONT = [Role.RECEPTIONIST, Role.ACCOUNTANT] as const;
+const gstQuery = z.object({ from: dateSchema, to: dateSchema, format: z.enum(['json', 'csv']).default('json') });
 
 @Controller('billing')
 export class BillingController {
@@ -82,6 +83,16 @@ export class BillingController {
   daily(@Auth() auth: AuthContext, @Query('date') date?: string) {
     const d = parse(dateSchema.optional(), date) ?? istDate();
     return this.billing.daily(auth.clinicId, d);
+  }
+
+  @Roles(Role.ACCOUNTANT) @Get('reports/gst')
+  async gst(@Auth() auth: AuthContext, @Query() q: Record<string, string>, @Res({ passthrough: true }) res: Response) {
+    const { from, to, format } = parse(gstQuery, q);
+    const report = await this.billing.gstReport(auth.clinicId, from, to);
+    if (format !== 'csv') return report;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="gst-${from}-to-${to}.csv"`);
+    return '\uFEFF' + gstCsv(report);
   }
 
   @Roles() @Get('settings')
