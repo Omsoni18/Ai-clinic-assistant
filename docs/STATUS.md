@@ -49,7 +49,7 @@ Last updated: cycle 4 (2026-12-13).
 
 | # | Issue | Status |
 |---|---|---|
-| M1 | Waitlist for full days. | NOT STARTED |
+| M1 | Waitlist for full days. | VERIFIED (cycle 6) |
 | M2 | Report and image uploads on the patient record. | NOT STARTED |
 | M3 | Consent and communication preferences (opt-in, opt-out, promotional). | VERIFIED (cycle 3): patient page, STOP/START, consent history. |
 | M4 | Data export and deletion workflow for a patient (DPDP). | NOT STARTED |
@@ -125,3 +125,11 @@ Last updated: cycle 4 (2026-12-13).
 - Tests: 63 API tests pass (4 new PDF tests check the right fonts are embedded per language). `check:i18n`, type check and production build pass. Browser check: Today, patient, bill, settings, reminders and consult pages in Hindi at desktop width and Gujarati at phone width, no page errors; only names, addresses and medicine names stay in English.
 - Not done: the translations are machine-quality and should be read by a native Hindi and Gujarati speaker before launch; ages still show as "34y" in the queue.
 - Next: M1 waitlist.
+
+### Cycle 6: waitlist for full days (M1)
+
+- Built: a waitlist per doctor and day, added from the Book page when a day is full or by the WhatsApp assistant (only when the day really is full). Freed slots (cancellations and reschedules, from the desk, the assistant or a reminder button) are offered on WhatsApp within seconds to the first patient in line, with Book it, Not this time and Leave waitlist buttons. Offers last 30 minutes, then go to the next patient. The Today page shows the list with each patient's state (waiting, offered until when, booked with token, closed and why).
+- Safety rules kept: nothing is booked until the patient taps; one open offer per slot (database index) so two patients are never offered the same time; the same slot is never offered twice to the same patient; only the patient's own number can act on an offer; if the desk books the slot first, the patient is told and stays on the list; a patient booked any other way is taken off the list; past days close automatically.
+- Tests: 71 API tests pass (8 new). Browser check: a full day on the Book page offered "Add to waitlist"; cancelling a booking on Today sent the offer within 3 seconds; tapping "बुक करें" in the simulator booked the slot (token 29) and the Today list showed it booked; Hindi phone layout checked; no page errors.
+- Not tested: the `waitlist_offer` template on the real WhatsApp Cloud API (needs Meta approval like the other templates).
+- Next: M2 uploads (X-rays and reports on the patient record).

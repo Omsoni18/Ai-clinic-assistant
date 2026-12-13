@@ -104,17 +104,22 @@ Incoming webhooks are checked against `X-Hub-Signature-256`. Messages outside Wh
 
 ### Reminder templates
 
-WhatsApp only lets a business start a conversation (for example a reminder) with a pre-approved template. Register these three templates in Meta's WhatsApp Manager, each in English (`en`), Hindi (`hi`) and Gujarati (`gu`), category **Utility**. The exact wording in all three languages is in `apps/api/src/reminders/reminder-texts.ts`, and it is what the inbox shows.
+WhatsApp only lets a business start a conversation (for example a reminder) with a pre-approved template. Register these four templates in Meta's WhatsApp Manager, each in English (`en`), Hindi (`hi`) and Gujarati (`gu`), category **Utility**. The exact wording in all three languages is in `apps/api/src/reminders/reminder-texts.ts`, and it is what the inbox shows.
 
 | Template name | Body variables | Quick-reply buttons |
 |---|---|---|
 | `appointment_reminder` | {{1}} patient first name, {{2}} doctor, {{3}} clinic, {{4}} day, {{5}} time | Confirm, Change time, Cancel |
 | `follow_up_reminder` | {{1}} patient, {{2}} doctor, {{3}} clinic, {{4}} follow-up day | Book a time |
 | `follow_up_missed` | {{1}} patient, {{2}} doctor, {{3}} clinic, {{4}} follow-up day | Book a time |
+| `waitlist_offer` | {{1}} patient, {{2}} doctor, {{3}} clinic, {{4}} day, {{5}} time | Book it, Not this time, Leave waitlist |
 
-If you register them under other names, set `WHATSAPP_TEMPLATE_APPOINTMENT_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_REMINDER` and `WHATSAPP_TEMPLATE_FOLLOW_UP_MISSED`. In simulator mode no templates are needed.
+If you register them under other names, set `WHATSAPP_TEMPLATE_APPOINTMENT_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_REMINDER`, `WHATSAPP_TEMPLATE_FOLLOW_UP_MISSED` and `WHATSAPP_TEMPLATE_WAITLIST_OFFER`. In simulator mode no templates are needed.
 
 When reminders go out: a day before (only for bookings made more than a day ahead), 2 hours before (only for bookings made more than 3 hours ahead), 2 days before a follow-up date the doctor set (unless a visit is already booked), and once after a missed follow-up. Follow-up reminders are sent between 10 am and 8 pm. Patients who reply STOP get none until they reply START. Each clinic can switch each kind off in Settings.
+
+### Waitlist
+
+When a doctor's day is full, the desk (Book page) or the WhatsApp assistant can put a patient on that day's waitlist. When a time opens up (a cancellation or a reschedule), the first patient in line gets the `waitlist_offer` message within seconds and has 30 minutes to tap **Book it**; if they pass or don't answer, the next patient gets it. Nothing is booked until the patient taps, the desk can still book the slot meanwhile (the patient is then told it has gone and stays on the list), and times less than 45 minutes away are not offered. The list for a day is on the Today page. Entries close on their own once the day has passed.
 
 ## Languages
 

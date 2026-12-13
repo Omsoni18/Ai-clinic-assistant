@@ -100,45 +100,47 @@ model Drug {
 // ---------- Clinic-scoped tables ----------
 
 model Clinic {
-  id                    String         @id @default(uuid()) @db.Uuid
-  name                  String
-  address               String?
-  city                  String?
-  phone                 String?
-  mapUrl                String?        @map("map_url")
-  gstin                 String?
-  plan                  String         @default("starter")
+  id                       String           @id @default(uuid()) @db.Uuid
+  name                     String
+  address                  String?
+  city                     String?
+  phone                    String?
+  mapUrl                   String?          @map("map_url")
+  gstin                    String?
+  plan                     String           @default("starter")
   /// Display number patients message, e.g. +919876543210
-  whatsappNumber        String?        @unique @map("whatsapp_number")
+  whatsappNumber           String?          @unique @map("whatsapp_number")
   /// Meta Cloud API phone_number_id, used to route incoming webhooks
-  whatsappPhoneNumberId String?        @unique @map("whatsapp_phone_number_id")
-  faq                   String?
+  whatsappPhoneNumberId    String?          @unique @map("whatsapp_phone_number_id")
+  faq                      String?
   /// Which automatic WhatsApp reminders this clinic sends. Missing keys mean "on".
-  reminderSettings      Json?          @map("reminder_settings")
+  reminderSettings         Json?            @map("reminder_settings")
   /// Last invoice number used; the next invoice takes this plus one.
-  invoiceSeq            Int            @default(0) @map("invoice_seq")
+  invoiceSeq               Int              @default(0) @map("invoice_seq")
   /// Razorpay account of the clinic. The secrets are stored encrypted (AES-256-GCM).
-  razorpayKeyId         String?        @map("razorpay_key_id")
-  razorpaySecretEnc     String?        @map("razorpay_secret_enc")
-  razorpayWebhookSecretEnc String?     @map("razorpay_webhook_secret_enc")
-  createdAt             DateTime       @default(now()) @map("created_at")
-  branches              Branch[]
-  memberships           Membership[]
-  doctors               Doctor[]
-  patients              Patient[]
-  appointments          Appointment[]
-  visits                Visit[]
-  prescriptions         Prescription[]
-  conversations         Conversation[]
-  messages              Message[]
-  consents              Consent[]
-  auditLogs             AuditLog[]
-  schedules             DoctorSchedule[]
-  holidays              Holiday[]
-  reminders             Reminder[]
-  invoices              Invoice[]
-  payments              Payment[]
-  refunds               Refund[]
+  razorpayKeyId            String?          @map("razorpay_key_id")
+  razorpaySecretEnc        String?          @map("razorpay_secret_enc")
+  razorpayWebhookSecretEnc String?          @map("razorpay_webhook_secret_enc")
+  createdAt                DateTime         @default(now()) @map("created_at")
+  branches                 Branch[]
+  memberships              Membership[]
+  doctors                  Doctor[]
+  patients                 Patient[]
+  appointments             Appointment[]
+  visits                   Visit[]
+  prescriptions            Prescription[]
+  conversations            Conversation[]
+  messages                 Message[]
+  consents                 Consent[]
+  auditLogs                AuditLog[]
+  schedules                DoctorSchedule[]
+  holidays                 Holiday[]
+  reminders                Reminder[]
+  invoices                 Invoice[]
+  payments                 Payment[]
+  refunds                  Refund[]
+  waitlistEntries          WaitlistEntry[]
+  waitlistOffers           WaitlistOffer[]
 
   @@map("clinics")
 }
@@ -190,6 +192,7 @@ model Doctor {
   appointments        Appointment[]
   visits              Visit[]
   prescriptions       Prescription[]
+  waitlist            WaitlistEntry[]
 
   @@unique([clinicId, userId])
   @@index([clinicId])
@@ -229,26 +232,26 @@ model Holiday {
 }
 
 model Patient {
-  id                String         @id @default(uuid()) @db.Uuid
-  clinicId          String         @map("clinic_id") @db.Uuid
-  clinic            Clinic         @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  id                String          @id @default(uuid()) @db.Uuid
+  clinicId          String          @map("clinic_id") @db.Uuid
+  clinic            Clinic          @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   name              String
   mobile            String
-  dob               DateTime?      @db.Date
-  ageYears          Int?           @map("age_years")
+  dob               DateTime?       @db.Date
+  ageYears          Int?            @map("age_years")
   gender            String?
-  language          String         @default("hi")
+  language          String          @default("hi")
   allergies         String[]
-  chronicConditions String[]       @map("chronic_conditions")
-  abhaId            String?        @map("abha_id")
+  chronicConditions String[]        @map("chronic_conditions")
+  abhaId            String?         @map("abha_id")
   /// Patients sharing a familyGroupId are one family (e.g. a parent managing children).
-  familyGroupId     String?        @map("family_group_id") @db.Uuid
+  familyGroupId     String?         @map("family_group_id") @db.Uuid
   notes             String?
   /// Patient asked not to get automatic reminders (appointment and follow-up).
-  remindersOptOut   Boolean        @default(false) @map("reminders_opt_out")
+  remindersOptOut   Boolean         @default(false) @map("reminders_opt_out")
   /// Patient agreed to offers and health camps. Off unless they opt in.
-  promoOptIn        Boolean        @default(false) @map("promo_opt_in")
-  createdAt         DateTime       @default(now()) @map("created_at")
+  promoOptIn        Boolean         @default(false) @map("promo_opt_in")
+  createdAt         DateTime        @default(now()) @map("created_at")
   appointments      Appointment[]
   visits            Visit[]
   prescriptions     Prescription[]
@@ -256,6 +259,7 @@ model Patient {
   conversations     Conversation[]
   reminders         Reminder[]
   invoices          Invoice[]
+  waitlist          WaitlistEntry[]
 
   @@index([clinicId, mobile])
   @@index([clinicId, name])
@@ -263,29 +267,30 @@ model Patient {
 }
 
 model Appointment {
-  id        String            @id @default(uuid()) @db.Uuid
-  clinicId  String            @map("clinic_id") @db.Uuid
-  clinic    Clinic            @relation(fields: [clinicId], references: [id], onDelete: Cascade)
-  patientId String            @map("patient_id") @db.Uuid
-  patient   Patient           @relation(fields: [patientId], references: [id])
-  doctorId  String            @map("doctor_id") @db.Uuid
-  doctor    Doctor            @relation(fields: [doctorId], references: [id])
+  id          String            @id @default(uuid()) @db.Uuid
+  clinicId    String            @map("clinic_id") @db.Uuid
+  clinic      Clinic            @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId   String            @map("patient_id") @db.Uuid
+  patient     Patient           @relation(fields: [patientId], references: [id])
+  doctorId    String            @map("doctor_id") @db.Uuid
+  doctor      Doctor            @relation(fields: [doctorId], references: [id])
   /// Clinic-local calendar date of the appointment
-  date      DateTime          @db.Date
-  startsAt  DateTime          @map("starts_at")
-  endsAt    DateTime          @map("ends_at")
+  date        DateTime          @db.Date
+  startsAt    DateTime          @map("starts_at")
+  endsAt      DateTime          @map("ends_at")
   /// Queue token for this doctor on this date, starting at 1
-  token     Int
-  status    AppointmentStatus @default(BOOKED)
-  source    AppointmentSource
-  notes     String?
+  token       Int
+  status      AppointmentStatus @default(BOOKED)
+  source      AppointmentSource
+  notes       String?
   /// Patient tapped "Confirm" on a reminder.
-  confirmedAt DateTime?       @map("confirmed_at")
-  createdAt DateTime          @default(now()) @map("created_at")
-  updatedAt DateTime          @updatedAt @map("updated_at")
-  visit     Visit?
-  reminders Reminder[]
-  invoices  Invoice[]
+  confirmedAt DateTime?         @map("confirmed_at")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+  visit       Visit?
+  reminders   Reminder[]
+  invoices    Invoice[]
+  waitlist    WaitlistEntry?
 
   @@unique([doctorId, date, token])
   @@index([clinicId, date])
@@ -593,4 +598,66 @@ model GatewayEvent {
   receivedAt DateTime @default(now()) @map("received_at")
 
   @@map("gateway_events")
+}
+
+enum WaitlistStatus {
+  WAITING
+  BOOKED
+  CLOSED
+}
+
+enum WaitlistOfferStatus {
+  /// Sent and waiting for the patient's tap. At most one open offer per slot (partial unique index).
+  OPEN
+  TAKEN
+  DECLINED
+  EXPIRED
+  /// The slot was booked by someone else, or the entry was closed, before the patient answered.
+  GONE
+}
+
+/// A patient who wants any time with a doctor on a full day.
+model WaitlistEntry {
+  id            String            @id @default(uuid()) @db.Uuid
+  clinicId      String            @map("clinic_id") @db.Uuid
+  clinic        Clinic            @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId     String            @map("patient_id") @db.Uuid
+  patient       Patient           @relation(fields: [patientId], references: [id])
+  doctorId      String            @map("doctor_id") @db.Uuid
+  doctor        Doctor            @relation(fields: [doctorId], references: [id])
+  /// Clinic-local date wanted
+  date          DateTime          @db.Date
+  status        WaitlistStatus    @default(WAITING)
+  source        AppointmentSource
+  note          String?
+  appointmentId String?           @unique @map("appointment_id") @db.Uuid
+  appointment   Appointment?      @relation(fields: [appointmentId], references: [id])
+  closedReason  String?           @map("closed_reason")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+  offers        WaitlistOffer[]
+
+  @@index([clinicId, date, status])
+  @@index([doctorId, date, status])
+  @@map("waitlist_entries")
+}
+
+/// A freed slot offered to a waitlisted patient on WhatsApp.
+model WaitlistOffer {
+  id         String              @id @default(uuid()) @db.Uuid
+  clinicId   String              @map("clinic_id") @db.Uuid
+  clinic     Clinic              @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  entryId    String              @map("entry_id") @db.Uuid
+  entry      WaitlistEntry       @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  doctorId   String              @map("doctor_id") @db.Uuid
+  startsAt   DateTime            @map("starts_at")
+  status     WaitlistOfferStatus @default(OPEN)
+  expiresAt  DateTime            @map("expires_at")
+  answeredAt DateTime?           @map("answered_at")
+  createdAt  DateTime            @default(now()) @map("created_at")
+
+  /// The same slot is never offered twice to the same patient.
+  @@unique([entryId, startsAt])
+  @@index([status, expiresAt])
+  @@map("waitlist_offers")
 }
