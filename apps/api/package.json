@@ -10,7 +10,10 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "ts-node prisma/seed.ts",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "backup": "ts-node --transpile-only src/backup/cli.ts backup",
+    "backup:verify": "ts-node --transpile-only src/backup/cli.ts verify",
+    "restore": "ts-node --transpile-only src/backup/cli.ts restore"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

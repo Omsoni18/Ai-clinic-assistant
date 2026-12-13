@@ -53,7 +53,7 @@ Last updated: cycle 4 (2026-12-13).
 | M2 | Report and image uploads on the patient record. | VERIFIED (cycle 7) |
 | M3 | Consent and communication preferences (opt-in, opt-out, promotional). | VERIFIED (cycle 3): patient page, STOP/START, consent history. |
 | M4 | Data export and deletion workflow for a patient (DPDP). | VERIFIED (cycle 8) |
-| M5 | Backup and restore procedure: not documented or tested. | NOT STARTED |
+| M5 | Backup and restore procedure: not documented or tested. | VERIFIED (cycle 9) |
 | M6 | Subscription and plan management. | NOT STARTED |
 | M7 | Live queue refresh. | VERIFIED: already refreshes every 20 seconds (cycle 1 report was wrong). |
 | M8 | Today's queue is not available offline. | NOT STARTED |
@@ -149,3 +149,11 @@ Last updated: cycle 4 (2026-12-13).
 - Tests: 82 API tests pass (4 new): ZIP contents match the record byte for byte, roles, name confirmation, everything erased or kept as listed, files gone from disk, family-shared chats kept. Browser check: downloaded a ZIP (valid, with the X-ray), erased a test patient through the confirmation, the page shows "Erased patient" and search finds nothing; no page errors.
 - Open question for the clinic: how long to keep de-identified treatment records and bills (commonly 3 years for medical records under the medical council rules and 6 years for GST records). There is no automatic purge after that yet.
 - Next: M5 backup and restore.
+
+### Cycle 9: encrypted backups and restore (M5)
+
+- Built: `pnpm backup` writes one AES-256-GCM encrypted file with a full database dump, all stored files and a manifest of row and file counts, and keeps the newest 14. `pnpm backup:verify` restores a backup into a temporary database, checks it against the manifest and drops it. `pnpm restore` brings a backup back on a new server and refuses to overwrite data unless forced. The guide is in docs/BACKUP.md (schedule, off-site copy, keys, restore steps, monthly drill).
+- Tests: 86 API tests pass (4 new): the file holds no readable names and a restore drill matches every table and file; a wrong key or a changed byte is refused; restore will not overwrite a database that has data; old backups are pruned. Manual run on the demo data: 322 rows and 3 files backed up and verified in under a second; the restored database kept its row security (the app role sees nothing without a clinic set); no patient names found in the file.
+- Not done: the nightly schedule and off-site copy depend on the hosting choice (H6), so they are documented but not set up. No point-in-time recovery.
+- Next: H7 patient and platform admin roles.
+

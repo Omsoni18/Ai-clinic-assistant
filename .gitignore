@@ -6,5 +6,6 @@ dist
 coverage
 apps/api/generated
 apps/api/storage
+apps/api/backups
 *.log
 *.tsbuildinfo
