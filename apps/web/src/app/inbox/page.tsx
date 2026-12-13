@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { type Msg, Thread } from '@/components/Chat';
+import { useT } from '@/lib/i18n';
 
 interface Conv {
   id: string; waId: string; mode: 'BOT' | 'HUMAN'; alert: string | null; lastMessageAt: string;
@@ -11,6 +12,7 @@ interface Conv {
 }
 
 export default function InboxPage() {
+  const t = useT();
   const [list, setList] = useState<Conv[]>([]);
   const [open, setOpen] = useState<Conv | null>(null);
   const [text, setText] = useState('');
@@ -21,8 +23,8 @@ export default function InboxPage() {
 
   useEffect(() => {
     loadList();
-    const t = setInterval(() => { loadList(); if (open) loadOpen(open.id); }, 8000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => { loadList(); if (open) loadOpen(open.id); }, 8000);
+    return () => clearInterval(timer);
   }, [loadList, loadOpen, open]);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -32,12 +34,12 @@ export default function InboxPage() {
 
   return (
     <Shell>
-      <h1 className="h1 mb-4">WhatsApp</h1>
+      <h1 className="h1 mb-4">{t('WhatsApp')}</h1>
       <ErrorNote error={error} />
       <div className="mt-3 grid h-[calc(100vh-12rem)] gap-4 lg:grid-cols-[22rem_1fr]">
         {/* Phones show either the list or the open chat; larger screens show both. */}
         <div className={`card overflow-y-auto p-0 ${open ? 'max-lg:hidden' : ''}`}>
-          {list.length === 0 && <p className="p-6 text-sm text-slate-500">No chats yet. Try the Simulator.</p>}
+          {list.length === 0 && <p className="p-6 text-sm text-slate-500">{t('No chats yet. Try the Simulator.')}</p>}
           {list.map((c) => (
             <button key={c.id} onClick={() => loadOpen(c.id)}
               className={`block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${open?.id === c.id ? 'bg-brand-50' : ''}`}>
@@ -46,22 +48,22 @@ export default function InboxPage() {
                 <span className="text-xs text-slate-400">{dateLabel(c.lastMessageAt)} {timeIST(c.lastMessageAt)}</span>
               </div>
               {c.alert && <div className={`mt-1 text-xs font-semibold ${/^(EMERGENCY|URGENT)/.test(c.alert) ? 'text-red-600' : 'text-amber-700'}`}>{c.alert}</div>}
-              <div className="mt-0.5 truncate text-xs text-slate-500">{c.mode === 'HUMAN' ? 'Staff · ' : 'AI · '}{c.messages[0]?.content}</div>
+              <div className="mt-0.5 truncate text-xs text-slate-500">{c.mode === 'HUMAN' ? `${t('Staff')} · ` : `${t('AI')} · `}{c.messages[0]?.content}</div>
             </button>
           ))}
         </div>
         <div className={`card flex min-h-0 flex-col p-0 ${open ? '' : 'max-lg:hidden'}`}>
-          {!open ? <p className="m-auto text-sm text-slate-500">Pick a chat</p> : (
+          {!open ? <p className="m-auto text-sm text-slate-500">{t('Pick a chat')}</p> : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                <button className="text-sm text-brand-700 lg:hidden" onClick={() => setOpen(null)}>← All chats</button>
+                <button className="text-sm text-brand-700 lg:hidden" onClick={() => setOpen(null)}>← {t('All chats')}</button>
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">{open.patient?.name ?? `+${open.waId}`}</div>
-                  <div className="text-xs text-slate-500">+{open.waId} · {open.mode === 'BOT' ? 'AI is replying' : 'Staff is handling this chat'}</div>
+                  <div className="text-xs text-slate-500">+{open.waId} · {open.mode === 'BOT' ? t('AI is replying') : t('Staff is handling this chat')}</div>
                 </div>
                 <div className="flex gap-2">
-                  {open.alert && <button className="btn-secondary btn-sm" onClick={() => act(() => api(`/whatsapp/conversations/${open.id}/clear-alert`, { method: 'POST' }))}>Mark handled</button>}
-                  {open.mode === 'HUMAN' && <button className="btn-secondary btn-sm" onClick={() => act(() => api(`/whatsapp/conversations/${open.id}/release`, { method: 'POST' }))}>Hand back to AI</button>}
+                  {open.alert && <button className="btn-secondary btn-sm" onClick={() => act(() => api(`/whatsapp/conversations/${open.id}/clear-alert`, { method: 'POST' }))}>{t('Mark handled')}</button>}
+                  {open.mode === 'HUMAN' && <button className="btn-secondary btn-sm" onClick={() => act(() => api(`/whatsapp/conversations/${open.id}/release`, { method: 'POST' }))}>{t('Hand back to AI')}</button>}
                 </div>
               </div>
               {open.alert && <div className={`px-4 py-2 text-sm ${/^(EMERGENCY|URGENT)/.test(open.alert) ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>{open.alert}</div>}
@@ -71,8 +73,8 @@ export default function InboxPage() {
                 if (!text.trim()) return;
                 act(() => api(`/whatsapp/conversations/${open.id}/reply`, { method: 'POST', json: { text } })).then(() => setText(''));
               }}>
-                <input className="input" placeholder="Reply as clinic staff (the AI pauses for this chat)" value={text} onChange={(e) => setText(e.target.value)} />
-                <button className="btn-primary">Send</button>
+                <input className="input" placeholder={t('Reply as clinic staff (the AI pauses for this chat)')} value={text} onChange={(e) => setText(e.target.value)} />
+                <button className="btn-primary">{t('Send')}</button>
               </form>
             </>
           )}

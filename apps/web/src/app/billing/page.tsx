@@ -6,6 +6,7 @@ import { addDays, api, dateLabel, timeIST, todayIST } from '@/lib/api';
 import { can, useSession } from '@/lib/session';
 import { INVOICE_STATUS, inr, METHOD_LABEL, type InvoiceStatus, type PaymentMethod } from '@/lib/billing';
 import { ErrorNote, Shell } from '@/components/Shell';
+import { tk, useT } from '@/lib/i18n';
 
 interface Row {
   id: string; number: string; totalPaise: number; receivedPaise: number; paidPaise: number; status: InvoiceStatus; createdAt: string;
@@ -18,15 +19,16 @@ interface Daily {
 }
 
 const FILTERS: { key: '' | InvoiceStatus | 'OPEN'; label: string }[] = [
-  { key: '', label: 'All' },
-  { key: 'OPEN', label: 'Unpaid' },
-  { key: 'PAID', label: 'Paid' },
-  { key: 'CANCELLED', label: 'Cancelled' },
+  { key: '', label: tk('All') },
+  { key: 'OPEN', label: tk('Unpaid') },
+  { key: 'PAID', label: tk('Paid') },
+  { key: 'CANCELLED', label: tk('Cancelled') },
 ];
 
 export default function BillingPage() {
   const { session } = useSession();
   const role = session?.role;
+  const t = useT();
   const [date, setDate] = useState(todayIST());
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['key']>('');
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -48,36 +50,36 @@ export default function BillingPage() {
     <Shell>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="h1">Billing</h1>
-          <p className="text-sm text-slate-500">{filter === 'OPEN' ? 'All unpaid bills' : dateLabel(date)}</p>
+          <h1 className="h1">{t('Billing')}</h1>
+          <p className="text-sm text-slate-500">{filter === 'OPEN' ? t('All unpaid bills') : dateLabel(date)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {filter !== 'OPEN' && (
             <>
-              <button className="btn-secondary" onClick={() => setDate(addDays(date, -1))} aria-label="Previous day">‹</button>
+              <button className="btn-secondary" onClick={() => setDate(addDays(date, -1))} aria-label={t('Previous day')}>‹</button>
               <input type="date" className="input w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
-              <button className="btn-secondary" onClick={() => setDate(addDays(date, 1))} aria-label="Next day">›</button>
+              <button className="btn-secondary" onClick={() => setDate(addDays(date, 1))} aria-label={t('Next day')}>›</button>
             </>
           )}
-          <Link href="/billing/new" className="btn-primary">New bill</Link>
+          <Link href="/billing/new" className="btn-primary">{t('New bill')}</Link>
         </div>
       </div>
       <ErrorNote error={error} />
 
       {daily && filter !== 'OPEN' && (
         <section className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Stat label="Collected (net)" value={inr(daily.netPaise)} note={daily.refundedPaise ? `${inr(daily.receivedPaise)} in, ${inr(daily.refundedPaise)} refunded` : plural(daily.methods.reduce((a, m) => a + m.count, 0), 'payment')} />
-          <Stat label="Billed" value={inr(daily.billedPaise)} note={`${daily.invoicesIssued} ${daily.invoicesIssued === 1 ? 'bill' : 'bills'}${daily.gstPaise ? ` · GST ${inr(daily.gstPaise)}` : ''}`} />
-          <Stat label="Unpaid, all days" value={inr(daily.outstandingPaise)} note={`${daily.outstandingInvoices} ${daily.outstandingInvoices === 1 ? 'bill' : 'bills'}`} />
-          <Stat label="Links waiting" value={inr(daily.pendingLinks.amountPaise)} note={`${daily.pendingLinks.count} sent, not paid yet`} />
+          <Stat label={t('Collected (net)')} value={inr(daily.netPaise)} note={daily.refundedPaise ? t('{received} in, {refunded} refunded', { received: inr(daily.receivedPaise), refunded: inr(daily.refundedPaise) }) : t('{n} payments', { n: daily.methods.reduce((a, m) => a + m.count, 0) })} />
+          <Stat label={t('Billed')} value={inr(daily.billedPaise)} note={`${t('{n} bills', { n: daily.invoicesIssued })}${daily.gstPaise ? ` · GST ${inr(daily.gstPaise)}` : ''}`} />
+          <Stat label={t('Unpaid, all days')} value={inr(daily.outstandingPaise)} note={t('{n} bills', { n: daily.outstandingInvoices })} />
+          <Stat label={t('Links waiting')} value={inr(daily.pendingLinks.amountPaise)} note={t('{n} sent, not paid yet', { n: daily.pendingLinks.count })} />
           <div className="card sm:col-span-2 lg:col-span-4">
-            <h2 className="h2 mb-2">Cash-up by method</h2>
+            <h2 className="h2 mb-2">{t('Cash-up by method')}</h2>
             <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-5">
               {daily.methods.map((m) => (
                 <div key={m.method} className="rounded-lg bg-slate-50 px-3 py-2">
-                  <div className="text-xs text-slate-500">{METHOD_LABEL[m.method]}</div>
+                  <div className="text-xs text-slate-500">{t(METHOD_LABEL[m.method])}</div>
                   <div className="font-semibold tabular-nums">{inr(m.netPaise)}</div>
-                  {m.refundedPaise > 0 && <div className="text-xs text-red-600">−{inr(m.refundedPaise)} refunds</div>}
+                  {m.refundedPaise > 0 && <div className="text-xs text-red-600">−{inr(m.refundedPaise)} {t('refunds')}</div>}
                 </div>
               ))}
             </div>
@@ -87,12 +89,12 @@ export default function BillingPage() {
 
       <div className="mb-2 flex gap-1">
         {FILTERS.map((f) => (
-          <button key={f.key} className={filter === f.key ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setFilter(f.key)}>{f.label}</button>
+          <button key={f.key} className={filter === f.key ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setFilter(f.key)}>{t(f.label)}</button>
         ))}
       </div>
       <div className="card p-0">
-        {rows === null ? <p className="p-6 text-sm text-slate-500">Loading…</p>
-          : rows.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">No bills here.</p>
+        {rows === null ? <p className="p-6 text-sm text-slate-500">{t('Loading…')}</p>
+          : rows.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">{t('No bills here.')}</p>
           : (
             <ul className="divide-y divide-slate-100">
               {rows.map((r) => (
@@ -104,9 +106,9 @@ export default function BillingPage() {
                     </div>
                     <div className="text-right tabular-nums">
                       <div className="font-semibold">{inr(r.totalPaise)}</div>
-                      {r.status === 'PARTIALLY_PAID' && <div className="text-xs text-slate-500">{inr(r.totalPaise - r.receivedPaise)} due</div>}
+                      {r.status === 'PARTIALLY_PAID' && <div className="text-xs text-slate-500">{t('{amount} due', { amount: inr(r.totalPaise - r.receivedPaise) })}</div>}
                     </div>
-                    <span className={`badge ${INVOICE_STATUS[r.status].style}`}>{INVOICE_STATUS[r.status].label}</span>
+                    <span className={`badge ${INVOICE_STATUS[r.status].style}`}>{t(INVOICE_STATUS[r.status].label)}</span>
                   </Link>
                 </li>
               ))}
@@ -116,8 +118,6 @@ export default function BillingPage() {
     </Shell>
   );
 }
-
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 function Stat({ label, value, note }: { label: string; value: string; note: string }) {
   return (

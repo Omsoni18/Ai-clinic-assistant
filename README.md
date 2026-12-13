@@ -116,6 +116,10 @@ If you register them under other names, set `WHATSAPP_TEMPLATE_APPOINTMENT_REMIN
 
 When reminders go out: a day before (only for bookings made more than a day ahead), 2 hours before (only for bookings made more than 3 hours ahead), 2 days before a follow-up date the doctor set (unless a visit is already booked), and once after a missed follow-up. Follow-up reminders are sent between 10 am and 8 pm. Patients who reply STOP get none until they reply START. Each clinic can switch each kind off in Settings.
 
+## Languages
+
+Staff screens come in English, Hindi and Gujarati; the switch is in the header (EN / हि / ગુ). Screen text is keyed by its English wording in `apps/web/src/lib/i18n/hi.ts` and `gu.ts`. Run `pnpm --filter @clinic/web check:i18n` after changing any text: it lists strings missing in either language. Prescription PDFs use the Noto Sans Devanagari and Gujarati fonts in `apps/api/assets/fonts` (SIL Open Font License).
+
 ## Billing and online payments
 
 Bills work without any gateway: staff create a bill (from the queue's **Bill** button or Billing → New bill), and record cash, card or UPI received at the desk. Invoice numbers run per financial year (`INV/2026-27/0001`). GST can only be charged once the clinic's GSTIN is set (slabs 5, 18 and 40 percent; clinical care is normally exempt), and it is shown as CGST and SGST. Refunds and cancelling a bill are for the accountant or owner; every bill, payment, refund and cancellation is written to the audit log.

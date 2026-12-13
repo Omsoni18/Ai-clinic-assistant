@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
+import { tk, useT } from '@/lib/i18n';
 
 interface Row {
   id: string;
@@ -18,10 +19,10 @@ interface Row {
 }
 
 const KIND: Record<Row['kind'], string> = {
-  APPOINTMENT_24H: 'Day before',
-  APPOINTMENT_2H: '2 hours before',
-  FOLLOW_UP: 'Follow-up due',
-  FOLLOW_UP_MISSED: 'Missed follow-up',
+  APPOINTMENT_24H: tk('Day before'),
+  APPOINTMENT_2H: tk('2 hours before'),
+  FOLLOW_UP: tk('Follow-up due'),
+  FOLLOW_UP_MISSED: tk('Missed follow-up'),
 };
 
 const STATUS: Record<Row['status'], string> = {
@@ -32,6 +33,7 @@ const STATUS: Record<Row['status'], string> = {
 
 export default function RemindersPage() {
   const [rows, setRows] = useState<Row[] | null>(null);
+  const t = useT();
   const [filter, setFilter] = useState<'' | 'FAILED'>('');
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
@@ -43,18 +45,18 @@ export default function RemindersPage() {
     <Shell>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="h1">Reminders</h1>
-          <p className="text-sm text-slate-500">Sent automatically on WhatsApp. Patients can confirm, change the time or cancel with one tap.</p>
+          <h1 className="h1">{t('Reminders')}</h1>
+          <p className="text-sm text-slate-500">{t('Sent automatically on WhatsApp. Patients can confirm, change the time or cancel with one tap.')}</p>
         </div>
         <div className="flex gap-1">
-          <button className={filter === '' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setFilter('')}>All</button>
-          <button className={filter === 'FAILED' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setFilter('FAILED')}>Failed</button>
+          <button className={filter === '' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setFilter('')}>{t('All')}</button>
+          <button className={filter === 'FAILED' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => setFilter('FAILED')}>{t('Failed')}</button>
         </div>
       </div>
       <ErrorNote error={error} />
       <div className="card mt-3 p-0">
-        {rows === null ? <p className="p-6 text-sm text-slate-500">Loading…</p>
-          : rows.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">{filter ? 'No failed reminders.' : 'No reminders sent yet. They go out a day and 2 hours before booked appointments, and around follow-up dates.'}</p>
+        {rows === null ? <p className="p-6 text-sm text-slate-500">{t('Loading…')}</p>
+          : rows.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">{filter ? t('No failed reminders.') : t('No reminders sent yet. They go out a day and 2 hours before booked appointments, and around follow-up dates.')}</p>
           : (
             <ul className="divide-y divide-slate-100">
               {rows.map((r) => (
@@ -63,17 +65,17 @@ export default function RemindersPage() {
                     <Link href={`/patients/${r.patient.id}`} className="font-medium hover:underline">{r.patient.name}</Link>
                     <span className="ml-2 text-xs text-slate-500">+{r.patient.mobile}</span>
                     <div className="text-xs text-slate-500">
-                      {KIND[r.kind]} ·{' '}
+                      {t(KIND[r.kind])} ·{' '}
                       {r.appointment
                         ? `${r.appointment.doctor.name}, ${dateLabel(r.appointment.startsAt)} ${timeIST(r.appointment.startsAt)}`
-                        : r.prescription ? `${r.prescription.doctor.name}, follow-up ${r.prescription.followUpDate ? dateLabel(r.prescription.followUpDate.slice(0, 10)) : ''}` : ''}
+                        : r.prescription ? `${r.prescription.doctor.name}, ${t('follow-up')} ${r.prescription.followUpDate ? dateLabel(r.prescription.followUpDate.slice(0, 10)) : ''}` : ''}
                     </div>
                     {r.error && <div className="text-xs text-red-600">{r.error}</div>}
                   </div>
                   <div className="flex items-center gap-2">
-                    {r.appointment?.confirmedAt && r.appointment.status === 'BOOKED' && <span className="badge bg-emerald-50 text-emerald-700">✓ Confirmed</span>}
-                    {r.appointment?.status === 'CANCELLED' && <span className="badge bg-slate-100 text-slate-600">Cancelled</span>}
-                    <span className={`badge ${STATUS[r.status]}`}>{r.status === 'SENT' ? `Sent ${timeIST(r.sentAt!)}` : r.status.toLowerCase()}</span>
+                    {r.appointment?.confirmedAt && r.appointment.status === 'BOOKED' && <span className="badge bg-emerald-50 text-emerald-700">✓ {t('Confirmed')}</span>}
+                    {r.appointment?.status === 'CANCELLED' && <span className="badge bg-slate-100 text-slate-600">{t('Cancelled')}</span>}
+                    <span className={`badge ${STATUS[r.status]}`}>{r.status === 'SENT' ? t('Sent {time}', { time: timeIST(r.sentAt!) }) : r.status === 'FAILED' ? t('failed') : t('pending')}</span>
                   </div>
                 </li>
               ))}

@@ -5,12 +5,14 @@ import { useEffect, useState } from 'react';
 import { addDays, api, dateLabel, rupees, timeIST, todayIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { PatientPicker, type PatientLite } from '@/components/PatientPicker';
+import { useT } from '@/lib/i18n';
 
 interface Doctor { id: string; name: string; specialty: string; feePaise: number; active: boolean }
 interface Slot { startsAt: string; time: string; available: boolean }
 
 export default function BookPage() {
   const router = useRouter();
+  const t = useT();
   const [patient, setPatient] = useState<PatientLite | null>(null);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [doctorId, setDoctorId] = useState('');
@@ -37,23 +39,23 @@ export default function BookPage() {
     setError(null);
     try {
       const a = await fn();
-      setDone(`Booked token ${a.token} with ${a.doctor.name}`);
+      setDone(t('Booked token {token} with {doctor}', { token: a.token, doctor: a.doctor.name }));
       setTimeout(() => router.push('/'), 1200);
     } catch (e) { setError((e as Error).message); }
   };
 
   return (
     <Shell>
-      <h1 className="h1 mb-5">Book an appointment</h1>
+      <h1 className="h1 mb-5">{t('Book an appointment')}</h1>
       {done && <div className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{done}</div>}
       <ErrorNote error={error} />
       <div className="mt-3 grid gap-4 lg:grid-cols-[1fr_1.4fr]">
         <section className="card space-y-3">
-          <h2 className="h2">1. Patient</h2>
+          <h2 className="h2">{t('1. Patient')}</h2>
           <PatientPicker value={patient} onChange={setPatient} />
         </section>
         <section className="card space-y-4">
-          <h2 className="h2">2. Doctor and time</h2>
+          <h2 className="h2">{t('2. Doctor and time')}</h2>
           <div className="flex flex-wrap gap-2">
             {doctors.map((d) => (
               <button key={d.id} onClick={() => setDoctorId(d.id)}
@@ -73,8 +75,8 @@ export default function BookPage() {
                   </button>
                 ))}
               </div>
-              {slots === null ? <p className="text-sm text-slate-500">Loading slots…</p> : slots.length === 0 ? (
-                <p className="text-sm text-slate-500">The doctor is not available this day.</p>
+              {slots === null ? <p className="text-sm text-slate-500">{t('Loading slots…')}</p> : slots.length === 0 ? (
+                <p className="text-sm text-slate-500">{t('The doctor is not available this day.')}</p>
               ) : (
                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
                   {slots.map((s) => (
@@ -86,11 +88,11 @@ export default function BookPage() {
                   ))}
                 </div>
               )}
-              {!patient && <p className="text-xs text-slate-500">Pick a patient first.</p>}
+              {!patient && <p className="text-xs text-slate-500">{t('Pick a patient first.')}</p>}
               <div className="border-t border-slate-100 pt-3">
                 <button className="btn-secondary" disabled={!patient}
                   onClick={() => act(() => api('/appointments/walk-in', { method: 'POST', json: { patientId: patient!.id, doctorId } }))}>
-                  Add as walk-in now
+                  {t('Add as walk-in now')}
                 </button>
               </div>
             </>

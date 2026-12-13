@@ -5,20 +5,22 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { api, type Role } from '@/lib/api';
 import { useSession } from '@/lib/session';
+import { LangSwitch, tk, useT } from '@/lib/i18n';
 
 const NAV: { href: string; label: string; roles: Role[] }[] = [
-  { href: '/', label: 'Today', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
-  { href: '/book', label: 'Book', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
-  { href: '/patients', label: 'Patients', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
-  { href: '/inbox', label: 'WhatsApp', roles: ['OWNER', 'RECEPTIONIST'] },
-  { href: '/reminders', label: 'Reminders', roles: ['OWNER', 'RECEPTIONIST'] },
-  { href: '/billing', label: 'Billing', roles: ['OWNER', 'RECEPTIONIST', 'ACCOUNTANT'] },
-  { href: '/simulator', label: 'Simulator', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
-  { href: '/settings', label: 'Settings', roles: ['OWNER'] },
+  { href: '/', label: tk('Today'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
+  { href: '/book', label: tk('Book'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
+  { href: '/patients', label: tk('Patients'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
+  { href: '/inbox', label: tk('WhatsApp'), roles: ['OWNER', 'RECEPTIONIST'] },
+  { href: '/reminders', label: tk('Reminders'), roles: ['OWNER', 'RECEPTIONIST'] },
+  { href: '/billing', label: tk('Billing'), roles: ['OWNER', 'RECEPTIONIST', 'ACCOUNTANT'] },
+  { href: '/simulator', label: tk('Simulator'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
+  { href: '/settings', label: tk('Settings'), roles: ['OWNER'] },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const { session, signOut } = useSession();
+  const t = useT();
   const path = usePathname();
   const [alerts, setAlerts] = useState(0);
   const role = session?.role;
@@ -42,7 +44,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <div className="grid h-8 w-8 place-items-center rounded-lg bg-brand-600 text-sm font-bold text-white">C</div>
             <div className="leading-tight">
               <div className="text-sm font-semibold">{clinic?.name}</div>
-              <div className="text-xs text-slate-500">{session.user.name ?? session.user.mobile} · {role?.toLowerCase()}</div>
+              <div className="text-xs text-slate-500">{session.user.name ?? session.user.mobile} · {role ? t(ROLE_LABEL[role]) : ''}</div>
             </div>
           </div>
           {/* On phones the nav drops to its own full-width row and scrolls sideways. */}
@@ -52,7 +54,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               return (
                 <Link key={n.href} href={n.href}
                   className={`relative shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${active ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100'}`}>
-                  {n.label}
+                  {t(n.label)}
                   {n.href === '/inbox' && alerts > 0 && (
                     <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{alerts}</span>
                   )}
@@ -61,9 +63,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
             })}
           </nav>
           <div className="ml-auto flex items-center gap-4 md:ml-0">
-            {session.clinics.length > 1 && <Link href="/login?switch=1" className="whitespace-nowrap text-sm text-slate-500 hover:text-slate-800">Switch clinic</Link>}
-            <Link href="/account" className="text-sm text-slate-500 hover:text-slate-800">Account</Link>
-            <button onClick={signOut} className="whitespace-nowrap text-sm text-slate-500 hover:text-slate-800">Sign out</button>
+            <LangSwitch />
+            {session.clinics.length > 1 && <Link href="/login?switch=1" className="whitespace-nowrap text-sm text-slate-500 hover:text-slate-800">{t('Switch clinic')}</Link>}
+            <Link href="/account" className="text-sm text-slate-500 hover:text-slate-800">{t('Account')}</Link>
+            <button onClick={signOut} className="whitespace-nowrap text-sm text-slate-500 hover:text-slate-800">{t('Sign out')}</button>
           </div>
         </div>
       </header>
@@ -87,10 +90,18 @@ export const STATUS_STYLE: Record<string, string> = {
 };
 
 export const STATUS_LABEL: Record<string, string> = {
-  BOOKED: 'Booked',
-  CHECKED_IN: 'Waiting',
-  IN_CONSULTATION: 'With doctor',
-  DONE: 'Done',
-  NO_SHOW: 'No-show',
-  CANCELLED: 'Cancelled',
+  BOOKED: tk('Booked'),
+  CHECKED_IN: tk('Waiting'),
+  IN_CONSULTATION: tk('With doctor'),
+  DONE: tk('Done'),
+  NO_SHOW: tk('No-show'),
+  CANCELLED: tk('Cancelled'),
+};
+
+export const ROLE_LABEL: Record<string, string> = {
+  OWNER: tk('owner'),
+  DOCTOR: tk('doctor'),
+  RECEPTIONIST: tk('receptionist'),
+  NURSE: tk('nurse'),
+  ACCOUNTANT: tk('accountant'),
 };
