@@ -140,3 +140,36 @@ describe('consultation: dictation to signed prescription', () => {
     expect(JSON.stringify(res.body)).not.toContain('Zerodol');
   });
 });
+
+describe('consultation without AI', () => {
+  let app: INestApplication;
+  let claude: FakeClaude;
+  let c: Awaited<ReturnType<typeof seedClinic>>;
+
+  beforeAll(async () => {
+    await resetDb();
+    c = await seedClinic();
+    ({ app, claude } = await bootApp());
+  });
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('says drafting is unavailable and lets the doctor write by hand', async () => {
+    const doctor = (await login(app, c.users.doctor.mobile)).token;
+    const rec = (await login(app, c.users.receptionist.mobile)).token;
+    const appt = await http(app, rec).post('/appointments/walk-in').send({ patientId: c.patients[1].id, doctorId: c.doctor.id }).expect(201);
+    const visit = await http(app, doctor).post('/visits').send({ appointmentId: appt.body.id }).expect(201);
+
+    claude.api.beta.messages.parse = async () => { throw new Error('Could not resolve authentication method'); };
+    const res = await http(app, doctor).post(`/visits/${visit.body.id}/dictation`).send({ transcript: 'tab dolo 650 SOS' }).expect(503);
+    expect(res.body.message).toMatch(/by hand/);
+
+    const rx = await http(app, doctor).post(`/visits/${visit.body.id}/prescription`).expect(201);
+    await http(app, doctor).patch(`/prescriptions/${rx.body.id}`)
+      .send({ medicines: [{ name: 'Dolo', strength: '650 mg', form: 'tablet', dose: '1 tablet', frequency: 'SOS', duration: null, timing: 'after_food', instructions: 'For pain' }] })
+      .expect(200);
+    const signed = await http(app, doctor).post(`/prescriptions/${rx.body.id}/sign`).expect(201);
+    expect(signed.body.status).toBe('SIGNED');
+  });
+});

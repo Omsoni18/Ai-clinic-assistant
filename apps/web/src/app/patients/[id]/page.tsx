@@ -1,0 +1,103 @@
+'use client';
+
+import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { api, dateLabel, openPdf, timeIST } from '@/lib/api';
+import { can, useSession } from '@/lib/session';
+import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
+import { PatientPicker } from '@/components/PatientPicker';
+import { VisitCard } from '@/components/VisitCard';
+
+export default function PatientPage() {
+  const { id } = useParams<{ id: string }>();
+  const { session } = useSession();
+  const [p, setP] = useState<any>(null);
+  const [edit, setEdit] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [form, setForm] = useState({ allergies: '', chronicConditions: '', notes: '' });
+  const [error, setError] = useState<string | null>(null);
+  const clinical = can(session?.role, 'DOCTOR', 'NURSE');
+
+  const load = useCallback(() => api(`/patients/${id}`).then((d) => {
+    setP(d);
+    setForm({ allergies: (d.allergies ?? []).join(', '), chronicConditions: (d.chronicConditions ?? []).join(', '), notes: d.notes ?? '' });
+  }).catch((e) => setError(e.message)), [id]);
+  useEffect(() => { load(); }, [load]);
+
+  const save = async () => {
+    const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+    try {
+      await api(`/patients/${id}`, { method: 'PATCH', json: { allergies: list(form.allergies), chronicConditions: list(form.chronicConditions), notes: form.notes } });
+      setEdit(false);
+      load();
+    } catch (e) { setError((e as Error).message); }
+  };
+
+  if (!p) return <Shell><ErrorNote error={error} /></Shell>;
+  return (
+    <Shell>
+      <ErrorNote error={error} />
+      <div className="mb-5">
+        <h1 className="h1">{p.name}</h1>
+        <p className="text-sm text-slate-500">
+          {[p.ageYears != null ? `${p.ageYears} years` : null, p.gender, `+${p.mobile}`, p.abhaId ? `ABHA ${p.abhaId}` : null].filter(Boolean).join(' · ')}
+        </p>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
+        <div className="space-y-4">
+          {clinical && (
+            <section className="card space-y-2">
+              <div className="flex items-center justify-between"><h2 className="h2">Clinical profile</h2>
+                {!edit && <button className="text-sm text-brand-700" onClick={() => setEdit(true)}>Edit</button>}</div>
+              {edit ? (
+                <div className="space-y-2">
+                  <div><label className="label">Allergies (comma separated)</label><input className="input" value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} /></div>
+                  <div><label className="label">Chronic conditions</label><input className="input" value={form.chronicConditions} onChange={(e) => setForm({ ...form, chronicConditions: e.target.value })} /></div>
+                  <div><label className="label">Notes</label><textarea className="input" rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
+                  <div className="flex gap-2"><button className="btn-primary btn-sm" onClick={save}>Save</button><button className="btn-secondary btn-sm" onClick={() => setEdit(false)}>Cancel</button></div>
+                </div>
+              ) : (
+                <dl className="space-y-1 text-sm">
+                  <div><dt className="inline text-slate-500">Allergies: </dt><dd className={`inline ${p.allergies?.length ? 'font-medium text-red-700' : ''}`}>{p.allergies?.join(', ') || 'None recorded'}</dd></div>
+                  <div><dt className="inline text-slate-500">Conditions: </dt><dd className="inline">{p.chronicConditions?.join(', ') || 'None recorded'}</dd></div>
+                  {p.notes && <div><dt className="inline text-slate-500">Notes: </dt><dd className="inline">{p.notes}</dd></div>}
+                </dl>
+              )}
+            </section>
+          )}
+          <section className="card space-y-2">
+            <div className="flex items-center justify-between"><h2 className="h2">Family</h2>
+              <button className="text-sm text-brand-700" onClick={() => setLinking(!linking)}>{linking ? 'Close' : 'Link'}</button></div>
+            {p.family.length === 0 && !linking && <p className="text-sm text-slate-500">No family members linked.</p>}
+            {p.family.map((f: any) => <a key={f.id} href={`/patients/${f.id}`} className="block text-sm hover:underline">{f.name}{f.ageYears != null ? `, ${f.ageYears}y` : ''}</a>)}
+            {linking && <PatientPicker value={null} onChange={async (other) => {
+              if (!other) return;
+              try { await api(`/patients/${id}/family`, { method: 'POST', json: { patientId: other.id } }); setLinking(false); load(); }
+              catch (e) { setError((e as Error).message); }
+            }} />}
+          </section>
+          <section className="card">
+            <h2 className="h2 mb-2">Appointments</h2>
+            <ul className="space-y-1 text-sm">
+              {p.appointments.map((a: any) => (
+                <li key={a.id} className="flex justify-between">
+                  <span>{dateLabel(a.startsAt)} {timeIST(a.startsAt)} · {a.doctor.name}</span>
+                  <span className={`badge ${STATUS_STYLE[a.status]}`}>{STATUS_LABEL[a.status]}</span>
+                </li>
+              ))}
+              {p.appointments.length === 0 && <li className="text-slate-500">None yet.</li>}
+            </ul>
+          </section>
+        </div>
+        <section className="card">
+          <h2 className="h2 mb-3">Visit history</h2>
+          {!clinical && <p className="text-sm text-slate-500">Clinical history is visible to doctors and nurses only.</p>}
+          {clinical && p.visits.length === 0 && <p className="text-sm text-slate-500">No visits yet.</p>}
+          <div className="space-y-3">
+            {p.visits.map((v: any) => <VisitCard key={v.id} v={v} onPdf={(rx) => openPdf(`/prescriptions/${rx}/pdf`).catch((e) => setError(e.message))} />)}
+          </div>
+        </section>
+      </div>
+    </Shell>
+  );
+}

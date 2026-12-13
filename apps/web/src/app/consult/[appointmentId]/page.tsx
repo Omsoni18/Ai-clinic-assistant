@@ -1,0 +1,260 @@
+'use client';
+
+import { useParams, useRouter } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, ApiError, openPdf } from '@/lib/api';
+import { useSession } from '@/lib/session';
+import { ErrorNote, Shell } from '@/components/Shell';
+import { VisitCard } from '@/components/VisitCard';
+
+interface Med {
+  name: string; strength: string | null; form: string | null; dose: string | null; frequency: string | null;
+  duration: string | null; timing: string | null; instructions: string | null; generic?: string | null;
+}
+interface Rx {
+  id: string; status: 'DRAFT' | 'SIGNED'; complaints: string | null; findings: string | null; diagnosis: string | null;
+  medicines: Med[]; advice: string | null; tests: string[]; followUpDate: string | null; warnings: string[]; transcript: string | null;
+}
+
+const EMPTY_MED: Med = { name: '', strength: null, form: null, dose: null, frequency: null, duration: null, timing: 'after_food', instructions: null };
+const TIMINGS: [string, string][] = [['after_food', 'After food'], ['before_food', 'Before food'], ['with_food', 'With food'], ['empty_stomach', 'Empty stomach'], ['bedtime', 'Bedtime'], ['any', 'Any time']];
+
+export default function ConsultPage() {
+  const { appointmentId } = useParams<{ appointmentId: string }>();
+  const { session } = useSession();
+  const router = useRouter();
+  const [visit, setVisit] = useState<any>(null);
+  const [error, setError] = useState<string | null>(null);
+  const isDoctor = session?.doctorId && visit?.doctorId === session.doctorId;
+
+  const load = useCallback(async () => {
+    try { setVisit(await api('/visits', { method: 'POST', json: { appointmentId } })); }
+    catch (e) { setError((e as Error).message); }
+  }, [appointmentId]);
+  useEffect(() => { load(); }, [load]);
+
+  if (!visit) return <Shell><ErrorNote error={error} /><p className="text-sm text-slate-500">Opening visit…</p></Shell>;
+  const p = visit.patient;
+  return (
+    <Shell>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs text-slate-500">Token {visit.appointment?.token} · {visit.doctor.name}</p>
+          <h1 className="h1">{p.name}</h1>
+          <p className="text-sm text-slate-500">{[p.ageYears != null ? `${p.ageYears} years` : null, p.gender, `+${p.mobile}`].filter(Boolean).join(' · ')}</p>
+        </div>
+        <button className="btn-secondary" onClick={() => router.push('/')}>Back to queue</button>
+      </div>
+      <ErrorNote error={error} />
+      <div className="mt-3 grid gap-4 lg:grid-cols-[1fr_1.6fr]">
+        <div className="space-y-4">
+          <section className="card text-sm">
+            <h2 className="h2 mb-2">Alerts</h2>
+            <p><span className="text-slate-500">Allergies: </span>{p.allergies?.length ? <b className="text-red-700">{p.allergies.join(', ')}</b> : 'None recorded'}</p>
+            <p><span className="text-slate-500">Conditions: </span>{p.chronicConditions?.join(', ') || 'None recorded'}</p>
+          </section>
+          <Vitals visitId={visit.id} initial={visit.vitals ?? {}} onError={setError} />
+          {visit.history?.length > 0 && (
+            <section className="card space-y-2">
+              <h2 className="h2">Past visits</h2>
+              {visit.history.map((v: any) => <VisitCard key={v.id} v={v} onPdf={(id) => openPdf(`/prescriptions/${id}/pdf`).catch((e) => setError(e.message))} />)}
+            </section>
+          )}
+        </div>
+        {isDoctor ? <Prescription visitId={visit.id} initial={visit.prescription} onError={setError} />
+          : <section className="card text-sm text-slate-500">The doctor writes the prescription from their own login.</section>}
+      </div>
+    </Shell>
+  );
+}
+
+function Vitals({ visitId, initial, onError }: { visitId: string; initial: Record<string, number>; onError: (e: string | null) => void }) {
+  const fields: [string, string][] = [['bpSystolic', 'BP sys'], ['bpDiastolic', 'BP dia'], ['pulse', 'Pulse'], ['tempC', 'Temp °C'], ['spo2', 'SpO₂ %'], ['weightKg', 'Weight kg'], ['heightCm', 'Height cm'], ['sugarMgDl', 'Sugar mg/dL']];
+  const [v, setV] = useState<Record<string, string>>(Object.fromEntries(fields.map(([k]) => [k, initial[k]?.toString() ?? ''])));
+  const [saved, setSaved] = useState(false);
+  return (
+    <section className="card">
+      <h2 className="h2 mb-2">Vitals</h2>
+      <div className="grid grid-cols-4 gap-2">
+        {fields.map(([k, label]) => (
+          <div key={k}><label className="label">{label}</label>
+            <input className="input px-2" inputMode="decimal" value={v[k]} onChange={(e) => { setV({ ...v, [k]: e.target.value }); setSaved(false); }} /></div>
+        ))}
+      </div>
+      <button className="btn-secondary btn-sm mt-3" onClick={async () => {
+        onError(null);
+        const body = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '').map(([k, x]) => [k, Number(x)]));
+        try { await api(`/visits/${visitId}/vitals`, { method: 'PUT', json: body }); setSaved(true); }
+        catch (e) { onError((e as Error).message); }
+      }}>{saved ? 'Saved ✓' : 'Save vitals'}</button>
+    </section>
+  );
+}
+
+function Prescription({ visitId, initial, onError }: { visitId: string; initial: Rx | null; onError: (e: string | null) => void }) {
+  const [rx, setRx] = useState<Rx | null>(initial);
+  const [transcript, setTranscript] = useState(initial?.transcript ?? '');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [reviewed, setReviewed] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const recorder = useRef<MediaRecorder | null>(null);
+
+  const run = async (label: string, fn: () => Promise<void>) => {
+    setBusy(label); onError(null);
+    try { await fn(); } catch (e) { onError((e as Error).message); } finally { setBusy(null); }
+  };
+
+  const draft = () => run('Drafting…', async () => {
+    setRx(await api(`/visits/${visitId}/dictation`, { method: 'POST', json: { transcript } }));
+    setReviewed(false);
+  });
+
+  const toggleRecord = async () => {
+    if (recording) { recorder.current?.stop(); setRecording(false); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks: Blob[] = [];
+      const r = new MediaRecorder(stream);
+      r.ondataavailable = (e) => chunks.push(e.data);
+      r.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const fd = new FormData();
+        fd.append('audio', new Blob(chunks, { type: r.mimeType }), 'dictation.webm');
+        run('Transcribing…', async () => {
+          try { setRx(await api(`/visits/${visitId}/dictation`, { method: 'POST', body: fd })); }
+          catch (e) {
+            if (e instanceof ApiError && e.status === 503) throw new Error('Voice input is not switched on yet. Type or paste the dictation instead.');
+            throw e;
+          }
+        });
+      };
+      r.start();
+      recorder.current = r;
+      setRecording(true);
+    } catch { onError('Microphone not available'); }
+  };
+
+  const persist = (next: Rx): Promise<Rx> =>
+    api(`/prescriptions/${next.id}`, { method: 'PATCH', json: {
+      complaints: next.complaints, findings: next.findings, diagnosis: next.diagnosis, advice: next.advice,
+      tests: next.tests, followUpDate: next.followUpDate?.slice(0, 10) ?? null,
+      medicines: next.medicines.filter((m) => m.name.trim()).map(({ generic: _g, ...m }) => m),
+    } });
+  const save = (next: Rx) => run('Saving…', async () => { setRx(await persist(next)); });
+
+  if (rx?.status === 'SIGNED') {
+    return (
+      <section className="card space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="h2">Prescription</h2><span className="badge bg-emerald-50 text-emerald-700">Signed</span>
+        </div>
+        <p className="text-sm text-slate-600">Sent to the patient on WhatsApp.</p>
+        <button className="btn-primary" onClick={() => openPdf(`/prescriptions/${rx.id}/pdf`).catch((e) => onError(e.message))}>Open PDF</button>
+      </section>
+    );
+  }
+
+  const set = (patch: Partial<Rx>) => rx && setRx({ ...rx, ...patch });
+  const setMed = (i: number, patch: Partial<Med>) => rx && setRx({ ...rx, medicines: rx.medicines.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
+
+  return (
+    <section className="card space-y-4">
+      <div>
+        <h2 className="h2 mb-2">Dictate</h2>
+        <div className="flex gap-2">
+          <button className={recording ? 'btn-danger' : 'btn-secondary'} onClick={toggleRecord} disabled={!!busy && !recording}>
+            {recording ? '■ Stop' : '● Record'}
+          </button>
+          <p className="self-center text-xs text-slate-500">Speak in English, Hindi or Gujarati. Or type below.</p>
+        </div>
+        <textarea className="input mt-2" rows={3} placeholder="e.g. Teen din se right side niche dard. Deep caries 46. Tab Zerodol-P 1-0-1 after food 5 days, Hexidine mouthwash twice daily 7 days. IOPA 46. Review after a week."
+          value={transcript} onChange={(e) => setTranscript(e.target.value)} />
+        <div className="mt-2 flex gap-2">
+          <button className="btn-primary" disabled={!!busy || transcript.trim().length < 5} onClick={draft}>
+            {busy === 'Drafting…' ? 'Drafting…' : rx ? 'Redraft from dictation' : 'Draft prescription'}
+          </button>
+          {!rx && (
+            <button className="btn-secondary" disabled={!!busy} onClick={() => run('Opening…', async () => {
+              const blank = await api(`/visits/${visitId}/prescription`, { method: 'POST' });
+              setRx({ ...blank, medicines: [{ ...EMPTY_MED }] });
+            })}>Write by hand</button>
+          )}
+        </div>
+      </div>
+
+      {rx && (
+        <div className="space-y-3 border-t border-slate-100 pt-4">
+          {rx.warnings.length > 0 && (
+            <ul className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {rx.warnings.map((w, i) => <li key={i}>⚠ {w}</li>)}
+            </ul>
+          )}
+          <div className="grid gap-2 sm:grid-cols-3">
+            {(['complaints', 'findings', 'diagnosis'] as const).map((k) => (
+              <div key={k}><label className="label capitalize">{k}</label>
+                <textarea className="input" rows={2} value={rx[k] ?? ''} onChange={(e) => set({ [k]: e.target.value || null })} /></div>
+            ))}
+          </div>
+          <div>
+            <label className="label">Medicines</label>
+            <div className="space-y-2">
+              {rx.medicines.map((m, i) => <MedRow key={i} m={m} onChange={(patch) => setMed(i, patch)} onRemove={() => set({ medicines: rx.medicines.filter((_, j) => j !== i) })} />)}
+            </div>
+            <button className="mt-2 text-sm font-medium text-brand-700" onClick={() => set({ medicines: [...rx.medicines, { ...EMPTY_MED }] })}>+ Add medicine</button>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div><label className="label">Advice</label><textarea className="input" rows={2} value={rx.advice ?? ''} onChange={(e) => set({ advice: e.target.value || null })} /></div>
+            <div><label className="label">Tests (one per line)</label><textarea className="input" rows={2} value={rx.tests.join('\n')} onChange={(e) => set({ tests: e.target.value.split('\n').map((t) => t.trim()).filter(Boolean) })} /></div>
+          </div>
+          <div className="max-w-xs"><label className="label">Follow-up date</label>
+            <input type="date" className="input" value={rx.followUpDate?.slice(0, 10) ?? ''} onChange={(e) => set({ followUpDate: e.target.value || null })} /></div>
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+            <button className="btn-secondary" disabled={!!busy} onClick={() => save(rx)}>Save changes</button>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />I have reviewed this prescription</label>
+            <button className="btn-primary" disabled={!!busy || !reviewed} onClick={() => run('Signing…', async () => {
+              const saved = await persist(rx);
+              setRx(saved);
+              if (saved.warnings.join('|') !== rx.warnings.join('|')) {
+                setReviewed(false);
+                throw new Error('Your edits changed the warnings. Please review them, then sign.');
+              }
+              setRx(await api(`/prescriptions/${rx.id}/sign`, { method: 'POST' }));
+            })}>{busy === 'Signing…' ? 'Signing…' : 'Sign and send'}</button>
+          </div>
+          <p className="text-xs text-slate-500">Nothing reaches the patient until you sign. The AI only writes down what you dictated.</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MedRow({ m, onChange, onRemove }: { m: Med; onChange: (p: Partial<Med>) => void; onRemove: () => void }) {
+  const [options, setOptions] = useState<{ id: string; brand: string; generic: string; strength: string | null; form: string | null }[]>([]);
+  const listId = useRef(`drugs-${Math.random().toString(36).slice(2)}`).current;
+  useEffect(() => {
+    if (m.name.length < 2) return;
+    const t = setTimeout(() => api(`/drugs?q=${encodeURIComponent(m.name)}`).then(setOptions).catch(() => undefined), 250);
+    return () => clearTimeout(t);
+  }, [m.name]);
+  return (
+    <div className="grid grid-cols-12 gap-1.5 rounded-lg bg-slate-50 p-2">
+      <div className="col-span-12 sm:col-span-4">
+        <input className="input" list={listId} placeholder="Medicine" value={m.name} onChange={(e) => {
+          const hit = options.find((o) => o.brand === e.target.value);
+          onChange(hit ? { name: hit.brand, strength: hit.strength, form: hit.form } : { name: e.target.value });
+        }} />
+        <datalist id={listId}>{options.map((o) => <option key={o.id} value={o.brand}>{o.generic} {o.strength ?? ''}</option>)}</datalist>
+        {m.generic && <p className="mt-0.5 text-xs italic text-slate-500">{m.generic}</p>}
+      </div>
+      <input className="input col-span-4 sm:col-span-2" placeholder="Strength" value={m.strength ?? ''} onChange={(e) => onChange({ strength: e.target.value || null })} />
+      <input className="input col-span-4 sm:col-span-2" placeholder="Dose" value={m.dose ?? ''} onChange={(e) => onChange({ dose: e.target.value || null })} />
+      <input className="input col-span-4 sm:col-span-2" placeholder="1-0-1" value={m.frequency ?? ''} onChange={(e) => onChange({ frequency: e.target.value || null })} />
+      <input className="input col-span-4 sm:col-span-2" placeholder="5 days" value={m.duration ?? ''} onChange={(e) => onChange({ duration: e.target.value || null })} />
+      <select className="input col-span-4 sm:col-span-3" value={m.timing ?? 'any'} onChange={(e) => onChange({ timing: e.target.value })}>
+        {TIMINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+      <input className="input col-span-4 sm:col-span-8" placeholder="Instructions" value={m.instructions ?? ''} onChange={(e) => onChange({ instructions: e.target.value || null })} />
+      <button className="btn-danger btn-sm col-span-12 sm:col-span-1" onClick={onRemove}>✕</button>
+    </div>
+  );
+}

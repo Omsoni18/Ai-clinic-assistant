@@ -1,0 +1,90 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { api, type Role } from '@/lib/api';
+import { useSession } from '@/lib/session';
+
+const NAV: { href: string; label: string; roles: Role[] }[] = [
+  { href: '/', label: 'Today', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
+  { href: '/book', label: 'Book', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
+  { href: '/patients', label: 'Patients', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
+  { href: '/inbox', label: 'WhatsApp', roles: ['OWNER', 'RECEPTIONIST'] },
+  { href: '/simulator', label: 'Simulator', roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
+  { href: '/settings', label: 'Settings', roles: ['OWNER'] },
+];
+
+export function Shell({ children }: { children: React.ReactNode }) {
+  const { session, signOut } = useSession();
+  const path = usePathname();
+  const [alerts, setAlerts] = useState(0);
+  const role = session?.role;
+  const clinic = session?.clinics.find((c) => c.id === session.clinicId);
+
+  // Poll the inbox for chats that need staff (emergencies, handoffs).
+  useEffect(() => {
+    if (role !== 'OWNER' && role !== 'RECEPTIONIST') return;
+    const load = () => api('/whatsapp/conversations?alerts=true').then((c: unknown[]) => setAlerts(c.length)).catch(() => undefined);
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, [role]);
+
+  if (!session?.clinicId) return null;
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <div className="grid h-8 w-8 place-items-center rounded-lg bg-brand-600 text-sm font-bold text-white">C</div>
+            <div className="leading-tight">
+              <div className="text-sm font-semibold">{clinic?.name}</div>
+              <div className="text-xs text-slate-500">{session.user.name ?? session.user.mobile} · {role?.toLowerCase()}</div>
+            </div>
+          </div>
+          <nav className="flex flex-1 gap-1 overflow-x-auto">
+            {NAV.filter((n) => role && n.roles.includes(role)).map((n) => {
+              const active = n.href === '/' ? path === '/' : path.startsWith(n.href);
+              return (
+                <Link key={n.href} href={n.href}
+                  className={`relative rounded-lg px-3 py-1.5 text-sm font-medium ${active ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100'}`}>
+                  {n.label}
+                  {n.href === '/inbox' && alerts > 0 && (
+                    <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{alerts}</span>
+                  )}
+                </Link>
+              );
+            })}
+          </nav>
+          {session.clinics.length > 1 && <Link href="/login?switch=1" className="text-sm text-slate-500 hover:text-slate-800">Switch clinic</Link>}
+          <button onClick={signOut} className="text-sm text-slate-500 hover:text-slate-800">Sign out</button>
+        </div>
+      </header>
+      <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+    </div>
+  );
+}
+
+export function ErrorNote({ error }: { error: string | null }) {
+  if (!error) return null;
+  return <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>;
+}
+
+export const STATUS_STYLE: Record<string, string> = {
+  BOOKED: 'bg-sky-50 text-sky-700',
+  CHECKED_IN: 'bg-amber-50 text-amber-700',
+  IN_CONSULTATION: 'bg-violet-50 text-violet-700',
+  DONE: 'bg-emerald-50 text-emerald-700',
+  NO_SHOW: 'bg-slate-100 text-slate-500',
+  CANCELLED: 'bg-slate-100 text-slate-400 line-through',
+};
+
+export const STATUS_LABEL: Record<string, string> = {
+  BOOKED: 'Booked',
+  CHECKED_IN: 'Waiting',
+  IN_CONSULTATION: 'With doctor',
+  DONE: 'Done',
+  NO_SHOW: 'No-show',
+  CANCELLED: 'Cancelled',
+};

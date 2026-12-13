@@ -1,4 +1,4 @@
-import { Injectable, Logger, UnprocessableEntityException } from '@nestjs/common';
+import { HttpException, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { z } from 'zod';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { ClaudeService } from '../ai/claude.service';
@@ -49,6 +49,16 @@ export class PrescriptionAiService {
   constructor(private readonly claude: ClaudeService) {}
 
   async structure(transcript: string, patient: { ageYears?: number | null; gender?: string | null }): Promise<Draft> {
+    try {
+      return await this.call(transcript, patient);
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      this.log.error(`Drafting failed: ${(e as Error).message}`);
+      throw new ServiceUnavailableException('AI drafting is not available right now. You can write the prescription by hand.');
+    }
+  }
+
+  private async call(transcript: string, patient: { ageYears?: number | null; gender?: string | null }): Promise<Draft> {
     const res = await this.claude.api.beta.messages.parse({
       ...this.claude.common,
       max_tokens: 8000,

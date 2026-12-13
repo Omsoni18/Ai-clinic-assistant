@@ -131,6 +131,22 @@ export class ConsultationsService {
     });
   }
 
+  /** A blank draft for writing by hand (e.g. when AI drafting is unavailable). */
+  blankDraft(auth: AuthContext, visitId: string) {
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      const v = await this.mustVisit(tx, auth.clinicId, visitId);
+      await this.mustBeDoctor(tx, auth, v.doctorId);
+      const existing = await tx.prescription.findUnique({ where: { visitId } });
+      if (existing) return existing;
+      const patient = await tx.patient.findUniqueOrThrow({ where: { id: v.patientId } });
+      const rx = await tx.prescription.create({
+        data: { clinicId: auth.clinicId, visitId, patientId: v.patientId, doctorId: v.doctorId, language: patient.language },
+      });
+      await this.audit.log(tx, auth, 'create', 'prescription', rx.id);
+      return rx;
+    });
+  }
+
   updateDraft(auth: AuthContext, rxId: string, input: z.infer<typeof draftUpdateSchema>) {
     return this.db.tenant(auth.clinicId, async (tx) => {
       const rx = await this.mustDraft(tx, auth, rxId);

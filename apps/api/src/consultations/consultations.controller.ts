@@ -52,6 +52,11 @@ export class ConsultationsController {
     return this.svc.dictate(auth, id, transcript);
   }
 
+  @Roles(Role.DOCTOR) @Post('visits/:id/prescription')
+  blank(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.blankDraft(auth, id);
+  }
+
   @Roles(Role.DOCTOR) @Patch('prescriptions/:id')
   update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.svc.updateDraft(auth, id, parse(draftUpdateSchema, body));
