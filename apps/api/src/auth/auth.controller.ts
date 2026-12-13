@@ -1,7 +1,11 @@
-import { Body, Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { z } from 'zod';
 import { AuthService } from './auth.service';
-import { Public, UserOnly, type UserOnlyContext } from '../common/auth';
+import { Public, type SessionMeta, UserOnly, type UserOnlyContext } from '../common/auth';
+
+type AuthedReq = Request & { auth: UserOnlyContext };
+const meta = (req: Request): SessionMeta => ({ ip: req.ip, userAgent: req.headers['user-agent'] });
 import { mobileSchema, parse } from '../common/validate';
 
 @Controller('auth')
@@ -15,19 +19,19 @@ export class AuthController {
   }
 
   @Public() @Post('otp/verify') @HttpCode(200)
-  verify(@Body() body: unknown) {
+  verify(@Req() req: Request, @Body() body: unknown) {
     const { mobile, code } = parse(z.object({ mobile: mobileSchema, code: z.string().regex(/^\d{6}$/) }), body);
-    return this.auth.verifyOtp(mobile, code);
+    return this.auth.verifyOtp(mobile, code, meta(req));
   }
 
   @UserOnly() @Post('switch') @HttpCode(200)
-  switch(@Req() req: { auth: UserOnlyContext }, @Body() body: unknown) {
+  switch(@Req() req: AuthedReq, @Body() body: unknown) {
     const { clinicId } = parse(z.object({ clinicId: z.uuid() }), body);
-    return this.auth.switchClinic(req.auth.userId, clinicId);
+    return this.auth.switchClinic(req.auth.userId, req.auth.sessionId, clinicId, meta(req));
   }
 
   @UserOnly() @Post('clinics')
-  createClinic(@Req() req: { auth: UserOnlyContext }, @Body() body: unknown) {
+  createClinic(@Req() req: AuthedReq, @Body() body: unknown) {
     const input = parse(
       z.object({
         clinicName: z.string().min(2),
@@ -38,11 +42,28 @@ export class AuthController {
       }),
       body,
     );
-    return this.auth.createClinic(req.auth.userId, input);
+    return this.auth.createClinic(req.auth.userId, req.auth.sessionId, input, meta(req));
+  }
+
+  @UserOnly() @Post('logout') @HttpCode(200)
+  logout(@Req() req: AuthedReq) {
+    return this.auth.logout(req.auth.sessionId);
+  }
+
+  @UserOnly() @Get('sessions')
+  sessions(@Req() req: AuthedReq) {
+    return this.auth.sessions(req.auth.userId, req.auth.sessionId);
+  }
+
+  /** Sign out one of your devices; use 'others' to sign out everywhere else. */
+  @UserOnly() @Delete('sessions/:id')
+  revoke(@Req() req: AuthedReq, @Param('id') id: string) {
+    if (id !== 'others') parse(z.uuid(), id);
+    return this.auth.revoke(req.auth.userId, req.auth.sessionId, id);
   }
 
   @UserOnly() @Get('me')
   me(@Req() req: { auth: UserOnlyContext }) {
-    return this.auth.me(req.auth.userId, req.auth.clinicId);
+    return this.auth.me(req.auth.userId, req.auth.clinicId, req.auth.role);
   }
 }

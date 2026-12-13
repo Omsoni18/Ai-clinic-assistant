@@ -83,6 +83,7 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `API_PUBLIC_URL` | API URL, used in PDF links sent to patients |
 | `WEB_ORIGIN` | Allowed CORS origin |
 | `STORAGE_DIR` | Where prescription PDFs are stored |
+| `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Sign-out after inactivity (default 240 minutes) and maximum session length (default 12 hours) |
 | `OTP_DEV_MODE` | Shows OTP in the response. Ignored when `NODE_ENV=production` |
 | `ANTHROPIC_API_KEY`, `CLAUDE_MODEL` | Claude access and model |
 | `STT_PROVIDER` | `none` for now |
@@ -97,6 +98,10 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 4. Point the webhook at `{API_PUBLIC_URL}/whatsapp/webhook` with your verify token and subscribe to `messages`.
 
 Incoming webhooks are checked against `X-Hub-Signature-256`. Messages outside WhatsApp's 24-hour window need approved templates, which come with reminders in milestone 2.
+
+## Status
+
+What is done, what is missing and what each next cycle covers is tracked in [docs/STATUS.md](docs/STATUS.md).
 
 ## Known gaps
 

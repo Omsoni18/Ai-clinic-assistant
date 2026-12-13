@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth';
@@ -222,15 +222,48 @@ export class ConsultationsService {
 
     // Delivery failure must not undo the signature; the desk can resend.
     try {
-      await this.messaging.sendDocument(auth.clinicId, result.patient.mobile, {
-        url: this.links.publicPdfUrl(result.signed.verifyToken),
-        filename: `Prescription-${result.patient.name.replace(/\W+/g, '_')}.pdf`,
-        caption: `Your prescription from Dr. ${result.doctor.name.replace(/^dr\.?\s*/i, '')}.`,
-      }, result.patient.id);
+      await this.deliver(auth.clinicId, result.signed, result.patient, result.doctor);
     } catch (e) {
       this.log.error(`Prescription ${rxId} signed but not delivered: ${(e as Error).message}`);
     }
     return result.signed;
+  }
+
+  /**
+   * Front desk or doctor re-sends a signed prescription to the patient's WhatsApp.
+   * The caller never sees the prescription itself, so receptionists can use it.
+   */
+  async resend(auth: AuthContext, rxId: string) {
+    const found = await this.db.tenant(auth.clinicId, async (tx) => {
+      const rx = await tx.prescription.findFirst({
+        where: { id: rxId, clinicId: auth.clinicId },
+        include: { patient: true, doctor: true },
+      });
+      if (!rx) throw new NotFoundException('Prescription not found');
+      if (rx.status !== PrescriptionStatus.SIGNED) throw new BadRequestException('Only signed prescriptions can be sent');
+      await this.audit.log(tx, auth, 'resend', 'prescription', rxId);
+      return rx;
+    });
+    try {
+      await this.deliver(auth.clinicId, found, found.patient, found.doctor);
+    } catch (e) {
+      this.log.error(`Prescription ${rxId} resend failed: ${(e as Error).message}`);
+      throw new ServiceUnavailableException('WhatsApp did not accept the message. Try again in a minute.');
+    }
+    return { sent: true, to: maskMobile(found.patient.mobile) };
+  }
+
+  private deliver(
+    clinicId: string,
+    rx: { verifyToken: string },
+    patient: { id: string; name: string; mobile: string },
+    doctor: { name: string },
+  ) {
+    return this.messaging.sendDocument(clinicId, patient.mobile, {
+      url: this.links.publicPdfUrl(rx.verifyToken),
+      filename: `Prescription-${patient.name.replace(/\W+/g, '_')}.pdf`,
+      caption: `Your prescription from Dr. ${doctor.name.replace(/^dr\.?\s*/i, '')}.`,
+    }, patient.id);
   }
 
   async pdfForStaff(auth: AuthContext, rxId: string): Promise<Buffer> {
@@ -311,4 +344,8 @@ export class ConsultationsService {
     const d = await tx.doctor.findFirst({ where: { id: doctorId, clinicId: auth.clinicId } });
     if (!d || d.userId !== auth.userId) throw new ForbiddenException('Only the treating doctor can do this');
   }
+}
+
+function maskMobile(m: string) {
+  return m.length > 4 ? `${'•'.repeat(m.length - 4)}${m.slice(-4)}` : m;
 }

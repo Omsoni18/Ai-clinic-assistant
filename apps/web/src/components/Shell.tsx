@@ -58,6 +58,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             })}
           </nav>
           {session.clinics.length > 1 && <Link href="/login?switch=1" className="text-sm text-slate-500 hover:text-slate-800">Switch clinic</Link>}
+          <Link href="/account" className="text-sm text-slate-500 hover:text-slate-800">Account</Link>
           <button onClick={signOut} className="text-sm text-slate-500 hover:text-slate-800">Sign out</button>
         </div>
       </header>

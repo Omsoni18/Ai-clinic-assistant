@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import type { MatchedMedicine } from '../drugs/drugs.service';
+import { istDate, istTime } from '../common/time';
 
 export interface RxPdfInput {
   clinic: { name: string; address?: string | null; city?: string | null; phone?: string | null };
@@ -103,7 +104,7 @@ export class PdfService {
     doc.font('Helvetica-Bold').fontSize(10)
       .text(`Dr. ${i.doctor.name.replace(/^dr\.?\s*/i, '')}`, 300, footY + 20, { width: width - 260, align: 'right' });
     doc.font('Helvetica').fontSize(8)
-      .text(`Digitally signed ${i.signedAt.toISOString().replace('T', ' ').slice(0, 16)} UTC`, { width: width - 260, align: 'right' })
+      .text(`Digitally signed ${istDate(i.signedAt)} ${istTime(i.signedAt)} IST`, { width: width - 260, align: 'right' })
       .text(`Reg. No. ${i.doctor.registrationNumber}`, { width: width - 260, align: 'right' });
     doc.fontSize(7).fillColor('#666')
       .text('Prepared from the doctor’s dictation and reviewed and signed by the doctor.', 40, doc.page.height - 50, { width, align: 'center' });

@@ -1,8 +1,9 @@
-import { Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { Auth, type AuthContext, Roles } from '../common/auth';
 import { dateSchema, mobileSchema, parse, timeSchema } from '../common/validate';
-import { PrismaService } from '../db/prisma.service';
+import { PrismaService, type Tx } from '../db/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { Role } from '../../generated/prisma/enums';
 import { dbDate, minutes } from '../common/time';
 
@@ -41,7 +42,7 @@ const scheduleInput = z.array(
 
 @Controller()
 export class ClinicsController {
-  constructor(private readonly db: PrismaService) {}
+  constructor(private readonly db: PrismaService, private readonly auditLog: AuditService) {}
 
   // ----- Clinic profile -----
 
@@ -97,8 +98,31 @@ export class ClinicsController {
       if (m.userId === auth.userId && (data.active === false || (data.role && data.role !== Role.OWNER))) {
         throw new NotFoundException('You cannot remove your own owner access');
       }
-      return tx.membership.update({ where: { id }, data });
+      const updated = await tx.membership.update({ where: { id }, data });
+      if (data.active === false) await this.endSessions(tx, auth.clinicId, m.userId);
+      await this.auditLog.log(tx, auth, 'update', 'membership', id, data);
+      return updated;
     });
+  }
+
+  /** Owner signs a staff member out of this clinic on every device (lost phone, shared desk). */
+  @Roles() @Post('clinic/staff/:id/sign-out') @HttpCode(200)
+  signOutStaff(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      const m = await tx.membership.findFirst({ where: { id, clinicId: auth.clinicId } });
+      if (!m) throw new NotFoundException();
+      const count = await this.endSessions(tx, auth.clinicId, m.userId);
+      await this.auditLog.log(tx, auth, 'sign-out', 'membership', id, { sessions: count });
+      return { signedOut: count };
+    });
+  }
+
+  private async endSessions(tx: Tx, clinicId: string, userId: string) {
+    const { count } = await tx.session.updateMany({
+      where: { clinicId, userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return count;
   }
 
   @Roles() @Get('clinic/audit')

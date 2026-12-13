@@ -132,6 +132,11 @@ describe('WhatsApp AI receptionist', () => {
     expect(after.body.alert).toBeNull();
   });
 
+  it('refuses webhooks when no app secret is configured', async () => {
+    process.env.WHATSAPP_APP_SECRET = '';
+    await http(app).post('/whatsapp/webhook').set('content-type', 'application/json').send('{"entry":[]}').expect(403);
+  });
+
   it('routes a signed Cloud API webhook to the right clinic', async () => {
     process.env.WHATSAPP_APP_SECRET = 'app-secret';
     await owner.$transaction(async (tx) => {

@@ -84,10 +84,8 @@ export class WebhookController {
   }
 
   private checkSignature(req: Request & { rawBody?: Buffer }) {
-    if (!env.whatsappAppSecret) {
-      if (env.whatsappMode === 'cloud') throw new ForbiddenException('WHATSAPP_APP_SECRET is not set');
-      return;
-    }
+    // Without a secret nothing can be verified, so the webhook is off (the simulator does not use it).
+    if (!env.whatsappAppSecret) throw new ForbiddenException('Webhook disabled: WHATSAPP_APP_SECRET is not set');
     const header = req.headers['x-hub-signature-256'];
     const expected = `sha256=${createHmac('sha256', env.whatsappAppSecret).update(req.rawBody ?? Buffer.alloc(0)).digest('hex')}`;
     if (typeof header !== 'string' || header.length !== expected.length || !timingSafeEqual(Buffer.from(header), Buffer.from(expected))) {

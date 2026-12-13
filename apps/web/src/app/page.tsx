@@ -122,10 +122,13 @@ export default function TodayPage() {
                           {a.status === 'IN_CONSULTATION' ? 'Continue' : 'Start consult'}
                         </button>
                       )}
-                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR', 'RECEPTIONIST') && (
+                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR') && (
                         <button className="btn-secondary btn-sm" onClick={() => openPdf(`/prescriptions/${a.visit!.prescription!.id}/pdf`).catch((e) => setError(e.message))}>
                           Prescription PDF
                         </button>
+                      )}
+                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && role === 'RECEPTIONIST' && (
+                        <ResendButton rxId={a.visit.prescription.id} onError={setError} />
                       )}
                     </div>
                   </td>
@@ -136,5 +139,28 @@ export default function TodayPage() {
         )}
       </div>
     </Shell>
+  );
+}
+
+/** Front desk re-sends a signed prescription to the patient's WhatsApp without opening it. */
+function ResendButton({ rxId, onError }: { rxId: string; onError: (m: string) => void }) {
+  const [state, setState] = useState<'idle' | 'sending' | string>('idle');
+  if (state !== 'idle' && state !== 'sending') return <span className="text-xs text-emerald-700">Sent to {state}</span>;
+  return (
+    <button
+      className="btn-secondary btn-sm"
+      disabled={state === 'sending'}
+      onClick={async () => {
+        setState('sending');
+        try {
+          const r = await api<{ to: string }>(`/prescriptions/${rxId}/resend`, { method: 'POST' });
+          setState(r.to);
+        } catch (e) {
+          setState('idle');
+          onError((e as Error).message);
+        }
+      }}>
+      {state === 'sending' ? 'Sending…' : 'Resend prescription'}
+    </button>
   );
 }

@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, UploadedFile, UseInterceptors,
+  Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -67,7 +67,14 @@ export class ConsultationsController {
     return this.svc.sign(auth, id);
   }
 
-  @Roles(Role.DOCTOR, Role.RECEPTIONIST) @Get('prescriptions/:id/pdf')
+  /** Receptionists can re-send a signed prescription to the patient without seeing it. */
+  @Roles(Role.DOCTOR, Role.RECEPTIONIST) @Post('prescriptions/:id/resend') @HttpCode(200)
+  resend(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.resend(auth, id);
+  }
+
+  /** Clinical document: doctors (and owners) only. */
+  @Roles(Role.DOCTOR) @Get('prescriptions/:id/pdf')
   async pdf(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
     const buf = await this.svc.pdfForStaff(auth, id);
     res.type('application/pdf').send(buf);

@@ -14,14 +14,6 @@ interface Session {
 
 const Ctx = createContext<{ session: Session | null; refresh: () => Promise<void>; signOut: () => void } | null>(null);
 
-function decode(token: string): { clinicId?: string; role?: Role } {
-  try {
-    return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-  } catch {
-    return {};
-  }
-}
-
 const PUBLIC = ['/login', '/verify'];
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
@@ -38,9 +30,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setReady(true);
       return;
     }
-    const me = await api('/auth/me');
-    const { clinicId, role } = decode(token);
-    setSession({ ...me, clinicId: clinicId ?? null, role: role ?? null });
+    // Clinic and role come from the server, which reads them fresh for this session.
+    setSession(await api('/auth/me'));
     setReady(true);
   }, []);
 
@@ -54,6 +45,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [ready, session, isPublic, router]);
 
   const signOut = () => {
+    // End the session on the server too, so this token cannot be reused.
+    api('/auth/logout', { method: 'POST' }).catch(() => {});
     setToken(null);
     setSession(null);
     router.replace('/login');
