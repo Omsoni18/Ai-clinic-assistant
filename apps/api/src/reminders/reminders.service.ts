@@ -5,7 +5,7 @@ import { MessagingService } from '../whatsapp/messaging.service';
 import type { Choice, Outgoing } from '../whatsapp/whatsapp.sender';
 import { AppointmentSource, AppointmentStatus, MessageAuthor, PrescriptionStatus, ReminderKind, ReminderStatus } from '../../generated/prisma/enums';
 import {
-  appointmentButtons, dayLabel, followUpButtons, lang, render, TEMPLATE_LANG, type TemplateName, timeLabel,
+  appointmentButtons, dayLabel, followUpButtons, lang, templateMessage, type TemplateName, timeLabel,
 } from './reminder-texts';
 
 export interface ReminderSettings {
@@ -214,12 +214,5 @@ function firstName(name: string) {
 }
 
 function template(name: TemplateName, l: ReturnType<typeof lang>, params: string[], choices: Choice[]): Outgoing {
-  return {
-    kind: 'template',
-    name: process.env[`WHATSAPP_TEMPLATE_${name.toUpperCase()}`] || name,
-    language: TEMPLATE_LANG[l],
-    params,
-    text: render(name, l, params),
-    choices,
-  };
+  return templateMessage(name, l, params, choices);
 }
