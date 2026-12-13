@@ -87,25 +87,25 @@ export default function TodayPage() {
           <p className="p-8 text-center text-sm text-slate-500">No appointments for this day.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500 max-md:hidden">
               <tr><th className="px-4 py-2">Token</th><th className="px-4 py-2">Time</th><th className="px-4 py-2">Patient</th><th className="px-4 py-2">Doctor</th><th className="px-4 py-2">Status</th><th className="px-4 py-2 text-right">Actions</th></tr>
             </thead>
             <tbody>
               {rows.map((a) => (
-                <tr key={a.id} className="border-t border-slate-100">
-                  <td className="px-4 py-3 text-lg font-semibold tabular-nums">{a.token}</td>
-                  <td className="px-4 py-3 tabular-nums text-slate-600">{a.source === 'WALK_IN' ? 'Walk-in' : timeIST(a.startsAt)}</td>
-                  <td className="px-4 py-3">
+                <tr key={a.id} className="border-t border-slate-100 max-md:grid max-md:grid-cols-[2.5rem_1fr_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-1 max-md:px-4 max-md:py-3">
+                  <td className="px-4 py-3 text-lg font-semibold tabular-nums max-md:row-span-3 max-md:self-start max-md:p-0">{a.token}</td>
+                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-600 max-md:col-start-2 max-md:row-start-2 max-md:p-0 max-md:text-xs">{a.source === 'WALK_IN' ? 'Walk-in' : timeIST(a.startsAt)}</td>
+                  <td className="px-4 py-3 max-md:col-start-2 max-md:row-start-1 max-md:p-0">
                     <Link href={`/patients/${a.patient.id}`} className="font-medium hover:underline">{a.patient.name}</Link>
                     <div className="text-xs text-slate-500">
                       {[a.patient.ageYears != null ? `${a.patient.ageYears}y` : null, a.patient.gender, `+${a.patient.mobile}`].filter(Boolean).join(' · ')}
                       {a.source === 'WHATSAPP' && <span className="badge ml-2 bg-emerald-50 text-emerald-700">WhatsApp</span>}
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{a.doctor.name}</td>
-                  <td className="px-4 py-3"><span className={`badge ${STATUS_STYLE[a.status]}`}>{STATUS_LABEL[a.status]}</span></td>
-                  <td className="px-4 py-3">
-                    <div className="flex justify-end gap-1.5">
+                  <td className="px-4 py-3 text-slate-600 max-md:col-start-2 max-md:row-start-3 max-md:p-0 max-md:text-xs">{a.doctor.name}</td>
+                  <td className="px-4 py-3 max-md:col-start-3 max-md:row-start-1 max-md:p-0"><span className={`badge ${STATUS_STYLE[a.status]}`}>{STATUS_LABEL[a.status]}</span></td>
+                  <td className="px-4 py-3 max-md:col-span-2 max-md:col-start-2 max-md:p-0 max-md:pt-1 max-md:empty:hidden">
+                    <div className="flex flex-wrap justify-end gap-1.5 max-md:justify-start">
                       {a.status === 'BOOKED' && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (
                         <>
                           <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>Check in</button>
@@ -122,10 +122,13 @@ export default function TodayPage() {
                           {a.status === 'IN_CONSULTATION' ? 'Continue' : 'Start consult'}
                         </button>
                       )}
-                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR', 'RECEPTIONIST') && (
+                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR') && (
                         <button className="btn-secondary btn-sm" onClick={() => openPdf(`/prescriptions/${a.visit!.prescription!.id}/pdf`).catch((e) => setError(e.message))}>
                           Prescription PDF
                         </button>
+                      )}
+                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && role === 'RECEPTIONIST' && (
+                        <ResendButton rxId={a.visit.prescription.id} onError={setError} />
                       )}
                     </div>
                   </td>
@@ -136,5 +139,28 @@ export default function TodayPage() {
         )}
       </div>
     </Shell>
+  );
+}
+
+/** Front desk re-sends a signed prescription to the patient's WhatsApp without opening it. */
+function ResendButton({ rxId, onError }: { rxId: string; onError: (m: string) => void }) {
+  const [state, setState] = useState<'idle' | 'sending' | string>('idle');
+  if (state !== 'idle' && state !== 'sending') return <span className="text-xs text-emerald-700">Sent to {state}</span>;
+  return (
+    <button
+      className="btn-secondary btn-sm"
+      disabled={state === 'sending'}
+      onClick={async () => {
+        setState('sending');
+        try {
+          const r = await api<{ to: string }>(`/prescriptions/${rxId}/resend`, { method: 'POST' });
+          setState(r.to);
+        } catch (e) {
+          setState('idle');
+          onError((e as Error).message);
+        }
+      }}>
+      {state === 'sending' ? 'Sending…' : 'Resend prescription'}
+    </button>
   );
 }

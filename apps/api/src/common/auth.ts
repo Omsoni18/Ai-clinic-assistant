@@ -7,26 +7,49 @@ import jwt from 'jsonwebtoken';
 import type { Request } from 'express';
 import { Role } from '../../generated/prisma/enums';
 import { env } from '../config/env';
+import { PrismaService, type Tx } from '../db/prisma.service';
 
 export interface AuthContext {
   userId: string;
   clinicId: string;
   role: Role;
+  sessionId: string;
   ip?: string;
 }
 
 /** Token for a signed-in user who has not picked (or created) a clinic yet. */
 export interface UserOnlyContext {
   userId: string;
+  sessionId: string;
   clinicId?: string;
   role?: Role;
 }
 
-interface TokenPayload { sub: string; clinicId?: string; role?: Role }
+export interface SessionMeta { ip?: string; userAgent?: string }
 
-export function signToken(userId: string, clinicId?: string, role?: Role): string {
-  const payload: TokenPayload = { sub: userId, clinicId, role };
-  return jwt.sign(payload, env.jwtSecret, { expiresIn: '12h' });
+interface TokenPayload { sub: string; sid: string }
+
+const MAX_HOURS = () => Number(process.env.SESSION_MAX_HOURS ?? 12);
+const IDLE_MINUTES = () => Number(process.env.SESSION_IDLE_MINUTES ?? 240);
+/** lastSeenAt is only written when it is this stale, to avoid a write on every request. */
+const TOUCH_MS = 60_000;
+
+/**
+ * Starts a session (one signed-in device) and returns its token. The token only names the
+ * user and session; clinic and role are read from the database on every request.
+ */
+export async function startSession(tx: Tx, userId: string, clinicId: string | null, meta: SessionMeta = {}): Promise<string> {
+  const session = await tx.session.create({
+    data: {
+      userId,
+      clinicId,
+      ip: meta.ip?.slice(0, 64),
+      userAgent: meta.userAgent?.slice(0, 300),
+      expiresAt: new Date(Date.now() + MAX_HOURS() * 3600_000),
+    },
+  });
+  const payload: TokenPayload = { sub: userId, sid: session.id };
+  return jwt.sign(payload, env.jwtSecret, { expiresIn: `${MAX_HOURS()}h` });
 }
 
 const ROLES_KEY = 'roles';
@@ -41,9 +64,9 @@ export const UserOnly = () => SetMetadata(USER_ONLY_KEY, true);
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector) {}
+  constructor(private readonly reflector: Reflector, private readonly db: PrismaService) {}
 
-  canActivate(ctx: ExecutionContext): boolean {
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const targets = [ctx.getHandler(), ctx.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) return true;
 
@@ -58,18 +81,45 @@ export class AuthGuard implements CanActivate {
     } catch {
       throw new UnauthorizedException('Session expired, sign in again');
     }
+    if (!payload.sid) throw new UnauthorizedException('Session expired, sign in again');
+
+    // The session decides the clinic; the membership decides the role. Both are checked on
+    // every request, so signing out, removing staff or changing a role takes effect at once.
+    const found = await this.db.system(async (tx) => {
+      const session = await tx.session.findUnique({ where: { id: payload.sid } });
+      const now = Date.now();
+      if (
+        !session || session.userId !== payload.sub || session.revokedAt ||
+        session.expiresAt.getTime() < now || session.lastSeenAt.getTime() < now - IDLE_MINUTES() * 60_000
+      ) return null;
+      if (now - session.lastSeenAt.getTime() > TOUCH_MS) {
+        await tx.session.update({ where: { id: session.id }, data: { lastSeenAt: new Date(now) } });
+      }
+      const membership = session.clinicId
+        ? await tx.membership.findUnique({ where: { userId_clinicId: { userId: session.userId, clinicId: session.clinicId } } })
+        : null;
+      return { session, membership: membership?.active ? membership : null };
+    });
+    if (!found) throw new UnauthorizedException('Session expired, sign in again');
+    const { session, membership } = found;
 
     if (this.reflector.getAllAndOverride<boolean>(USER_ONLY_KEY, targets)) {
-      req.auth = { userId: payload.sub, clinicId: payload.clinicId, role: payload.role } satisfies UserOnlyContext;
+      req.auth = {
+        userId: session.userId, sessionId: session.id,
+        clinicId: membership?.clinicId, role: membership?.role,
+      } satisfies UserOnlyContext;
       return true;
     }
-    if (!payload.clinicId || !payload.role) throw new ForbiddenException('Pick a clinic first');
+    if (!session.clinicId) throw new ForbiddenException('Pick a clinic first');
+    if (!membership) throw new UnauthorizedException('You no longer have access to this clinic');
 
     const roles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, targets);
-    if (roles && payload.role !== Role.OWNER && !roles.includes(payload.role)) {
+    if (roles && membership.role !== Role.OWNER && !roles.includes(membership.role)) {
       throw new ForbiddenException('Your role cannot do this');
     }
-    req.auth = { userId: payload.sub, clinicId: payload.clinicId, role: payload.role, ip: req.ip } satisfies AuthContext;
+    req.auth = {
+      userId: session.userId, clinicId: membership.clinicId, role: membership.role, sessionId: session.id, ip: req.ip,
+    } satisfies AuthContext;
     return true;
   }
 }

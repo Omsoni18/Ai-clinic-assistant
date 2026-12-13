@@ -66,6 +66,7 @@ model User {
   createdAt   DateTime     @default(now()) @map("created_at")
   memberships Membership[]
   doctor      Doctor[]
+  sessions    Session[]
 
   @@map("users")
 }
@@ -400,4 +401,24 @@ model AuditLog {
   @@index([clinicId, entity, entityId])
   @@index([clinicId, at])
   @@map("audit_logs")
+}
+
+/// A signed-in device. Tokens carry the session id, so a session can be ended remotely
+/// and its role and clinic are always read from here, not trusted from the token.
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Null until the user picks or creates a clinic.
+  clinicId   String?   @map("clinic_id") @db.Uuid
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+
+  @@index([userId])
+  @@index([clinicId])
+  @@map("sessions")
 }

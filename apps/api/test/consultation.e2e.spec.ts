@@ -130,6 +130,16 @@ describe('consultation: dictation to signed prescription', () => {
     await http(app, doctor).patch(`/prescriptions/${rxId}`).send({ advice: 'changed' }).expect(400);
   });
 
+  it('lets the receptionist re-send a signed prescription without seeing it', async () => {
+    const rec = (await login(app, c.users.receptionist.mobile)).token;
+    await http(app, rec).get(`/prescriptions/${rxId}/pdf`).expect(403);
+    const res = await http(app, rec).post(`/prescriptions/${rxId}/resend`).expect(200);
+    expect(res.body).toEqual({ sent: true, to: expect.stringMatching(/^•+\d{4}$/) });
+    const convs = await http(app, rec).get('/whatsapp/conversations').expect(200);
+    const conv = await http(app, rec).get(`/whatsapp/conversations/${convs.body[0].id}`).expect(200);
+    expect(conv.body.messages.filter((m: { kind: string }) => m.kind === 'document')).toHaveLength(2);
+  });
+
   it('verifies a printed QR code publicly without exposing the prescription', async () => {
     const { verifyToken } = await owner.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;

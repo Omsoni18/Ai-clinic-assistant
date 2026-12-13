@@ -35,7 +35,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
           <div className="flex items-center gap-2">
             <div className="grid h-8 w-8 place-items-center rounded-lg bg-brand-600 text-sm font-bold text-white">C</div>
             <div className="leading-tight">
@@ -43,12 +43,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <div className="text-xs text-slate-500">{session.user.name ?? session.user.mobile} · {role?.toLowerCase()}</div>
             </div>
           </div>
-          <nav className="flex flex-1 gap-1 overflow-x-auto">
+          {/* On phones the nav drops to its own full-width row and scrolls sideways. */}
+          <nav className="order-last -mx-1 flex w-full gap-1 overflow-x-auto md:order-none md:mx-0 md:w-auto md:flex-1">
             {NAV.filter((n) => role && n.roles.includes(role)).map((n) => {
               const active = n.href === '/' ? path === '/' : path.startsWith(n.href);
               return (
                 <Link key={n.href} href={n.href}
-                  className={`relative rounded-lg px-3 py-1.5 text-sm font-medium ${active ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100'}`}>
+                  className={`relative shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${active ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100'}`}>
                   {n.label}
                   {n.href === '/inbox' && alerts > 0 && (
                     <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{alerts}</span>
@@ -57,8 +58,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
               );
             })}
           </nav>
-          {session.clinics.length > 1 && <Link href="/login?switch=1" className="text-sm text-slate-500 hover:text-slate-800">Switch clinic</Link>}
-          <button onClick={signOut} className="text-sm text-slate-500 hover:text-slate-800">Sign out</button>
+          <div className="ml-auto flex items-center gap-4 md:ml-0">
+            {session.clinics.length > 1 && <Link href="/login?switch=1" className="whitespace-nowrap text-sm text-slate-500 hover:text-slate-800">Switch clinic</Link>}
+            <Link href="/account" className="text-sm text-slate-500 hover:text-slate-800">Account</Link>
+            <button onClick={signOut} className="whitespace-nowrap text-sm text-slate-500 hover:text-slate-800">Sign out</button>
+          </div>
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>

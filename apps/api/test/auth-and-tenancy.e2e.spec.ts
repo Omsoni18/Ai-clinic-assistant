@@ -18,9 +18,11 @@ describe('auth, roles and clinic isolation', () => {
   });
 
   it('signs in a staff member with an OTP straight into their clinic', async () => {
-    const { body } = await login(app, a.users.receptionist.mobile);
+    const { body, token } = await login(app, a.users.receptionist.mobile);
     expect(body.clinicId).toBe(a.clinic.id);
     expect(body.role).toBe('RECEPTIONIST');
+    const me = await http(app, token).get('/auth/me').expect(200);
+    expect(me.body).toMatchObject({ clinicId: a.clinic.id, role: 'RECEPTIONIST' });
   });
 
   it('rejects a wrong OTP and locks after too many tries', async () => {
@@ -90,5 +92,61 @@ describe('auth, roles and clinic isolation', () => {
     await http(app, own.token).post('/clinic/staff').send({ mobile: '9123456782', name: 'X Y', role: 'NURSE' }).expect(201);
     const nurse = await login(app, '9123456782');
     expect(nurse.body.role).toBe('NURSE');
+  });
+
+  describe('sessions', () => {
+    it('signs out this device: the token stops working at once', async () => {
+      const { token } = await login(app, a.users.nurse.mobile);
+      await http(app, token).get('/patients').expect(200);
+      await http(app, token).post('/auth/logout').expect(200);
+      await http(app, token).get('/patients').expect(401);
+    });
+
+    it('lists your devices and signs out the others', async () => {
+      const one = (await login(app, a.users.doctor.mobile)).token;
+      const two = (await login(app, a.users.doctor.mobile)).token;
+      const list = await http(app, two).get('/auth/sessions').expect(200);
+      expect(list.body.filter((s: { current: boolean }) => s.current)).toHaveLength(1);
+      expect(list.body.length).toBeGreaterThanOrEqual(2);
+      await http(app, two).delete('/auth/sessions/others').expect(200);
+      await http(app, one).get('/patients').expect(401);
+      await http(app, two).get('/patients').expect(200);
+    });
+
+    it('applies a role change and staff removal immediately, not at token expiry', async () => {
+      const ownerToken = (await login(app, a.users.owner.mobile)).token;
+      const rec = (await login(app, a.users.receptionist.mobile)).token;
+      const staff = await http(app, ownerToken).get('/clinic/staff').expect(200);
+      const m = staff.body.find((s: { userId?: string; user?: { mobile: string } }) =>
+        s.userId === a.users.receptionist.id || s.user?.mobile === `91${a.users.receptionist.mobile}`);
+
+      await http(app, rec).post(`/visits`).send({ appointmentId: '00000000-0000-0000-0000-000000000000' }).expect(403);
+      await http(app, ownerToken).patch(`/clinic/staff/${m.id}`).send({ role: 'NURSE' }).expect(200);
+      // Same token, new role: nurse endpoints now pass the role check (404: no such appointment).
+      await http(app, rec).post(`/visits`).send({ appointmentId: '00000000-0000-0000-0000-000000000000' }).expect(404);
+
+      await http(app, ownerToken).patch(`/clinic/staff/${m.id}`).send({ active: false }).expect(200);
+      await http(app, rec).get('/patients').expect(401);
+      await http(app, ownerToken).patch(`/clinic/staff/${m.id}`).send({ active: true, role: 'RECEPTIONIST' }).expect(200);
+    });
+
+    it('lets the owner sign a staff member out everywhere', async () => {
+      const ownerToken = (await login(app, a.users.owner.mobile)).token;
+      const nurse = (await login(app, a.users.nurse.mobile)).token;
+      const staff = await http(app, ownerToken).get('/clinic/staff').expect(200);
+      const m = staff.body.find((s: { userId?: string }) => s.userId === a.users.nurse.id);
+      const res = await http(app, ownerToken).post(`/clinic/staff/${m.id}/sign-out`).expect(200);
+      expect(res.body.signedOut).toBeGreaterThanOrEqual(1);
+      await http(app, nurse).get('/patients').expect(401);
+      // Only the owner can do this.
+      const doc = (await login(app, a.users.doctor.mobile)).token;
+      await http(app, doc).post(`/clinic/staff/${m.id}/sign-out`).expect(403);
+    });
+
+    it('ends idle sessions', async () => {
+      const { token } = await login(app, a.users.nurse.mobile);
+      await owner.$executeRawUnsafe(`UPDATE sessions SET last_seen_at = now() - interval '5 hours' WHERE revoked_at IS NULL AND user_id = '${a.users.nurse.id}'`);
+      await http(app, token).get('/patients').expect(401);
+    });
   });
 });

@@ -1,7 +1,7 @@
-import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../db/prisma.service';
-import { signToken } from '../common/auth';
+import { type SessionMeta, startSession } from '../common/auth';
 import { env } from '../config/env';
 import { Role } from '../../generated/prisma/enums';
 
@@ -44,7 +44,7 @@ export class AuthService {
     return { sent: true };
   }
 
-  async verifyOtp(mobile: string, code: string) {
+  async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}) {
     const otp = await this.db.system((tx) =>
       tx.otpCode.findFirst({
         where: { mobile, consumedAt: null, expiresAt: { gt: new Date() } },
@@ -70,38 +70,70 @@ export class AuthService {
         orderBy: { createdAt: 'asc' },
       });
       const first = memberships[0];
+      // With one clinic, sign straight in. With none or several, the session has no clinic yet.
+      const token = await startSession(tx, user.id, memberships.length === 1 ? first.clinicId : null, meta);
       return {
         user: { id: user.id, mobile: user.mobile, name: user.name },
         clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role })),
-        // With one clinic, sign straight in. With none, the token can only create a clinic.
-        token: memberships.length === 1 ? signToken(user.id, first.clinicId, first.role) : signToken(user.id),
+        token,
         clinicId: memberships.length === 1 ? first.clinicId : null,
         role: memberships.length === 1 ? first.role : null,
       };
     });
   }
 
-  async switchClinic(userId: string, clinicId: string) {
-    const m = await this.db.system((tx) =>
-      tx.membership.findUnique({ where: { userId_clinicId: { userId, clinicId } } }),
+  /** Moves this device to another clinic: the old session ends and a new one starts. */
+  async switchClinic(userId: string, sessionId: string, clinicId: string, meta: SessionMeta = {}) {
+    return this.db.system(async (tx) => {
+      const m = await tx.membership.findUnique({ where: { userId_clinicId: { userId, clinicId } } });
+      if (!m || !m.active) throw new ForbiddenException('You are not a member of this clinic');
+      await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date() } });
+      return { token: await startSession(tx, userId, clinicId, meta), clinicId, role: m.role };
+    });
+  }
+
+  async logout(sessionId: string) {
+    await this.db.system((tx) => tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date() } }));
+    return { ok: true };
+  }
+
+  /** This user's signed-in devices. */
+  async sessions(userId: string, currentId: string) {
+    const rows = await this.db.system((tx) =>
+      tx.session.findMany({
+        where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+        orderBy: { lastSeenAt: 'desc' },
+        select: { id: true, clinicId: true, ip: true, userAgent: true, createdAt: true, lastSeenAt: true },
+      }),
     );
-    if (!m || !m.active) throw new ForbiddenException('You are not a member of this clinic');
-    return { token: signToken(userId, clinicId, m.role), clinicId, role: m.role };
+    return rows.map((r) => ({ ...r, current: r.id === currentId }));
+  }
+
+  /** Sign out one of your own devices, or all others when id is 'others'. */
+  async revoke(userId: string, currentId: string, id: string) {
+    const where = id === 'others'
+      ? { userId, revokedAt: null, id: { not: currentId } }
+      : { userId, revokedAt: null, id };
+    const { count } = await this.db.system((tx) => tx.session.updateMany({ where, data: { revokedAt: new Date() } }));
+    if (id !== 'others' && count === 0) throw new NotFoundException('Session not found');
+    return { signedOut: count };
   }
 
   /** Sign-up step 2: a signed-in user creates their clinic and becomes its owner. */
-  async createClinic(userId: string, input: { clinicName: string; ownerName: string; city?: string; address?: string; phone?: string }) {
+  async createClinic(userId: string, sessionId: string, input: { clinicName: string; ownerName: string; city?: string; address?: string; phone?: string }, meta: SessionMeta = {}) {
     return this.db.system(async (tx) => {
       const clinic = await tx.clinic.create({
         data: { name: input.clinicName, city: input.city, address: input.address, phone: input.phone },
       });
       await tx.user.update({ where: { id: userId }, data: { name: input.ownerName } });
       await tx.membership.create({ data: { userId, clinicId: clinic.id, role: Role.OWNER } });
-      return { clinic, token: signToken(userId, clinic.id, Role.OWNER), role: Role.OWNER };
+      await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date() } });
+      return { clinic, token: await startSession(tx, userId, clinic.id, meta), role: Role.OWNER };
     });
   }
 
-  async me(userId: string, clinicId?: string) {
+  /** Who is signed in, and the clinic and role of this session (always from the database). */
+  async me(userId: string, clinicId?: string, role?: Role) {
     return this.db.system(async (tx) => {
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
       const memberships = await tx.membership.findMany({
@@ -115,6 +147,8 @@ export class AuthService {
         user: { id: user.id, mobile: user.mobile, name: user.name },
         clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role })),
         doctorId: doctor?.id ?? null,
+        clinicId: clinicId ?? null,
+        role: role ?? null,
       };
     });
   }

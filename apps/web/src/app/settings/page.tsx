@@ -59,6 +59,7 @@ function ClinicProfile({ wrap }: { wrap: Wrap }) {
 function Staff({ wrap }: { wrap: Wrap }) {
   const [rows, setRows] = useState<any[]>([]);
   const [f, setF] = useState({ name: '', mobile: '', role: 'RECEPTIONIST' });
+  const [note, setNote] = useState<string | null>(null);
   const load = useCallback(() => api('/clinic/staff').then(setRows), []);
   useEffect(() => { load(); }, [load]);
   return (
@@ -71,6 +72,7 @@ function Staff({ wrap }: { wrap: Wrap }) {
             <span className="flex items-center gap-2">
               <span className="badge bg-slate-100 text-slate-600">{m.role.toLowerCase()}</span>
               {!m.active && <span className="badge bg-red-50 text-red-600">removed</span>}
+              {m.role !== 'OWNER' && m.active && <button className="whitespace-nowrap text-xs text-slate-500 hover:text-slate-800" title="Ends their sessions on every device" onClick={wrap(async () => { const r = await api(`/clinic/staff/${m.id}/sign-out`, { method: 'POST' }); setNote(`${m.user?.name ?? 'Staff member'} signed out of ${r.signedOut} device${r.signedOut === 1 ? '' : 's'}.`); })}>Sign out</button>}
               {m.role !== 'OWNER' && <button className="text-xs text-slate-500 hover:text-red-600" onClick={wrap(async () => { await api(`/clinic/staff/${m.id}`, { method: 'PATCH', json: { active: !m.active } }); load(); })}>{m.active ? 'Remove' : 'Restore'}</button>}
             </span>
           </li>
@@ -82,7 +84,8 @@ function Staff({ wrap }: { wrap: Wrap }) {
         <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map((r) => <option key={r} value={r}>{r.toLowerCase()}</option>)}</select>
       </div>
       <button className="btn-secondary" onClick={wrap(async () => { await api('/clinic/staff', { method: 'POST', json: f }); setF({ name: '', mobile: '', role: 'RECEPTIONIST' }); load(); })}>Add staff member</button>
-      <p className="text-xs text-slate-500">They sign in with their own mobile number and an OTP. Add doctors below so they get a doctor profile.</p>
+      {note && <p className="text-xs text-emerald-700">{note}</p>}
+      <p className="text-xs text-slate-500">They sign in with their own mobile number and an OTP. Removing someone signs them out at once. Add doctors below so they get a doctor profile.</p>
     </section>
   );
 }
