@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
 import { ClaudeService } from '../ai/claude.service';
+import { describeAiError } from '../ai/ai-error';
 import { SttService } from '../ai/stt.service';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
@@ -231,9 +232,10 @@ export class BotService {
     try {
       await this.runAgent(m, conv.id);
     } catch (e) {
-      this.log.error(`Bot failed for conversation ${conv.id}: ${(e as Error).message}`);
+      const why = describeAiError(e);
+      this.log.error(`Bot failed for conversation ${conv.id}: ${why} (${(e as Error).message})`);
       await this.messaging.sendText(m.clinicId, m.waId, handoffReply(text), MessageAuthor.SYSTEM).catch(() => undefined);
-      await this.handoff(m.clinicId, conv.id, reminderAction ? 'Patient wants a new time (from a reminder)' : 'The assistant hit an error');
+      await this.handoff(m.clinicId, conv.id, reminderAction ? 'Patient wants a new time (from a reminder)' : `The assistant hit an error: ${why}`);
     }
   }
 
