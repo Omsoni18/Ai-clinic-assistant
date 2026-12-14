@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { addDays, api, dateLabel, openPdf, timeIST, todayIST } from '@/lib/api';
 import { can, useSession } from '@/lib/session';
 import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
@@ -65,90 +65,285 @@ export default function TodayPage() {
 
   if (role === 'ACCOUNTANT') return null; // sent to Billing above
 
+  const isToday = date === todayIST();
+  const inChair = live.filter((r) => r.status === 'IN_CONSULTATION').length;
+  const userName = session?.user.name ?? '';
+
+  const current = live.find((r) => r.status === 'IN_CONSULTATION');
+
+  const hero = (
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_330px] lg:items-end">
+      <div>
+        <div className="kicker">{dateLabel(date)}</div>
+        <h1 className="mt-4 font-display text-5xl leading-[0.95] sm:text-7xl">
+          {isToday && userName ? <Greeting name={firstName(userName)} /> : <span className="animate-blur-in inline-block">{dateLabel(date)}</span>}
+        </h1>
+        <p className="mt-4 max-w-md text-sm text-muted sm:text-[15px]">
+          {t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts)}
+        </p>
+        <div className="mt-6 flex flex-wrap items-center gap-2.5">
+          {can(role, 'RECEPTIONIST', 'DOCTOR') && (
+            <Link href="/book" className="btn-primary py-2.5 pr-2.5 pl-5 text-[15px]">
+              {t('+ Book / walk-in')}
+              <span aria-hidden className="ml-1 grid h-7 w-7 place-items-center rounded-full bg-void text-brand-500">
+                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 animate-nudge" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+              </span>
+            </Link>
+          )}
+          <div className="glass-dark flex items-center rounded-full p-1">
+            <button className="grid h-8 w-8 place-items-center rounded-full text-lg hover:bg-white/10" aria-label={t('Previous day')} onClick={() => setDate(addDays(date, -1))}>‹</button>
+            <input type="date" aria-label={t('Date')} className="rounded-full bg-transparent px-2 py-1 text-sm text-ink outline-none focus:bg-white/10" value={date} onChange={(e) => setDate(e.target.value)} />
+            <button className="grid h-8 w-8 place-items-center rounded-full text-lg hover:bg-white/10" aria-label={t('Next day')} onClick={() => setDate(addDays(date, 1))}>›</button>
+          </div>
+        </div>
+      </div>
+      {current ? (
+        <NowServing a={current} canOpen={can(role, 'DOCTOR') && current.doctor.id === session?.doctorId} onOpen={() => router.push(`/consult/${current.id}`)} />
+      ) : (
+        <section className="glass animate-float rounded-3xl p-5">
+          <h2 className="h2">{t('Progress')}</h2>
+          <div className="mt-3 flex items-center gap-4">
+            <Ring value={counts.done} total={counts.total} />
+            <div>
+              <div className="font-display text-5xl leading-none tabular-nums"><CountUp value={counts.done} /></div>
+              <div className="mt-1 text-xs text-muted">{t('{done} of {total} patients done', { done: counts.done, total: counts.total })}</div>
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+
   return (
-    <Shell>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="h1">{date === todayIST() ? t('Today') : dateLabel(date)}</h1>
-          <p className="text-sm text-slate-500">{t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts)}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn-secondary" onClick={() => setDate(addDays(date, -1))}>‹</button>
-          <input type="date" className="input w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
-          <button className="btn-secondary" onClick={() => setDate(addDays(date, 1))}>›</button>
-          <select className="input w-auto" value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
-            <option value="">{t('All doctors')}</option>
-            {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-          {can(role, 'RECEPTIONIST', 'DOCTOR') && <Link href="/book" className="btn-primary">{t('+ Book / walk-in')}</Link>}
-        </div>
-      </div>
-      <ErrorNote error={error} />
-      <div className="card mt-3 overflow-hidden p-0">
-        {rows.length === 0 ? (
-          <p className="p-8 text-center text-sm text-slate-500">{t('No appointments for this day.')}</p>
-        ) : (
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500 max-md:hidden">
-              <tr><th className="px-4 py-2">{t('Token')}</th><th className="px-4 py-2">{t('Time')}</th><th className="px-4 py-2">{t('Patient')}</th><th className="px-4 py-2">{t('Doctor')}</th><th className="px-4 py-2">{t('Status')}</th><th className="px-4 py-2 text-right">{t('Actions')}</th></tr>
-            </thead>
-            <tbody>
-              {rows.map((a) => (
-                <tr key={a.id} className="border-t border-slate-100 max-md:grid max-md:grid-cols-[2.5rem_1fr_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-1 max-md:px-4 max-md:py-3">
-                  <td className="px-4 py-3 text-lg font-semibold tabular-nums max-md:row-span-3 max-md:self-start max-md:p-0">{a.token}</td>
-                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-600 max-md:col-start-2 max-md:row-start-2 max-md:p-0 max-md:text-xs">{a.source === 'WALK_IN' ? t('Walk-in') : timeIST(a.startsAt)}</td>
-                  <td className="px-4 py-3 max-md:col-start-2 max-md:row-start-1 max-md:p-0">
-                    <Link href={`/patients/${a.patient.id}`} className="font-medium hover:underline">{a.patient.name}</Link>
-                    <div className="text-xs text-slate-500">
-                      {[a.patient.ageYears != null ? `${a.patient.ageYears}y` : null, a.patient.gender ? t(a.patient.gender) : null, `+${a.patient.mobile}`].filter(Boolean).join(' · ')}
-                      {a.source === 'WHATSAPP' && <span className="badge ml-2 bg-emerald-50 text-emerald-700">{t('WhatsApp')}</span>}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-slate-600 max-md:col-start-2 max-md:row-start-3 max-md:p-0 max-md:text-xs">{a.doctor.name}</td>
-                  <td className="px-4 py-3 max-md:col-start-3 max-md:row-start-1 max-md:p-0"><span className={`badge ${STATUS_STYLE[a.status]}`}>{t(STATUS_LABEL[a.status])}</span>
-                    {a.confirmedAt && a.status === 'BOOKED' && <span className="badge ml-1 bg-emerald-50 text-emerald-700" title={t('Patient confirmed on WhatsApp')}>✓ {t('Confirmed')}</span>}</td>
-                  <td className="px-4 py-3 max-md:col-span-2 max-md:col-start-2 max-md:p-0 max-md:pt-1 max-md:empty:hidden">
-                    <div className="flex flex-wrap justify-end gap-1.5 max-md:justify-start">
-                      {a.status === 'BOOKED' && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (
-                        <>
-                          <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Check in')}</button>
-                          <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'NO_SHOW')}>{t('No-show')}</button>
-                          <button className="btn-danger btn-sm" onClick={() => setStatus(a.id, 'CANCELLED')}>{t('Cancel')}</button>
-                        </>
-                      )}
-                      {a.status === 'NO_SHOW' && <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Arrived')}</button>}
-                      {['CHECKED_IN', 'IN_CONSULTATION', 'BOOKED'].includes(a.status) && role === 'NURSE' && (
-                        <button className="btn-secondary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>{t('Vitals')}</button>
-                      )}
-                      {['CHECKED_IN', 'IN_CONSULTATION'].includes(a.status) && can(role, 'DOCTOR') && a.doctor.id === session?.doctorId && (
-                        <button className="btn-primary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>
-                          {a.status === 'IN_CONSULTATION' ? t('Continue') : t('Start consult')}
-                        </button>
-                      )}
-                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR') && (
-                        <button className="btn-secondary btn-sm" onClick={() => openPdf(`/prescriptions/${a.visit!.prescription!.id}/pdf`).catch((e) => setError(e.message))}>
-                          {t('Prescription PDF')}
-                        </button>
-                      )}
-                      {['CHECKED_IN', 'IN_CONSULTATION', 'DONE'].includes(a.status) && can(role, 'RECEPTIONIST') && (
-                        <Link className="btn-secondary btn-sm"
-                          href={`/billing/new?${new URLSearchParams({ appointmentId: a.id, patientId: a.patient.id, name: a.patient.name, mobile: a.patient.mobile, doctorId: a.doctor.id })}`}>
-                          {t('Bill')}
-                        </Link>
-                      )}
-                      {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && role === 'RECEPTIONIST' && (
-                        <ResendButton rxId={a.visit.prescription.id} onError={setError} />
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <Shell hero={hero}>
+      <Rail>
+        <Stat label={t('Waiting')} value={counts.waiting} total={counts.total} color="#e8ff6b" live />
+        <Stat label={t('With doctor')} value={inChair} total={counts.total} color="#3ef08f" />
+        <Stat label={t('Done')} value={counts.done} total={counts.total} color="#8c968f" />
+        <Stat label={t('Patients today')} value={counts.total} total={counts.total} color="#9aa7ff" />
+        {current && (
+          <div className="glass flex w-56 shrink-0 snap-start items-center gap-4 rounded-2xl p-4">
+            <Ring value={counts.done} total={counts.total} />
+            <div className="text-xs text-muted">{t('{done} of {total} patients done', { done: counts.done, total: counts.total })}</div>
+          </div>
         )}
-      </div>
+        {isToday && doctors.map((d) => {
+          const mine = live.filter((r) => r.doctor.id === d.id);
+          const now = mine.find((r) => r.status === 'IN_CONSULTATION');
+          const next = mine.find((r) => r.status === 'CHECKED_IN') ?? mine.find((r) => r.status === 'BOOKED');
+          return (
+            <div key={d.id} className="glass flex w-60 shrink-0 snap-start flex-col justify-between gap-4 rounded-2xl p-4">
+              <div className="flex items-center gap-3">
+                <Avatar name={d.name.replace(/^Dr\.?\s*/i, '')} />
+                <div className="min-w-0 leading-tight">
+                  <div className="truncate text-sm font-semibold">{d.name}</div>
+                  <div className="truncate text-xs text-muted">{t('Doctors on duty')}</div>
+                </div>
+              </div>
+              <div className={`flex items-center gap-2 text-xs ${now ? 'text-brand-500' : 'text-lime-ink'}`}>
+                <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-current shadow-[0_0_8px_currentColor]" />
+                <span className="font-semibold">{now ? t('Busy') : t('Free')}</span>
+                <span className="truncate text-muted">{now ? t('With {name}', { name: now.patient.name }) : next ? t('Next: {name}', { name: next.patient.name }) : ''}</span>
+              </div>
+            </div>
+          );
+        })}
+      </Rail>
+      <div className="mt-3"><ErrorNote error={error} /></div>
+      <section className="mt-8">
+        <div className="flex flex-wrap items-center gap-3 pb-4">
+          <h2 className="h2">{t('Queue')}</h2>
+          <div className="-mx-1 flex max-w-full gap-1 overflow-x-auto px-1 sm:ml-auto" role="group" aria-label={t('Doctor')}>
+            {[{ id: '', name: t('All doctors') }, ...doctors].map((d) => (
+              <button key={d.id} onClick={() => setDoctorId(d.id)} aria-pressed={doctorId === d.id}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs transition ${doctorId === d.id ? 'border-ink bg-ink font-semibold text-void' : 'border-white/12 text-muted hover:text-ink'}`}>
+                {d.name}
+              </button>
+            ))}
+          </div>
+        </div>
+        {rows.length === 0 ? (
+          <p className="glass rounded-2xl p-10 text-center text-sm text-muted">{t('No appointments for this day.')}</p>
+        ) : (
+          <ol>
+            {rows.map((a, i) => (
+              <li key={a.id} style={{ animationDelay: `${0.15 + i * 0.07}s`, zIndex: i + 1 }}
+                className={`relative -mt-3 flex animate-ride items-start gap-3 rounded-2xl border px-4 pt-5 pb-4 shadow-[0_-18px_30px_-12px_rgb(0_0_0_/_0.85)] first:mt-0 first:pt-4 sm:gap-4 sm:px-5 md:items-center ${
+                  a.status === 'IN_CONSULTATION' ? 'border-brand-500/40 bg-[#0f1d15]' : 'border-white/[0.07] ' + SHADE[i % SHADE.length]}`}>
+                <div className="w-9 shrink-0 pt-0.5 font-display text-3xl leading-none tabular-nums text-ink md:pt-0">{String(a.token).padStart(2, '0')}</div>
+                <div className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center md:gap-4">
+                  <div className="min-w-0 md:w-52 md:shrink-0">
+                    <Link href={`/patients/${a.patient.id}`} className="font-semibold hover:text-brand-500">{a.patient.name}</Link>
+                    <div className="text-xs text-muted">
+                      {[a.patient.ageYears != null ? `${a.patient.ageYears}y` : null, a.patient.gender ? t(a.patient.gender) : null, `+${a.patient.mobile}`].filter(Boolean).join(' · ')}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:contents">
+                    <div className="text-xs text-slate-600 md:w-48 md:shrink-0">
+                      <span className="tabular-nums">{a.source === 'WALK_IN' ? t('Walk-in') : timeIST(a.startsAt)}</span> · {a.doctor.name}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 md:w-36 md:shrink-0">
+                      <span className={`badge ${STATUS_STYLE[a.status]}`}>
+                        <span aria-hidden className={`h-1.5 w-1.5 rounded-full bg-current ${a.status === 'CHECKED_IN' ? 'animate-ping-lime' : ''}`} />
+                        {t(STATUS_LABEL[a.status])}
+                      </span>
+                      {a.source === 'WHATSAPP' && <span className="badge border border-emerald-200 text-emerald-700">{t('WhatsApp')}</span>}
+                      {a.confirmedAt && a.status === 'BOOKED' && <span className="badge border border-emerald-200 text-emerald-700" title={t('Patient confirmed on WhatsApp')}>✓ {t('Confirmed')}</span>}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 empty:hidden md:ml-auto md:justify-end">
+                    {a.status === 'BOOKED' && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (
+                      <>
+                        <button className="btn-dark btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Check in')}</button>
+                        <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'NO_SHOW')}>{t('No-show')}</button>
+                        <button className="btn-danger btn-sm" onClick={() => setStatus(a.id, 'CANCELLED')}>{t('Cancel')}</button>
+                      </>
+                    )}
+                    {a.status === 'NO_SHOW' && <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Arrived')}</button>}
+                    {['CHECKED_IN', 'IN_CONSULTATION', 'BOOKED'].includes(a.status) && role === 'NURSE' && (
+                      <button className="btn-secondary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>{t('Vitals')}</button>
+                    )}
+                    {['CHECKED_IN', 'IN_CONSULTATION'].includes(a.status) && can(role, 'DOCTOR') && a.doctor.id === session?.doctorId && (
+                      <button className="btn-primary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>
+                        {a.status === 'IN_CONSULTATION' ? t('Continue') : t('Start consult')}
+                      </button>
+                    )}
+                    {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR') && (
+                      <button className="btn-secondary btn-sm" onClick={() => openPdf(`/prescriptions/${a.visit!.prescription!.id}/pdf`).catch((e) => setError(e.message))}>
+                        {t('Prescription PDF')}
+                      </button>
+                    )}
+                    {['CHECKED_IN', 'IN_CONSULTATION', 'DONE'].includes(a.status) && can(role, 'RECEPTIONIST') && (
+                      <Link className="btn-secondary btn-sm"
+                        href={`/billing/new?${new URLSearchParams({ appointmentId: a.id, patientId: a.patient.id, name: a.patient.name, mobile: a.patient.mobile, doctorId: a.doctor.id })}`}>
+                        {t('Bill')}
+                      </Link>
+                    )}
+                    {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && role === 'RECEPTIONIST' && (
+                      <ResendButton rxId={a.visit.prescription.id} onError={setError} />
+                    )}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
       <WaitlistPanel date={date} doctorId={doctorId} refresh={tick} onError={setError} />
     </Shell>
+  );
+}
+
+/** Each queue card is a shade lighter than the one before, so the stack reads as layers. */
+const SHADE = ['bg-[#0d110f]', 'bg-[#101512]', 'bg-[#131915]', 'bg-[#161d18]'];
+
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const firstName = (name: string) => {
+  const w = name.split(/\s+/);
+  return /^dr\.?$/i.test(w[0]) && w[1] ? `${w[0]} ${w[1]}` : w[0];
+};
+
+/** "Good morning, Komal." by the clinic's clock (IST). The name is in green italics; each part fades in. */
+function Greeting({ name }: { name: string }) {
+  const t = useT();
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Kolkata' }).format(new Date()));
+  const mark = '\u0000';
+  const text = hour < 12 ? t('Good morning, {name}', { name: mark }) : hour < 17 ? t('Good afternoon, {name}', { name: mark }) : t('Good evening, {name}', { name: mark });
+  const [before, after = ''] = text.split(mark);
+  return (
+    <>
+      <span className="inline-block animate-blur-in">{before.trim()}</span>{' '}
+      <em className="inline-block animate-blur-in text-brand-500 [animation-delay:0.2s]">{name}{after.trim() ? ` ${after.trim()}` : '.'}</em>
+    </>
+  );
+}
+
+/** The patient now with a doctor, in a floating glass card with a big token number. */
+function NowServing({ a, canOpen, onOpen }: { a: Appt; canOpen: boolean; onOpen: () => void }) {
+  const t = useT();
+  return (
+    <section className="animate-float rounded-3xl border border-brand-500/30 bg-[#0a0e0c]/60 p-5 backdrop-blur-xl">
+      <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-muted">
+        <span aria-hidden className="h-2 w-2 rounded-full bg-brand-500 animate-ping-soft" />
+        {t('With doctor')}
+      </div>
+      <div className="mt-1 font-display text-8xl leading-[0.9] tabular-nums">{String(a.token).padStart(2, '0')}</div>
+      <Link href={`/patients/${a.patient.id}`} className="mt-1 block text-base font-semibold hover:text-brand-500">{a.patient.name}</Link>
+      <div className="text-xs text-muted">{a.doctor.name} · {a.source === 'WALK_IN' ? t('Walk-in') : timeIST(a.startsAt)}</div>
+      {canOpen && <button className="btn-primary btn-sm mt-4" onClick={onOpen}>{t('Continue')}</button>}
+    </section>
+  );
+}
+
+/** A row of cards that scrolls sideways. On a computer it also slides along as the page is scrolled. */
+function Rail({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !window.matchMedia('(pointer: fine)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const onScroll = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      if (max > 0) el.scrollLeft = Math.min(1, window.scrollY / 420) * max;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  return (
+    <div ref={ref} className="-mx-4 flex snap-x scroll-px-4 [mask-image:linear-gradient(90deg,black_85%,transparent)] gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {children}
+    </div>
+  );
+}
+
+function Avatar({ name }: { name: string }) {
+  return <div aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-brand-500/40 bg-surface-2 text-xs font-semibold text-brand-500">{initials(name)}</div>;
+}
+
+/** A number that counts up to its value when it first shows or changes. */
+function CountUp({ value }: { value: number }) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(0);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(value); from.current = value; return; }
+    const start = from.current, t0 = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const p = Math.min(1, (now - t0) / 1100);
+      setShown(Math.round(start + (value - start) * (1 - (1 - p) ** 3)));
+      if (p < 1) raf = requestAnimationFrame(step); else from.current = value;
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{shown}</>;
+}
+
+function Stat({ label, value, total, color, live }: { label: string; value: number; total: number; color: string; live?: boolean }) {
+  return (
+    <div className="glass relative w-44 shrink-0 snap-start overflow-hidden rounded-2xl p-4 sm:w-52">
+      <div className="flex items-center justify-between gap-2 text-xs text-muted">
+        {label}
+        {live && <span aria-hidden className="h-2 w-2 rounded-full animate-ping-lime" style={{ background: color }} />}
+      </div>
+      <div className="mt-3 font-display text-5xl leading-none tabular-nums"><CountUp value={value} /></div>
+      <div aria-hidden className="absolute inset-x-0 bottom-0 h-[3px] bg-white/5">
+        <div className="h-full animate-grow transition-[width] duration-700" style={{ width: `${total ? Math.round((value / total) * 100) : 0}%`, background: color, boxShadow: `0 0 12px ${color}` }} />
+      </div>
+    </div>
+  );
+}
+
+/** Progress ring for patients done out of today's total. */
+function Ring({ value, total }: { value: number; total: number }) {
+  const len = 2 * Math.PI * 36;
+  const off = len * (1 - (total ? value / total : 0));
+  return (
+    <svg aria-hidden width="72" height="72" viewBox="0 0 84 84" className="shrink-0">
+      <circle cx="42" cy="42" r="36" fill="none" stroke="rgb(255 255 255 / 0.08)" strokeWidth="8" />
+      <circle cx="42" cy="42" r="36" fill="none" stroke="#3ef08f" strokeWidth="8" strokeLinecap="round"
+        strokeDasharray={len} strokeDashoffset={off} transform="rotate(-90 42 42)"
+        className="animate-ring transition-[stroke-dashoffset] duration-700 [filter:drop-shadow(0_0_6px_rgb(62_240_143_/_0.7))]" style={{ '--ring-len': `${len}` } as React.CSSProperties} />
+    </svg>
   );
 }
 

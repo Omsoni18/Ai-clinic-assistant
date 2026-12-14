@@ -284,7 +284,7 @@ function PaymentSettings({ wrap }: { wrap: Wrap }) {
       </form>
       <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
         {t('In the Razorpay dashboard, add a webhook with this URL and the same webhook secret:')}
-        <code className="mt-1 block break-all rounded bg-white px-2 py-1 text-slate-800">{s.webhookUrl}</code>
+        <code className="mt-1 block break-all rounded bg-slate-100 px-2 py-1 text-slate-800">{s.webhookUrl}</code>
         <span className="mt-1 block">{t('Events')}: {s.webhookEvents.join(', ')}</span>
       </div>
     </section>

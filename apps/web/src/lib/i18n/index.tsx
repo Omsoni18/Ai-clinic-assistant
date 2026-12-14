@@ -43,14 +43,17 @@ export function LangProvider({ children }: { children: React.ReactNode }) {
 export const useT = () => useContext(Ctx).t;
 export const useLang = () => useContext(Ctx);
 
-/** Small EN / हि / ગુ switch. */
-export function LangSwitch({ className = '' }: { className?: string }) {
+/** Small EN / हि / ગુ switch. Use tone="sky" when it sits on the coloured band. */
+export function LangSwitch({ className = '', tone = 'light' }: { className?: string; tone?: 'light' | 'sky' }) {
   const { lang, setLang } = useLang();
+  const box = tone === 'sky' ? 'glass-dark' : 'border border-white/12 bg-white/[0.03]';
   return (
-    <div className={`flex overflow-hidden rounded-lg border border-slate-200 text-xs ${className}`} role="group" aria-label="Language">
+    <div className={`flex gap-0.5 rounded-full p-0.5 text-xs font-semibold ${box} ${className}`} role="group" aria-label="Language">
       {LANGS.map((l) => (
         <button key={l.code} title={l.name} aria-pressed={lang === l.code} onClick={() => setLang(l.code)}
-          className={`px-2 py-1 ${lang === l.code ? 'bg-brand-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+          className={`rounded-full px-2.5 py-1 transition ${lang === l.code
+            ? 'bg-ink text-void'
+            : 'text-muted hover:text-ink'}`}>
           {l.label}
         </button>
       ))}

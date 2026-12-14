@@ -7,6 +7,7 @@ import { api, setToken, type Role } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { ErrorNote, ROLE_LABEL } from '@/components/Shell';
 import { LangSwitch, useT } from '@/lib/i18n';
+import { InkHelix, Logo } from '@/components/InkHelix';
 
 type Step = 'mobile' | 'code' | 'pick' | 'create';
 
@@ -46,17 +47,26 @@ function Login() {
   };
 
   return (
-    <div className="grid min-h-screen place-items-center px-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center gap-2">
-          <LangSwitch className="order-last ml-auto self-start" />
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-brand-600 text-lg font-bold text-white">C</div>
-          <div>
-            <div className="font-semibold">{t('Clinic Assistant')}</div>
-            <div className="text-xs text-slate-500">{t('Bookings, prescriptions and WhatsApp in one place')}</div>
-          </div>
+    <div className="relative min-h-screen overflow-hidden">
+      <div aria-hidden className="pointer-events-none fixed inset-0">
+        <InkHelix className="absolute inset-0 h-full w-full" x={0.5} top={0.02} bottom={0.62} radius={80} turns={1.5} />
+        <div className="absolute inset-0 bg-[linear-gradient(180deg,transparent_25%,rgb(6_6_6_/_0.88)_48%,#060606_65%)]" />
+      </div>
+      <div className="relative mx-auto flex min-h-screen w-full max-w-sm flex-col px-5 pt-5 pb-8">
+        <div className="flex items-center justify-between">
+          <Logo />
+          <LangSwitch tone="sky" />
         </div>
-        <div className="card space-y-4">
+        <div className="mt-auto pt-[30vh]">
+          <h1 className="font-display text-6xl leading-[0.95]">
+            {t('Clinic Assistant').split(' ').map((w, i, all) => (
+              <span key={i} className={`inline-block animate-blur-in ${i === all.length - 1 && all.length > 1 ? 'text-brand-500 italic' : ''}`} style={{ animationDelay: `${i * 0.15}s` }}>{w}&nbsp;</span>
+            ))}
+          </h1>
+          <p className="mt-3 text-sm text-muted">{t('Bookings, prescriptions and WhatsApp in one place')}</p>
+        </div>
+      <div className="mt-6 w-full">
+        <div className="card animate-rise space-y-4 rounded-3xl p-5 [animation-delay:0.3s] sm:p-6">
           <ErrorNote error={error} />
           {step === 'mobile' && (
             <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(async () => {
@@ -65,8 +75,8 @@ function Login() {
               setStep('code');
             }); }}>
               <label className="label">{t('Mobile number')}</label>
-              <input className="input" inputMode="tel" placeholder="98765 43210" value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus />
-              <button className="btn-primary w-full" disabled={busy}>{t('Send OTP')}</button>
+              <input className="input py-3 text-base" inputMode="tel" placeholder="98765 43210" value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus />
+              <button className="btn-primary w-full py-3 text-base" disabled={busy}>{t('Send OTP')}</button>
             </form>
           )}
           {step === 'code' && (
@@ -80,10 +90,10 @@ function Login() {
               setStep('pick');
             }); }}>
               <label className="label">{t('Enter the 6-digit code sent to {mobile}', { mobile })}</label>
-              <input className="input tracking-[0.4em]" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
+              <input className="input py-3 text-center font-display text-4xl tracking-[0.5em]" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
               {devCode && <p className="text-xs text-amber-700">{t('Dev mode: your code is')} <b>{devCode}</b></p>}
-              <button className="btn-primary w-full" disabled={busy || code.length !== 6}>{t('Verify')}</button>
-              <button type="button" className="btn w-full text-slate-500" onClick={() => setStep('mobile')}>{t('Change number')}</button>
+              <button className="btn-primary w-full py-3 text-base" disabled={busy || code.length !== 6}>{t('Verify')}</button>
+              <button type="button" className="btn w-full text-muted" onClick={() => setStep('mobile')}>{t('Change number')}</button>
             </form>
           )}
           {step === 'pick' && (
@@ -101,7 +111,7 @@ function Login() {
                 {t('My appointments and prescriptions')}
               </button>
               {isAdmin && <button className="btn-secondary w-full" onClick={() => router.push('/admin')}>{t('Platform admin')}</button>}
-              <button className="btn w-full text-slate-500" onClick={() => setStep('create')}>{t('Set up a new clinic')}</button>
+              <button className="btn w-full text-muted" onClick={() => setStep('create')}>{t('Set up a new clinic')}</button>
             </div>
           )}
           {step === 'create' && (
@@ -116,6 +126,7 @@ function Login() {
             </form>
           )}
         </div>
+      </div>
       </div>
     </div>
   );
