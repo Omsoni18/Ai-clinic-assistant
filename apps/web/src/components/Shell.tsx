@@ -65,7 +65,7 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
           </div>
         </div>
         <NavLinks items={items} activeHref={activeHref} alerts={alerts} />
-        <div className="ml-auto flex items-center gap-3 text-sm text-muted md:ml-0">
+        <div className="ml-auto flex items-center gap-3 rounded-full bg-void/70 py-1 pr-3 pl-1 text-sm text-muted backdrop-blur-sm md:ml-0">
           <LangSwitch tone="sky" />
           {session.clinics.length > 1 && <Link href="/login?switch=1" className="whitespace-nowrap hover:text-ink">{t('Switch clinic')}</Link>}
           <Link href="/account" className="hover:text-ink">{t('Account')}</Link>
@@ -83,7 +83,7 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
 function InkBackdrop({ tall }: { tall: boolean }) {
   return (
     <div aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 z-0 [mask-image:linear-gradient(to_bottom,black_55%,transparent)] print:hidden ${tall ? 'h-[620px]' : 'h-[300px]'}`}>
-      <InkHelix className="absolute top-0 right-0 h-full w-full opacity-60 sm:opacity-100 lg:w-[65%]" x={tall ? 0.62 : 0.88} xSmall={0.92} top={tall ? -0.05 : 0.22} radius={tall ? 72 : 46} turns={tall ? 1.6 : 1} />
+      <InkHelix className="absolute top-0 right-0 h-full w-full opacity-60 sm:opacity-100 lg:w-[65%]" x={tall ? 0.62 : 0.97} xSmall={0.95} top={tall ? -0.05 : 0.3} radius={tall ? 72 : 46} turns={tall ? 1.6 : 1} />
     </div>
   );
 }
@@ -159,7 +159,7 @@ export function PlainShell({ title, children }: { title: string; children: React
           <div className="truncate text-[15px] font-semibold">{title}</div>
           <div className="text-xs text-muted">{session.user.name ?? session.user.mobile.replace(/^91/, '')}</div>
         </div>
-        <div className="ml-auto flex items-center gap-3 text-sm text-muted">
+        <div className="ml-auto flex items-center gap-3 rounded-full bg-void/70 py-1 pr-3 pl-1 text-sm text-muted backdrop-blur-sm">
           <LangSwitch tone="sky" />
           {(session.clinics.length > 0 || session.platformAdmin) && (
             <Link href="/login?switch=1" className="whitespace-nowrap hover:text-ink">{t('Switch')}</Link>

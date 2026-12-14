@@ -629,4 +629,6 @@ export const gu: Record<string, string> = {
   "Removes name, mobile number, date of birth and notes": "નામ, મોબાઇલ નંબર, જન્મતારીખ અને નોંધો દૂર કરે છે",
   "Deletes WhatsApp chats, reminders and documents": "WhatsApp ચેટ, રિમાઇન્ડર અને દસ્તાવેજો કાઢી નાખે છે",
   "Keeps visits and bills without name or number, as tax law requires": "ટૅક્સ કાયદા મુજબ વિઝિટ અને બિલ નામ કે નંબર વિના રાખે છે",
+  "Start a chat": "ચેટ શરૂ કરો",
+  "Pick a message to try, or type your own below.": "અજમાવવા માટે કોઈ સંદેશ પસંદ કરો, અથવા નીચે તમારો સંદેશ લખો.",
 };
