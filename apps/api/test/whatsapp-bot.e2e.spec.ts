@@ -123,6 +123,16 @@ describe('WhatsApp AI receptionist', () => {
     expect(res.body.alert).toMatch(/error/);
   });
 
+  it('tells the AI how a non-clinic business talks to its customers', async () => {
+    await owner.clinic.update({ where: { id: c.clinic.id }, data: { specialty: 'gym' } });
+    claude.createQueue.push(say('Namaste! How can I help?'));
+    await sim('9811100009', { text: 'Hi, what are your timings?' });
+    const context = claude.calls[0].params.system[1].text as string;
+    expect(context).toContain('Gym or fitness studio');
+    expect(context).toContain('patient means member');
+    await owner.clinic.update({ where: { id: c.clinic.id }, data: { specialty: 'general' } });
+  });
+
   it('staff can reply and hand the chat back to the AI', async () => {
     const list = await http(app, token).get('/whatsapp/conversations?alerts=true').expect(200);
     const conv = list.body[0];

@@ -57,6 +57,21 @@ describe('auth, roles and clinic isolation', () => {
     await http(app, res.body.token).patch('/clinic').send({ specialty: 'astrology' }).expect(400);
   });
 
+  it('lets a non-clinic business sign up and add staff without medical registration', async () => {
+    const { token } = await login(app, '9123456798');
+    const res = await http(app, token).post('/auth/clinics').send({ clinicName: 'Shah & Co', ownerName: 'Ketan Shah', specialty: 'ca' }).expect(201);
+    expect(res.body.clinic.specialty).toBe('ca');
+    const me = await http(app, res.body.token).get('/auth/me').expect(200);
+    expect(me.body.clinics[0].specialty).toBe('ca');
+    const owner = http(app, res.body.token);
+    const doc = await owner.post('/doctors').send({ name: 'Ketan Shah', feePaise: 100000, slotMinutes: 30 }).expect(201);
+    expect(doc.body.registrationNumber).toBe('');
+    await http(app, res.body.token).patch(`/doctors/${doc.body.id}`).send({ specialty: 'Tax consultant' }).expect(200);
+    // A clinic still has to give the doctor's registration details.
+    await http(app, res.body.token).patch('/clinic').send({ specialty: 'dental' }).expect(200);
+    await http(app, res.body.token).post('/doctors').send({ name: 'Dr. No Reg', feePaise: 100000, slotMinutes: 15 }).expect(400);
+  });
+
   it('never shows one clinic’s patient to another clinic', async () => {
     const { token } = await login(app, b.users.receptionist.mobile);
     await http(app, token).get(`/patients/${a.patients[0].id}`).expect(404);

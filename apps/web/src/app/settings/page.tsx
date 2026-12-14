@@ -6,7 +6,9 @@ import { api, dateLabel, rupees } from '@/lib/api';
 import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
 import { inr, toPaise } from '@/lib/billing';
-import { SPECIALTIES, specialtyOf } from '@/lib/specialties';
+import { isClinic, specialtyOf } from '@/lib/specialties';
+import { BusinessTypeSelect } from '@/components/BusinessTypeSelect';
+import { useSession } from '@/lib/session';
 
 const DAYS = [tk('Sun'), tk('Mon'), tk('Tue'), tk('Wed'), tk('Thu'), tk('Fri'), tk('Sat')];
 const ROLES = ['DOCTOR', 'RECEPTIONIST', 'NURSE', 'ACCOUNTANT', 'OWNER'];
@@ -43,6 +45,7 @@ function ClinicProfile({ wrap, onSpecialty }: { wrap: Wrap; onSpecialty: (s: str
   const t = useT();
   const [c, setC] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
+  const { refresh } = useSession();
   useEffect(() => {
     api('/clinic').then((d) => {
       setC(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' ? v : ''])));
@@ -58,10 +61,8 @@ function ClinicProfile({ wrap, onSpecialty }: { wrap: Wrap; onSpecialty: (s: str
     <section className="card space-y-3">
       <h2 className="h2">{t('Clinic profile')}</h2>
       <div className="grid grid-cols-2 gap-2">
-        <div className="col-span-2"><label className="label" htmlFor="clinic-type">{t('Type of clinic')}</label>
-          <select id="clinic-type" className="input" value={c.specialty ?? 'general'} onChange={(e) => { setC({ ...c, specialty: e.target.value }); setSaved(false); }}>
-            {SPECIALTIES.map((s) => <option key={s.code} value={s.code}>{t(s.label)}</option>)}
-          </select></div>
+        <div className="col-span-2"><label className="label" htmlFor="clinic-type">{t('Type of business')}</label>
+          <BusinessTypeSelect id="clinic-type" value={c.specialty ?? 'general'} onChange={(specialty) => { setC({ ...c, specialty }); setSaved(false); }} /></div>
         {fields.map(([k, label, hint]) => (
           <div key={k} className={k === 'address' ? 'col-span-2' : ''}><label className="label">{t(label)}</label>
             <input className="input" value={c[k] ?? ''} onChange={(e) => { setC({ ...c, [k]: e.target.value }); setSaved(false); }} />
@@ -74,6 +75,8 @@ function ClinicProfile({ wrap, onSpecialty }: { wrap: Wrap; onSpecialty: (s: str
         const body = Object.fromEntries(fields.map(([k]) => [k, c[k]]).concat([['faq', c.faq], ['specialty', c.specialty]]).filter(([, v]) => v));
         await api('/clinic', { method: 'PATCH', json: body });
         if (c.specialty) onSpecialty(c.specialty);
+        // The app's wording (patient or client, doctor or consultant) follows the kind of business.
+        await refresh();
         setSaved(true);
       })}>{saved ? t('Saved ✓') : t('Save')}</button>
     </section>
@@ -119,6 +122,7 @@ function Doctors({ wrap, specialty }: { wrap: Wrap; specialty: string | null }) 
   const t = useT();
   const [rows, setRows] = useState<any[]>([]);
   const kind = specialtyOf(specialty);
+  const clinical = isClinic(specialty);
   const empty = { name: '', qualification: '', registrationNumber: '', registrationCouncil: kind.council, specialty: kind.doctor, fee: '500', slotMinutes: '15', mobile: '' };
   const [f, setF] = useState(empty);
   // Once the clinic's type is known (or changed), pre-fill the doctor's specialty and council.
@@ -135,7 +139,7 @@ function Doctors({ wrap, specialty }: { wrap: Wrap; specialty: string | null }) 
         {rows.map((d) => (
           <div key={d.id} className="rounded-lg border border-slate-200 p-3 text-sm">
             <div className="flex items-center justify-between">
-              <div><b>{d.name}</b> · {d.specialty} · {d.qualification} · {t('Reg')} {d.registrationNumber} · {rupees(d.feePaise)} · {t('{n} min slots', { n: d.slotMinutes })}</div>
+              <div><b>{d.name}</b> · {[d.specialty, d.qualification, d.registrationNumber && `${t('Reg')} ${d.registrationNumber}`, rupees(d.feePaise), t('{n} min slots', { n: d.slotMinutes })].filter(Boolean).join(' · ')}</div>
               <button className="text-sm text-brand-700" onClick={() => setEditing(editing === d.id ? null : d.id)}>{editing === d.id ? t('Close') : t('Edit timings')}</button>
             </div>
             <div className="mt-1 text-xs text-slate-500">
@@ -151,7 +155,9 @@ function Doctors({ wrap, specialty }: { wrap: Wrap; specialty: string | null }) 
       <details className="rounded-lg bg-slate-50 p-3">
         <summary className="cursor-pointer text-sm font-medium">{t('+ Add doctor')}</summary>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {([['name', tk('Name')], ['qualification', tk('Qualification')], ['specialty', tk('Specialty')], ['registrationNumber', tk('Registration no.')], ['registrationCouncil', tk('Council')], ['fee', tk('Fee ₹')], ['slotMinutes', tk('Slot minutes')], ['mobile', tk('Doctor’s mobile (to sign in)')]] as const).map(([k, l]) => (
+          {([['name', tk('Name')], ['qualification', tk('Qualification')], ['specialty', clinical ? tk('Specialty') : tk('Role or title')], ['registrationNumber', tk('Registration no.')], ['registrationCouncil', tk('Council')], ['fee', tk('Fee ₹')], ['slotMinutes', tk('Slot minutes')], ['mobile', tk('Doctor’s mobile (to sign in)')]] as const)
+            // Medical registration is only for clinics.
+            .filter(([k]) => clinical || (k !== 'registrationNumber' && k !== 'registrationCouncil')).map(([k, l]) => (
             <div key={k}><label className="label">{t(l)}</label><input className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></div>
           ))}
         </div>

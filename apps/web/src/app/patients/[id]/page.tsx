@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, openPdf, timeIST } from '@/lib/api';
-import { can, useSession } from '@/lib/session';
+import { can, useBusiness, useSession } from '@/lib/session';
 import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
 import { PatientPicker } from '@/components/PatientPicker';
 import { VisitCard } from '@/components/VisitCard';
@@ -21,7 +21,10 @@ export default function PatientPage() {
   const [linking, setLinking] = useState(false);
   const [form, setForm] = useState({ allergies: '', chronicConditions: '', notes: '' });
   const [error, setError] = useState<string | null>(null);
-  const clinical = can(session?.role, 'DOCTOR', 'NURSE');
+  const clinicalRole = can(session?.role, 'DOCTOR', 'NURSE');
+  // Businesses that are not clinics keep no health history, allergies or prescriptions; just notes.
+  const { clinical: isClinicBusiness } = useBusiness();
+  const clinical = clinicalRole && isClinicBusiness;
 
   const load = useCallback(() => api(`/patients/${id}`).then((d) => {
     setP(d);
@@ -48,7 +51,7 @@ export default function PatientPage() {
           {[p.ageYears != null ? t('{n} years', { n: p.ageYears }) : null, p.gender ? t(p.gender) : null, `+${p.mobile}`, p.abhaId ? `ABHA ${p.abhaId}` : null].filter(Boolean).join(' · ')}
         </p>
       </div>
-      <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
+      <div className={`grid gap-4 ${isClinicBusiness ? 'lg:grid-cols-[1fr_2fr]' : 'lg:max-w-2xl'}`}>
         <div className="space-y-4">
           {clinical && (
             <section className="card space-y-2">
@@ -70,6 +73,18 @@ export default function PatientPage() {
               )}
             </section>
           )}
+          {clinicalRole && !isClinicBusiness && (
+            <section className="card space-y-2">
+              <div className="flex items-center justify-between"><h2 className="h2">{t('Notes')}</h2>
+                {!edit && <button className="text-sm text-brand-700" onClick={() => setEdit(true)}>{t('Edit')}</button>}</div>
+              {edit ? (
+                <div className="space-y-2">
+                  <textarea className="input" rows={4} aria-label={t('Notes')} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+                  <div className="flex gap-2"><button className="btn-primary btn-sm" onClick={save}>{t('Save')}</button><button className="btn-secondary btn-sm" onClick={() => setEdit(false)}>{t('Cancel')}</button></div>
+                </div>
+              ) : <p className="whitespace-pre-line text-sm">{p.notes || t('None recorded')}</p>}
+            </section>
+          )}
           <section className="card space-y-2">
             <div className="flex items-center justify-between"><h2 className="h2">{t('Family')}</h2>
               <button className="text-sm text-brand-700" onClick={() => setLinking(!linking)}>{linking ? t('Close') : t('Link')}</button></div>
@@ -82,7 +97,7 @@ export default function PatientPage() {
             }} />}
           </section>
           <PatientPackages patientId={p.id} onError={setError} />
-          {clinical && <PatientFiles patientId={p.id} onError={setError} />}
+          {clinicalRole && <PatientFiles patientId={p.id} onError={setError} />}
           <Preferences p={p} onChange={load} onError={setError} />
           {session?.role === 'OWNER' && <PatientPrivacy p={p} onDone={load} onError={setError} />}
           <section className="card">
@@ -98,14 +113,14 @@ export default function PatientPage() {
             </ul>
           </section>
         </div>
-        <section className="card">
+        {isClinicBusiness && <section className="card">
           <h2 className="h2 mb-3">{t('Visit history')}</h2>
           {!clinical && <p className="text-sm text-slate-500">{t('Clinical history is visible to doctors and nurses only.')}</p>}
           {clinical && p.visits.length === 0 && <p className="text-sm text-slate-500">{t('No visits yet.')}</p>}
           <div className="space-y-3">
             {p.visits.map((v: any) => <VisitCard key={v.id} v={v} onPdf={(rx) => openPdf(`/prescriptions/${rx}/pdf`).catch((e) => setError(e.message))} />)}
           </div>
-        </section>
+        </section>}
       </div>
     </Shell>
   );

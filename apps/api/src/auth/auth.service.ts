@@ -67,7 +67,7 @@ export class AuthService {
       const user = await tx.user.upsert({ where: { mobile }, create: { mobile }, update: {} });
       const memberships = await tx.membership.findMany({
         where: { userId: user.id, active: true },
-        include: { clinic: { select: { id: true, name: true, suspendedAt: true } } },
+        include: { clinic: { select: { id: true, name: true, suspendedAt: true, specialty: true } } },
         orderBy: { createdAt: 'asc' },
       });
       const first = memberships[0];
@@ -76,7 +76,7 @@ export class AuthService {
       const token = await startSession(tx, user.id, direct ? first.clinicId : null, meta);
       return {
         user: { id: user.id, mobile: user.mobile, name: user.name },
-        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt })),
+        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt, specialty: m.clinic.specialty })),
         platformAdmin: user.platformAdmin,
         token,
         clinicId: direct ? first.clinicId : null,
@@ -146,7 +146,7 @@ export class AuthService {
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
       const memberships = await tx.membership.findMany({
         where: { userId, active: true },
-        include: { clinic: { select: { id: true, name: true, suspendedAt: true } } },
+        include: { clinic: { select: { id: true, name: true, suspendedAt: true, specialty: true } } },
       });
       const clinic = clinicId && role === Role.OWNER
         ? await tx.clinic.findUnique({ where: { id: clinicId }, select: { plan: true, trialEndsAt: true, paidUntil: true } })
@@ -156,7 +156,7 @@ export class AuthService {
         : null;
       return {
         user: { id: user.id, mobile: user.mobile, name: user.name },
-        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt })),
+        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt, specialty: m.clinic.specialty })),
         platformAdmin: user.platformAdmin,
         // Owners see a warning when the trial or paid period is ending or over.
         subscription: clinic ? { plan: planOf(clinic.plan).name, ...subscriptionStatus(clinic) } : null,

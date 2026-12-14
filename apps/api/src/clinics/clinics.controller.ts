@@ -8,7 +8,7 @@ import { settingsOf } from '../reminders/reminders.service';
 import { Role } from '../../generated/prisma/enums';
 import { dbDate, minutes } from '../common/time';
 import { SubscriptionsService } from '../plans/subscriptions.service';
-import { specialtySchema } from './specialties';
+import { isClinic, specialtySchema } from './specialties';
 
 const clinicPatch = z.object({
   name: z.string().min(2),
@@ -41,6 +41,14 @@ const doctorInput = z.object({
   mobile: mobileSchema.optional(),
 });
 
+/** Businesses that are not clinics have no medical registration; these details are optional. */
+const staffInput = doctorInput.extend({
+  qualification: z.string().max(200).optional(),
+  registrationNumber: z.string().max(200).optional(),
+  registrationCouncil: z.string().max(200).optional(),
+  specialty: z.string().max(200).optional(),
+});
+
 const scheduleInput = z.array(
   z.object({
     weekday: z.number().int().min(0).max(6),
@@ -55,6 +63,12 @@ export class ClinicsController {
   constructor(private readonly db: PrismaService, private readonly auditLog: AuditService, private readonly subs: SubscriptionsService) {}
 
   // ----- Clinic profile -----
+
+  /** Whether this business is a medical clinic (and so needs doctor registration details). */
+  private async clinical(clinicId: string) {
+    const c = await this.db.tenant(clinicId, (tx) => tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { specialty: true } }));
+    return isClinic(c.specialty);
+  }
 
   @Get('clinic')
   getClinic(@Auth() auth: AuthContext) {
@@ -184,16 +198,19 @@ export class ClinicsController {
 
   @Roles() @Post('doctors')
   async addDoctor(@Auth() auth: AuthContext, @Body() body: unknown) {
-    const { mobile, ...data } = parse(doctorInput, body);
+    const clinical = await this.clinical(auth.clinicId);
+    const { mobile, ...data } = parse(clinical ? doctorInput : staffInput, body);
     await this.db.tenant(auth.clinicId, (tx) => this.subs.assertWithinLimit(tx, auth.clinicId, 'doctors'));
     let userId: string | undefined;
     if (mobile) userId = (await this.addMember(auth.clinicId, mobile, data.name, Role.DOCTOR, true)).userId;
-    return this.db.tenant(auth.clinicId, (tx) => tx.doctor.create({ data: { ...data, clinicId: auth.clinicId, userId } }));
+    const blank = { qualification: '', registrationNumber: '', registrationCouncil: '', specialty: '' };
+    return this.db.tenant(auth.clinicId, (tx) => tx.doctor.create({ data: { ...blank, ...data, clinicId: auth.clinicId, userId } }));
   }
 
   @Roles() @Patch('doctors/:id')
-  updateDoctor(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    const data = parse(doctorInput.omit({ mobile: true }).partial().extend({ active: z.boolean().optional() }), body);
+  async updateDoctor(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const clinical = await this.clinical(auth.clinicId);
+    const data = parse((clinical ? doctorInput : staffInput).omit({ mobile: true }).partial().extend({ active: z.boolean().optional() }), body);
     return this.db.tenant(auth.clinicId, async (tx) => {
       const d = await tx.doctor.findFirst({ where: { id, clinicId: auth.clinicId } });
       if (!d) throw new NotFoundException();

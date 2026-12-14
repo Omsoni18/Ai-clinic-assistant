@@ -153,9 +153,9 @@ export const REPLY = {
     gu: 'આ ઑફર હવે ખુલ્લી નથી. બુક કરવા મેસેજ કરો.',
   },
   stopped: {
-    en: 'You will no longer get automatic reminders from this clinic. Reply START to turn them back on.',
-    hi: 'अब आपको इस क्लिनिक से अपने-आप रिमाइंडर नहीं मिलेंगे। दोबारा चालू करने के लिए START लिखें।',
-    gu: 'હવે તમને આ ક્લિનિક તરફથી આપમેળે રિમાઇન્ડર નહીં મળે. ફરી ચાલુ કરવા START લખો.',
+    en: 'You will no longer get automatic reminders from us. Reply START to turn them back on.',
+    hi: 'अब आपको हमारी ओर से अपने-आप रिमाइंडर नहीं मिलेंगे। दोबारा चालू करने के लिए START लिखें।',
+    gu: 'હવે તમને અમારા તરફથી આપમેળે રિમાઇન્ડર નહીં મળે. ફરી ચાલુ કરવા START લખો.',
   },
   started: {
     en: 'Reminders are on again. Reply STOP at any time to turn them off.',
