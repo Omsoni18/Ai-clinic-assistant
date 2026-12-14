@@ -3,7 +3,7 @@
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, openPdf } from '@/lib/api';
-import { useSession } from '@/lib/session';
+import { useBusiness, useSession } from '@/lib/session';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { VisitCard } from '@/components/VisitCard';
 import { PatientFiles } from '@/components/PatientFiles';
@@ -31,11 +31,15 @@ export default function ConsultPage() {
   const [visit, setVisit] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const isDoctor = session?.doctorId && visit?.doctorId === session.doctorId;
+  // Only clinics write prescriptions; other businesses finish appointments from the Today screen.
+  const { clinical } = useBusiness();
+  useEffect(() => { if (!clinical) router.replace('/'); }, [clinical, router]);
 
   const load = useCallback(async () => {
+    if (!clinical) return;
     try { setVisit(await api('/visits', { method: 'POST', json: { appointmentId } })); }
     catch (e) { setError((e as Error).message); }
-  }, [appointmentId]);
+  }, [appointmentId, clinical]);
   useEffect(() => { load(); }, [load]);
 
   if (!visit) return <Shell><ErrorNote error={error} /><p className="text-sm text-slate-500">{t('Opening visit…')}</p></Shell>;

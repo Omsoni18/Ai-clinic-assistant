@@ -3,10 +3,12 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { api, getToken, type Role, setToken } from './api';
+import { useLang } from './i18n';
+import { isClinic } from './specialties';
 
 interface Session {
   user: { id: string; mobile: string; name: string | null };
-  clinics: { id: string; name: string; role: Role; suspended?: boolean }[];
+  clinics: { id: string; name: string; role: Role; suspended?: boolean; specialty?: string }[];
   platformAdmin?: boolean;
   subscription?: { plan: string; status: 'TRIAL' | 'ACTIVE' | 'GRACE' | 'EXPIRED'; endsOn: string | null; daysLeft: number } | null;
   doctorId: string | null;
@@ -44,6 +46,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     refresh().catch(() => setReady(true));
   }, [refresh]);
 
+  // Wording follows the open business's kind (patient/doctor for clinics, client/consultant and so on for others).
+  const { setKind } = useLang();
+  const kind = session?.clinics.find((c) => c.id === session.clinicId)?.specialty ?? null;
+  useEffect(() => { if (!isPublic) setKind(kind); }, [kind, isPublic, setKind]);
+
   useEffect(() => {
     if (!ready || isPublic) return;
     if (!session || (!session.clinicId && !noClinic)) router.replace('/login');
@@ -68,3 +75,10 @@ export function useSession() {
 }
 
 export const can = (role: Role | null | undefined, ...roles: Role[]) => !!role && (role === 'OWNER' || roles.includes(role));
+
+/** The open business's kind, and whether it is a medical clinic (prescriptions, vitals, health history). */
+export function useBusiness() {
+  const { session } = useSession();
+  const specialty = session?.clinics.find((c) => c.id === session.clinicId)?.specialty ?? null;
+  return { specialty, clinical: isClinic(specialty) };
+}

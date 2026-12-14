@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, dateLabel } from '@/lib/api';
-import { can, useSession } from '@/lib/session';
+import { can, useSession, useBusiness } from '@/lib/session';
 import { tk, useT } from '@/lib/i18n';
 
 interface PFile { id: string; kind: string; title: string; mimeType: string; sizeBytes: number; createdAt: string; visitId: string | null; uploadedBy: string | null }
@@ -20,7 +20,10 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
   const t = useT();
   const { session } = useSession();
   const [files, setFiles] = useState<PFile[] | null>(null);
-  const [kind, setKind] = useState('XRAY');
+  // Businesses that are not clinics have no X-rays; their default is a plain document.
+  const { clinical } = useBusiness();
+  const kinds = clinical ? Object.keys(FILE_KIND) : ['OTHER', 'REPORT', 'PHOTO', 'CONSENT_FORM'];
+  const [kind, setKind] = useState(clinical ? 'XRAY' : 'OTHER');
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ url: string; f: PFile } | null>(null);
@@ -70,7 +73,7 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
       <h2 className="h2">{t('X-rays and reports')}</h2>
       <div className="grid gap-2 sm:grid-cols-[auto_1fr]">
         <select className="input" aria-label={t('Type')} value={kind} onChange={(e) => setKind(e.target.value)}>
-          {Object.entries(FILE_KIND).map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}
+          {kinds.map((k) => <option key={k} value={k}>{t(!clinical && k === 'OTHER' ? 'Document' : FILE_KIND[k])}</option>)}
         </select>
         <input className="input" placeholder={t('Title, e.g. OPG X-ray or CBC report')} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
         <input ref={input} type="file" accept="application/pdf,image/jpeg,image/png,image/webp" capture="environment"

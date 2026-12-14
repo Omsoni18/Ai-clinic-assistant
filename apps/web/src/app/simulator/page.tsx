@@ -5,11 +5,15 @@ import { api } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { type Msg, Thread } from '@/components/Chat';
 import { useT } from '@/lib/i18n';
+import { useBusiness } from '@/lib/session';
 
+const GENERAL_EXAMPLES = ['Kal 11 baje milna hai', 'What are your timings and fees?', 'મારે આવતીકાલે મળવું છે', 'Mera appointment cancel kar do', 'My token number?', 'Mera bill kitna hai?'];
 const EXAMPLES = ['Kal Dr. Mehta se milna hai', 'What are your timings and fees?', 'મારે આવતીકાલે દાંતના ડૉક્ટરને મળવું છે', 'Mera appointment cancel kar do', 'My token number?', 'Daant mein bahut dard hai, kaunsi dawai lu?'];
 
 export default function SimulatorPage() {
   const t = useT();
+  // Medical examples (toothache, medicines) only make sense for clinics.
+  const examples = useBusiness().clinical ? EXAMPLES : GENERAL_EXAMPLES;
   const [from, setFrom] = useState('9876543210');
   const [name, setName] = useState('Test Patient');
   const [thread, setThread] = useState<{ messages: Msg[]; mode: string; alert: string | null }>({ messages: [], mode: 'BOT', alert: null });
@@ -46,7 +50,7 @@ export default function SimulatorPage() {
           <div className="card">
             <h2 className="h2 mb-2">{t('Try')}</h2>
             <div className="flex flex-wrap gap-2">
-              {EXAMPLES.map((e) => <button key={e} className="btn-secondary btn-sm" disabled={busy} onClick={() => send({ text: e })}>{e}</button>)}
+              {examples.map((e) => <button key={e} className="btn-secondary btn-sm" disabled={busy} onClick={() => send({ text: e })}>{e}</button>)}
             </div>
           </div>
           <ErrorNote error={error} />

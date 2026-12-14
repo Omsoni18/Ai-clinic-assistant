@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addDays, api, dateLabel, openPdf, timeIST, todayIST } from '@/lib/api';
-import { can, useSession } from '@/lib/session';
+import { can, useBusiness, useSession } from '@/lib/session';
 import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
 import { WaitlistPanel } from '@/components/WaitlistPanel';
@@ -27,6 +27,8 @@ export default function TodayPage() {
   const [tick, setTick] = useState(0);
   const role = session?.role;
   const t = useT();
+  // Clinics open the consultation screen (vitals, prescription). Other businesses just start and finish.
+  const { clinical } = useBusiness();
 
   useEffect(() => {
     if (role === 'ACCOUNTANT') { router.replace('/billing'); return; }
@@ -98,7 +100,9 @@ export default function TodayPage() {
         </div>
       </div>
       {current ? (
-        <NowServing a={current} canOpen={can(role, 'DOCTOR') && current.doctor.id === session?.doctorId} onOpen={() => router.push(`/consult/${current.id}`)} />
+        clinical
+          ? <NowServing a={current} canOpen={can(role, 'DOCTOR') && current.doctor.id === session?.doctorId} onOpen={() => router.push(`/consult/${current.id}`)} />
+          : <NowServing a={current} canOpen openLabel={t('Mark done')} onOpen={() => setStatus(current.id, 'DONE')} />
       ) : (
         <section className="glass animate-float rounded-3xl p-5">
           <h2 className="h2">{t('Progress')}</h2>
@@ -200,10 +204,16 @@ export default function TodayPage() {
                       </>
                     )}
                     {a.status === 'NO_SHOW' && <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Arrived')}</button>}
-                    {['CHECKED_IN', 'IN_CONSULTATION', 'BOOKED'].includes(a.status) && role === 'NURSE' && (
+                    {!clinical && a.status === 'CHECKED_IN' && (
+                      <button className="btn-primary btn-sm" onClick={() => setStatus(a.id, 'IN_CONSULTATION')}>{t('Start')}</button>
+                    )}
+                    {!clinical && a.status === 'IN_CONSULTATION' && (
+                      <button className="btn-primary btn-sm" onClick={() => setStatus(a.id, 'DONE')}>{t('Mark done')}</button>
+                    )}
+                    {clinical && ['CHECKED_IN', 'IN_CONSULTATION', 'BOOKED'].includes(a.status) && role === 'NURSE' && (
                       <button className="btn-secondary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>{t('Vitals')}</button>
                     )}
-                    {['CHECKED_IN', 'IN_CONSULTATION'].includes(a.status) && can(role, 'DOCTOR') && a.doctor.id === session?.doctorId && (
+                    {clinical && ['CHECKED_IN', 'IN_CONSULTATION'].includes(a.status) && can(role, 'DOCTOR') && a.doctor.id === session?.doctorId && (
                       <button className="btn-primary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>
                         {a.status === 'IN_CONSULTATION' ? t('Continue') : t('Start consult')}
                       </button>
@@ -259,7 +269,7 @@ function Greeting({ name }: { name: string }) {
 }
 
 /** The patient now with a doctor, in a floating glass card with a big token number. */
-function NowServing({ a, canOpen, onOpen }: { a: Appt; canOpen: boolean; onOpen: () => void }) {
+function NowServing({ a, canOpen, onOpen, openLabel }: { a: Appt; canOpen: boolean; onOpen: () => void; openLabel?: string }) {
   const t = useT();
   return (
     <section className="animate-float rounded-3xl border border-brand-500/30 bg-[#0a0e0c]/60 p-5 backdrop-blur-xl">
@@ -270,7 +280,7 @@ function NowServing({ a, canOpen, onOpen }: { a: Appt; canOpen: boolean; onOpen:
       <div className="mt-1 font-display text-8xl leading-[0.9] tabular-nums">{String(a.token).padStart(2, '0')}</div>
       <Link href={`/patients/${a.patient.id}`} className="mt-1 block text-base font-semibold hover:text-brand-500">{a.patient.name}</Link>
       <div className="text-xs text-muted">{a.doctor.name} · {a.source === 'WALK_IN' ? t('Walk-in') : timeIST(a.startsAt)}</div>
-      {canOpen && <button className="btn-primary btn-sm mt-4" onClick={onOpen}>{t('Continue')}</button>}
+      {canOpen && <button className="btn-primary btn-sm mt-4" onClick={onOpen}>{openLabel ?? t('Continue')}</button>}
     </section>
   );
 }
