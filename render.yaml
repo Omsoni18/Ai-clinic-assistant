@@ -1,0 +1,49 @@
+# Render Blueprint for a free, always-reachable link: one free web service (API and web app in
+# one container). The database is a free Neon Postgres (neon.tech), whose connection string you
+# paste in when Render asks for DATABASE_OWNER_URL. Step by step: docs/RENDER.md.
+#
+# Free-tier limits: the app sleeps after 15 minutes without visits and takes about a minute to
+# wake up; uploaded files (x-rays, PDFs) are lost when it restarts, because free services have
+# no disk. Everything else is kept in the database.
+services:
+  - type: web
+    name: clinic-app
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      # The web app listens here; the API stays inside the container on port 4000.
+      - key: PORT
+        value: "10000"
+      # The database owner's connection string (Neon: the direct one, not "pooled").
+      - key: DATABASE_OWNER_URL
+        sync: false
+      # Optional. Leave empty to keep AI replies and prescription drafting off.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: APP_DB_PASSWORD
+        generateValue: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true
+      - key: BACKUP_ENCRYPTION_KEY
+        generateValue: true
+      # true: loads the demo clinic and shows sign-in codes on screen (no SMS provider yet).
+      # Anyone with the link can then sign in, so keep real patient data out until it is false.
+      - key: DEMO_MODE
+        value: "true"
+      - key: WHATSAPP_MODE
+        value: simulator
+      # Render's proxy sets X-Forwarded-For; the web app passes it on to the API.
+      - key: WEB_TRUST_FORWARDED_FOR
+        value: "true"
+      - key: CLAUDE_MODEL
+        value: claude-opus-5-5
+      - key: STT_PROVIDER
+        value: none
+      - key: TRIAL_DAYS
+        value: "14"

@@ -1,0 +1,38 @@
+#!/bin/sh
+# Container start on Render: prepare the database, then run the API (port 4000, private)
+# and the web app (port $PORT, public) side by side. If either stops, the container stops
+# and Render restarts it.
+set -eu
+cd /app/apps/api
+
+# Render gives the service's public address in RENDER_EXTERNAL_URL.
+SITE="${SITE_URL:-${RENDER_EXTERNAL_URL:-http://localhost:${PORT:-10000}}}"
+export PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-$SITE}"
+export API_PUBLIC_URL="${API_PUBLIC_URL:-$SITE/api}"
+export WEB_ORIGIN="${WEB_ORIGIN:-$SITE}"
+mkdir -p "${STORAGE_DIR:-./storage}" "${BACKUP_DIR:-./backups}"
+
+# Creates the restricted clinic_app role, runs migrations, loads demo data if asked,
+# and prints the connection string the API should use.
+export MIGRATION_DATABASE_URL="$DATABASE_OWNER_URL"
+APP_URL=$(node /app/deploy/render/prepare-db.cjs role)
+npx prisma migrate deploy
+if [ "${DEMO_MODE:-false}" = "true" ]; then
+  node_modules/.bin/ts-node --transpile-only prisma/seed.ts
+fi
+
+WEB_PORT="${PORT:-10000}"
+(
+  export DATABASE_URL="$APP_URL" PORT=4000
+  # Demo mode shows sign-in codes on screen, which the API allows only outside production.
+  if [ "${DEMO_MODE:-false}" = "true" ]; then export NODE_ENV=development OTP_DEV_MODE=true; fi
+  exec node dist/src/main.js
+) &
+api=$!
+(cd /app/apps/web && PORT="$WEB_PORT" exec node_modules/.bin/next start -p "$WEB_PORT") &
+web=$!
+
+# Stop both when either exits.
+while kill -0 "$api" 2>/dev/null && kill -0 "$web" 2>/dev/null; do sleep 5; done
+kill "$api" "$web" 2>/dev/null || true
+exit 1
