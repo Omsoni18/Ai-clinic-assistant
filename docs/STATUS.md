@@ -76,9 +76,9 @@ Last updated: cycle 14 (2026-12-13).
 
 | Service | Needed for | Status |
 |---|---|---|
-| Claude API key | Prescription drafting, WhatsApp bot | Code ready. Set `ANTHROPIC_API_KEY`. Not tested live yet. |
+| Google Gemini API key | Prescription drafting, voice dictation, WhatsApp bot | Code ready. Set `GEMINI_API_KEY` (free tier for demos; paid for real patients). Not tested live yet. |
 | Meta WhatsApp Business (Cloud API) | Real patient messages, reminders | Code ready for messages. Needs phone number ID, token, app secret, and approved templates for reminders. |
-| Speech-to-text provider | Dictation, voice notes | Not chosen. |
+| Speech-to-text | Dictation, voice notes | Doctor dictation uses Gemini. WhatsApp voice notes are not transcribed yet. |
 | Razorpay | Payment links, QR, refunds, webhooks | Code ready and tested against a stand-in. Needs the clinic's key id, key secret and webhook secret (Settings → Online payments), and `DATA_ENCRYPTION_KEY` on the server. Not tested live. |
 | SMS provider with DLT registration | Sending OTPs by SMS | Not set up. OTP shows on screen in dev mode only. |
 | S3-compatible storage in India | Encrypted file storage, backups | Not set up. |

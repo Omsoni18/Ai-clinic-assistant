@@ -1,8 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
-import Anthropic from '@anthropic-ai/sdk';
-import { ClaudeService } from '../ai/claude.service';
+import { ThinkingLevel, type Content, type FunctionDeclaration, type Part } from '@google/genai';
+import { blockReason, GeminiService, modelTurn, textOf } from '../ai/gemini.service';
 import { describeAiError } from '../ai/ai-error';
-import { SttService } from '../ai/stt.service';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
 import { PrismaService, type Tx } from '../db/prisma.service';
@@ -70,7 +69,7 @@ How to work:
 - If you cannot understand or cannot do what is asked, call cannot_help. If the patient asks for a
   person, or the request needs staff (billing disputes, reports, complaints), call handoff_to_staff.`;
 
-const tools: Anthropic.Beta.BetaTool[] = [
+const tools: FunctionDeclaration[] = [
   tool('find_open_days', 'Dates in the next 7 days on which the doctor still has free slots, with the first free time.', {
     doctor_id: { type: 'string' },
   }),
@@ -131,12 +130,11 @@ const tools: Anthropic.Beta.BetaTool[] = [
   }),
 ];
 
-function tool(name: string, description: string, properties: Record<string, unknown>): Anthropic.Beta.BetaTool {
+function tool(name: string, description: string, properties: Record<string, unknown>): FunctionDeclaration {
   return {
     name,
     description,
-    strict: true,
-    input_schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
+    parametersJsonSchema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
   };
 }
 
@@ -153,8 +151,7 @@ export class BotService {
 
   constructor(
     private readonly db: PrismaService,
-    private readonly claude: ClaudeService,
-    private readonly stt: SttService,
+    private readonly gemini: GeminiService,
     private readonly appts: AppointmentsService,
     private readonly messaging: MessagingService,
     private readonly links: ConsultationsLinks,
@@ -189,12 +186,10 @@ export class BotService {
     if (clinic.suspendedAt) return;
 
     if (m.audio) {
-      // Voice notes need speech-to-text, which is not configured yet.
-      if (!this.stt.available) {
-        if (conv.mode === ConversationMode.BOT) await this.messaging.sendText(m.clinicId, m.waId, voiceNoteReply(), MessageAuthor.SYSTEM);
-        else await this.flag(m.clinicId, conv.id, 'New voice note');
-        return;
-      }
+      // WhatsApp voice notes are not transcribed yet: ask for text, or flag them for staff.
+      if (conv.mode === ConversationMode.BOT) await this.messaging.sendText(m.clinicId, m.waId, voiceNoteReply(), MessageAuthor.SYSTEM);
+      else await this.flag(m.clinicId, conv.id, 'New voice note');
+      return;
     }
 
     // Safety checks run first, whatever mode the chat is in.
@@ -245,42 +240,41 @@ export class BotService {
       history: await this.history(tx, conversationId),
     }));
 
-    const messages: Anthropic.Beta.BetaMessageParam[] = history;
+    const contents: Content[] = history;
     const state: TurnState = {};
     let reply = '';
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const res = await this.claude.api.beta.messages.create({
-        ...this.claude.common,
-        max_tokens: 4000,
-        output_config: { effort: 'low' },
-        system: [
-          { type: 'text', text: RULES, cache_control: { type: 'ephemeral' } },
-          { type: 'text', text: system },
-        ],
-        tools,
-        messages,
+      const res = await this.gemini.generate({
+        contents,
+        config: {
+          systemInstruction: { parts: [{ text: RULES }, { text: system }] },
+          tools: [{ functionDeclarations: tools }],
+          maxOutputTokens: 4000,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
       });
-      if (res.stop_reason === 'refusal') throw new Error(`Refused: ${res.stop_details?.category ?? 'unknown'}`);
-      messages.push({ role: 'assistant', content: res.content });
-      reply = res.content.filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
+      const blocked = blockReason(res);
+      if (blocked) throw new Error(`Refused: ${blocked}`);
+      // The model's turn goes back unchanged: Gemini needs its thought signatures to continue.
+      const turn = modelTurn(res);
+      contents.push(turn);
+      reply = textOf(res).trim();
 
-      const calls = res.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
-      if (res.stop_reason !== 'tool_use' || calls.length === 0) break;
+      const calls = (turn.parts ?? []).flatMap((p) => (p.functionCall ? [p.functionCall] : []));
+      if (calls.length === 0) break;
 
-      const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+      const results: Part[] = [];
       for (const call of calls) {
-        let content: string;
-        let isError = false;
+        let response: Record<string, unknown>;
         try {
-          content = JSON.stringify(await this.runTool(m, conversationId, call.name, call.input as Record<string, unknown>, state));
+          response = { output: await this.runTool(m, conversationId, call.name ?? '', (call.args ?? {}) as Record<string, unknown>, state) };
         } catch (e) {
-          content = (e as Error).message;
-          isError = true;
+          response = { error: (e as Error).message };
         }
-        results.push({ type: 'tool_result', tool_use_id: call.id, content, is_error: isError });
+        results.push({ functionResponse: { id: call.id, name: call.name, response } });
       }
-      messages.push({ role: 'user', content: results });
+      contents.push({ role: 'user', parts: results });
       if (state.handedOff) break;
     }
 
@@ -496,15 +490,15 @@ export class BotService {
   }
 
   /** Recent chat as alternating turns. Staff and system replies count as the clinic's side. */
-  private async history(tx: Tx, conversationId: string): Promise<Anthropic.Beta.BetaMessageParam[]> {
+  private async history(tx: Tx, conversationId: string): Promise<Content[]> {
     const rows = (await tx.message.findMany({ where: { conversationId }, orderBy: { createdAt: 'desc' }, take: HISTORY })).reverse();
-    const turns: Anthropic.Beta.BetaMessageParam[] = [];
+    const turns: Content[] = [];
     for (const r of rows) {
-      const role = r.direction === MessageDirection.IN ? 'user' : 'assistant';
+      const role = r.direction === MessageDirection.IN ? 'user' : 'model';
       const text = render(r);
       const last = turns[turns.length - 1];
-      if (last && last.role === role) last.content = `${last.content as string}\n${text}`;
-      else turns.push({ role, content: text });
+      if (last && last.role === role) last.parts![0].text = `${last.parts![0].text}\n${text}`;
+      else turns.push({ role, parts: [{ text }] });
     }
     while (turns.length && turns[0].role !== 'user') turns.shift();
     return turns;

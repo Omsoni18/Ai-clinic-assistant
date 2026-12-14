@@ -46,7 +46,7 @@ Use the session pooler, not the "Direct connection": Render cannot reach Supabas
 3. Click **Connect GitHub** (or **Configure account**), allow access to the `ai-clinic-assistant` repository, and pick it.
 4. Render reads `render.yaml` and asks for two values:
    - `DATABASE_OWNER_URL`: paste the Supabase connection string.
-   - `ANTHROPIC_API_KEY`: your key for the AI features, or leave it empty.
+   - `GEMINI_API_KEY`: a free Google Gemini key for the AI features (get one at aistudio.google.com, **Get API key**), or leave it empty.
 5. Click **Apply** (or **Deploy Blueprint**). The first build takes about 10 minutes.
 6. Open **clinic-app**. The link is at the top of the page. Open it and sign in with
    `9000000002` (doctor) or `9000000003` (receptionist); the code is shown on screen.

@@ -5,13 +5,13 @@ import { vi } from 'vitest';
 import { RazorpayClient } from '../src/billing/razorpay.client';
 import { financialYear } from '../src/billing/billing.service';
 import { istDate } from '../src/common/time';
-import { bootApp, FakeClaude, http, login, owner, resetDb, say, seedClinic, toolUse } from './helpers';
+import { bootApp, FakeGemini, http, login, owner, resetDb, say, seedClinic, toolUse } from './helpers';
 
 const WEBHOOK_SECRET = 'whsec_test_123456';
 
 describe('billing and payments', () => {
   let app: INestApplication;
-  let claude: FakeClaude;
+  let gemini: FakeGemini;
   let c: Awaited<ReturnType<typeof seedClinic>>;
   let rzp: RazorpayClient;
   const t: Record<'owner' | 'doctor' | 'receptionist' | 'nurse' | 'accountant', string> = {} as never;
@@ -52,7 +52,7 @@ describe('billing and payments', () => {
   beforeAll(async () => {
     await resetDb();
     c = await seedClinic('Bill Dental', '95000');
-    ({ app, claude } = await bootApp());
+    ({ app, gemini } = await bootApp());
     rzp = app.get(RazorpayClient);
     vi.spyOn(rzp, 'createLink').mockImplementation(async () => {
       linkNo += 1;
@@ -264,11 +264,11 @@ describe('billing and payments', () => {
 
   it('WhatsApp assistant shares the bill with a payment link', async () => {
     const inv = (await newInvoice([{ description: 'Cleaning', qty: 1, unitPaise: 80000 }], t.receptionist, c.patients[1].id).expect(201)).body;
-    claude.calls = [];
-    claude.createQueue.push(toolUse('get_bill', {}), say('Here is your link.'));
+    gemini.calls = [];
+    gemini.queue.push(toolUse('get_bill', {}), say('Here is your link.'));
     await http(app, t.receptionist).post('/whatsapp/simulator').send({ from: c.patients[1].mobile.slice(2), text: 'mera bill kitna hai?' }).expect(201);
-    const result = claude.calls[1].params.messages.at(-1).content[0];
-    const parsed = JSON.parse(result.content);
+    const result = gemini.calls[1].params.contents.at(-1).parts[0].functionResponse.response;
+    const parsed = result.output;
     expect(parsed).toMatchObject({ pay_link_for: inv.number, amount: '₹800' });
     expect(parsed.link).toMatch(/^https:\/\/rzp\.io\//);
     const got = (await http(app, t.receptionist).get(`/billing/invoices/${inv.id}`).expect(200)).body;

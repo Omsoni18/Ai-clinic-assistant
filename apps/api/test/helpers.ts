@@ -3,42 +3,29 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { AppModule } from '../src/app.module';
-import { ClaudeService } from '../src/ai/claude.service';
+import { GeminiService } from '../src/ai/gemini.service';
 import { PrismaClient } from '../generated/prisma/client';
 import { addDays, istDate, weekday } from '../src/common/time';
 
-/** Scripted stand-in for the Claude client: each call returns the next queued response. */
-export class FakeClaude {
-  createQueue: unknown[] = [];
-  parseQueue: unknown[] = [];
-  calls: { kind: 'create' | 'parse'; params: any }[] = [];
+/** Scripted stand-in for the Gemini client: each call returns the next queued response. */
+export class FakeGemini {
+  queue: unknown[] = [];
+  calls: { params: any }[] = [];
   model = 'test-model';
-  common = { model: 'test-model', betas: [], fallbacks: 'default' };
-  api = {
-    beta: {
-      messages: {
-        create: async (params: any) => {
-          this.calls.push({ kind: 'create', params: structuredClone(params) });
-          const next = this.createQueue.shift();
-          if (!next) throw new Error('FakeClaude: no queued create response');
-          return next;
-        },
-        parse: async (params: any) => {
-          this.calls.push({ kind: 'parse', params });
-          const next = this.parseQueue.shift();
-          if (!next) throw new Error('FakeClaude: no queued parse response');
-          return next;
-        },
-      },
-    },
+  generate = async (params: any): Promise<any> => {
+    this.calls.push({ params: structuredClone(params) });
+    const next = this.queue.shift();
+    if (!next) throw new Error('FakeGemini: no queued response');
+    return next;
   };
 }
 
-export function toolUse(name: string, input: Record<string, unknown>, id = `tu_${Math.random().toString(36).slice(2)}`) {
-  return { stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name, input }] };
+const answer = (parts: unknown[]) => ({ candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }] });
+export function toolUse(name: string, args: Record<string, unknown>, id = `fc_${Math.random().toString(36).slice(2)}`) {
+  return answer([{ functionCall: { id, name, args } }]);
 }
 export function say(text: string) {
-  return { stop_reason: 'end_turn', content: [{ type: 'text', text }] };
+  return answer([{ text }]);
 }
 
 export const owner = new PrismaClient({
@@ -52,14 +39,14 @@ export async function resetDb() {
 }
 
 export async function bootApp() {
-  const claude = new FakeClaude();
+  const gemini = new FakeGemini();
   const mod = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(ClaudeService)
-    .useValue(claude)
+    .overrideProvider(GeminiService)
+    .useValue(gemini)
     .compile();
   const app = mod.createNestApplication({ rawBody: true });
   await app.init();
-  return { app, claude };
+  return { app, gemini };
 }
 
 export async function login(app: INestApplication, mobile: string): Promise<{ token: string; body: any }> {

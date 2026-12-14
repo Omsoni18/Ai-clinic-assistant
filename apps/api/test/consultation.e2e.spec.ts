@@ -1,5 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
-import { bootApp, FakeClaude, http, login, nextMonday, owner, resetDb, seedClinic } from './helpers';
+import { bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, say, seedClinic } from './helpers';
 
 const DRAFT = {
   complaints: 'Pain in lower right molar for 3 days',
@@ -18,7 +18,7 @@ const DRAFT = {
 
 describe('consultation: dictation to signed prescription', () => {
   let app: INestApplication;
-  let claude: FakeClaude;
+  let gemini: FakeGemini;
   let c: Awaited<ReturnType<typeof seedClinic>>;
   let doctor: string;
   let apptId: string;
@@ -28,7 +28,7 @@ describe('consultation: dictation to signed prescription', () => {
   beforeAll(async () => {
     await resetDb();
     c = await seedClinic();
-    ({ app, claude } = await bootApp());
+    ({ app, gemini } = await bootApp());
     doctor = (await login(app, c.users.doctor.mobile)).token;
     const rec = (await login(app, c.users.receptionist.mobile)).token;
     const appt = await http(app, rec)
@@ -56,7 +56,7 @@ describe('consultation: dictation to signed prescription', () => {
     expect(opened.body.id).toBe(visitId);
     expect(opened.body.appointment.status).toBe('IN_CONSULTATION');
 
-    claude.parseQueue.push({ stop_reason: 'end_turn', parsed_output: DRAFT });
+    gemini.queue.push(say(JSON.stringify(DRAFT)));
     const res = await http(app, doctor)
       .post(`/visits/${visitId}/dictation`)
       .send({ transcript: 'Teen din se dard... tab zerodol p 1-0-1 five days after food, mox 500 TDS, painaway gel, review after a week' })
@@ -77,7 +77,7 @@ describe('consultation: dictation to signed prescription', () => {
     );
     expect(res.body.followUpDate).toBeTruthy();
     // The AI only got the transcript and age/gender, nothing else about the patient.
-    const sent = JSON.stringify(claude.calls.at(-1)!.params.messages);
+    const sent = JSON.stringify(gemini.calls.at(-1)!.params.contents);
     expect(sent).toContain('34 years');
     expect(sent).not.toContain('Amit');
   });
@@ -153,13 +153,13 @@ describe('consultation: dictation to signed prescription', () => {
 
 describe('consultation without AI', () => {
   let app: INestApplication;
-  let claude: FakeClaude;
+  let gemini: FakeGemini;
   let c: Awaited<ReturnType<typeof seedClinic>>;
 
   beforeAll(async () => {
     await resetDb();
     c = await seedClinic();
-    ({ app, claude } = await bootApp());
+    ({ app, gemini } = await bootApp());
   });
   afterAll(async () => {
     await app.close();
@@ -171,7 +171,7 @@ describe('consultation without AI', () => {
     const appt = await http(app, rec).post('/appointments/walk-in').send({ patientId: c.patients[1].id, doctorId: c.doctor.id }).expect(201);
     const visit = await http(app, doctor).post('/visits').send({ appointmentId: appt.body.id }).expect(201);
 
-    claude.api.beta.messages.parse = async () => { throw new Error('Could not resolve authentication method'); };
+    gemini.generate = async () => { throw new Error('GEMINI_API_KEY is not set'); };
     const res = await http(app, doctor).post(`/visits/${visit.body.id}/dictation`).send({ transcript: 'tab dolo 650 SOS' }).expect(503);
     expect(res.body.message).toMatch(/by hand/);
 

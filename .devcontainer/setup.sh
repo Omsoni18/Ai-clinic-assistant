@@ -12,7 +12,7 @@ if [ ! -f apps/api/.env ]; then
   sed -i "s/^JWT_SECRET=.*/JWT_SECRET=\"$secret\"/" apps/api/.env
   dek=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
   sed -i "s/^DATA_ENCRYPTION_KEY=.*/DATA_ENCRYPTION_KEY=\"$dek\"/" apps/api/.env
-  # ANTHROPIC_API_KEY comes from the Codespaces secret (environment variables win over .env).
+  # GEMINI_API_KEY comes from the Codespaces secret (environment variables win over .env).
   if [ -n "${CODESPACE_NAME:-}" ]; then
     web="https://${CODESPACE_NAME}-3000.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
     api="https://${CODESPACE_NAME}-4000.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}"
