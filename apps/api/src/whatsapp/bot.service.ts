@@ -14,6 +14,7 @@ import { MessagingService } from './messaging.service';
 import { detectSafety, emergencyReply, handoffReply, selfHarmReply, voiceNoteReply } from './safety';
 import type { Choice } from './whatsapp.sender';
 import { dayLabel, lang, REPLY, timeLabel } from '../reminders/reminder-texts';
+import { specialtyLabel } from '../clinics/specialties';
 
 export interface Inbound {
   clinicId: string;
@@ -470,7 +471,7 @@ export class BotService {
 
     return [
       `Now: ${WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()]} ${today}, ${istTime(now)} IST.`,
-      `Clinic: ${clinic.name}${clinic.city ? `, ${clinic.city}` : ''}`,
+      `Clinic: ${clinic.name}${clinic.city ? `, ${clinic.city}` : ''} (${specialtyLabel(clinic.specialty)})`,
       clinic.address ? `Address: ${clinic.address}` : null,
       clinic.mapUrl ? `Map: ${clinic.mapUrl}` : null,
       clinic.phone ? `Phone: ${clinic.phone}` : null,

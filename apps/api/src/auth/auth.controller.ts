@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { specialtySchema } from '../clinics/specialties';
 import { AuthService } from './auth.service';
 import { Public, type SessionMeta, UserOnly, type UserOnlyContext } from '../common/auth';
 
@@ -39,6 +40,7 @@ export class AuthController {
         city: z.string().optional(),
         address: z.string().optional(),
         phone: z.string().optional(),
+        specialty: specialtySchema.optional(),
       }),
       body,
     );

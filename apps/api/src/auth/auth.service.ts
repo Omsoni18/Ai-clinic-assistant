@@ -124,12 +124,12 @@ export class AuthService {
   }
 
   /** Sign-up step 2: a signed-in user creates their clinic and becomes its owner. */
-  async createClinic(userId: string, sessionId: string, input: { clinicName: string; ownerName: string; city?: string; address?: string; phone?: string }, meta: SessionMeta = {}) {
+  async createClinic(userId: string, sessionId: string, input: { clinicName: string; ownerName: string; city?: string; address?: string; phone?: string; specialty?: string }, meta: SessionMeta = {}) {
     return this.db.system(async (tx) => {
       const clinic = await tx.clinic.create({
         // New clinics try the Clinic plan free; platform admin moves them to a paid plan.
         data: {
-          name: input.clinicName, city: input.city, address: input.address, phone: input.phone,
+          name: input.clinicName, city: input.city, address: input.address, phone: input.phone, specialty: input.specialty ?? 'general',
           plan: 'clinic', trialEndsAt: new Date(Date.now() + trialDays() * 86_400_000),
         },
       });

@@ -175,7 +175,7 @@ The link and the receipt go out as the `payment_link` and `payment_receipt` temp
 
 ### Treatment packages and GST summary
 
-For treatments over several sittings (root canal, aligners), the owner sets up packages in Settings with a fixed price, number of sittings and GST rate. The desk or the doctor starts a package from the patient page, which issues one bill for the full price; payment is taken on that bill as usual. Doctors, nurses and the desk tick off each sitting, once per visit, and the package completes after the last one. Only the accountant (or owner) can stop a package, and cancelling the bill closes its package. Everything is in the audit log.
+For treatments over several sittings (a physiotherapy course, laser sessions, a root canal), the owner sets up packages in Settings with a fixed price, number of sittings and GST rate. The desk or the doctor starts a package from the patient page, which issues one bill for the full price; payment is taken on that bill as usual. Doctors, nurses and the desk tick off each sitting, once per visit, and the package completes after the last one. Only the accountant (or owner) can stop a package, and cancelling the bill closes its package. Everything is in the audit log.
 
 Billing → GST summary (accountant and owner) totals bills by GST rate for any range of dates up to a year, split into CGST and SGST, with cancelled bills listed but not counted, and downloads it as a CSV for the clinic's accountant. Patient services are treated as supplied within the clinic's state.
 
