@@ -79,7 +79,7 @@ export default function BookPage() {
               <div className="flex gap-1 overflow-x-auto">
                 {Array.from({ length: 7 }, (_, i) => addDays(todayIST(), i)).map((d) => (
                   <button key={d} onClick={() => setDate(d)}
-                    className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm ${date === d ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+                    className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm ${date === d ? 'bg-brand-600 font-semibold text-void' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
                     {dateLabel(d)}
                   </button>
                 ))}

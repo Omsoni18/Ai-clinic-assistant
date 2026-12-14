@@ -56,15 +56,15 @@ export default function SimulatorPage() {
             </div>
           )}
         </div>
-        <div className="mx-auto flex h-[44rem] w-full max-w-sm flex-col overflow-hidden rounded-[2rem] border-8 border-slate-800 bg-[#efeae2] shadow-xl">
-          <div className="bg-[#075e54] px-4 py-3 text-white"><div className="text-sm font-semibold">{t('Clinic')}</div><div className="text-xs opacity-80">{busy ? t('typing…') : t('online')}</div></div>
+        <div className="mx-auto flex h-[44rem] w-full max-w-sm flex-col overflow-hidden rounded-[2rem] border-8 border-slate-200 bg-[#0b141a] shadow-xl">
+          <div className="bg-[#202c33] px-4 py-3 text-white"><div className="text-sm font-semibold">{t('Clinic')}</div><div className="text-xs opacity-80">{busy ? t('typing…') : t('online')}</div></div>
           <div className="flex-1 overflow-y-auto p-3">
             <Thread messages={thread.messages} patientSide onChoice={(c) => !busy && send({ choice: c })} />
             <div ref={bottom} />
           </div>
-          <form className="flex gap-2 bg-[#f0f0f0] p-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send({ text }); }}>
-            <input className="flex-1 rounded-full bg-white px-4 py-2 text-sm outline-none" placeholder={t('Message')} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} />
-            <button className="grid h-9 w-9 place-items-center rounded-full bg-[#00a884] text-white" disabled={busy}>➤</button>
+          <form className="flex gap-2 bg-[#202c33] p-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send({ text }); }}>
+            <input className="flex-1 rounded-full bg-[#2a3942] px-4 py-2 text-sm outline-none" placeholder={t('Message')} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} />
+            <button className="grid h-9 w-9 place-items-center rounded-full bg-[#00a884] text-void" disabled={busy}>➤</button>
           </form>
         </div>
       </div>

@@ -67,7 +67,7 @@ export default function InboxPage() {
                 </div>
               </div>
               {open.alert && <div className={`px-4 py-2 text-sm ${/^(EMERGENCY|URGENT)/.test(open.alert) ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>{open.alert}</div>}
-              <div className="flex-1 overflow-y-auto bg-[#efeae2] p-4"><Thread messages={open.messages} /></div>
+              <div className="flex-1 overflow-y-auto bg-[#0b141a] p-4"><Thread messages={open.messages} /></div>
               <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => {
                 e.preventDefault();
                 if (!text.trim()) return;

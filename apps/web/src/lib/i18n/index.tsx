@@ -46,14 +46,14 @@ export const useLang = () => useContext(Ctx);
 /** Small EN / हि / ગુ switch. Use tone="sky" when it sits on the coloured band. */
 export function LangSwitch({ className = '', tone = 'light' }: { className?: string; tone?: 'light' | 'sky' }) {
   const { lang, setLang } = useLang();
-  const box = tone === 'sky' ? 'glass-dark' : 'border border-[#e4e0f3] bg-white';
+  const box = tone === 'sky' ? 'glass-dark' : 'border border-white/12 bg-white/[0.03]';
   return (
-    <div className={`flex gap-0.5 rounded-full p-0.5 text-xs font-bold ${box} ${className}`} role="group" aria-label="Language">
+    <div className={`flex gap-0.5 rounded-full p-0.5 text-xs font-semibold ${box} ${className}`} role="group" aria-label="Language">
       {LANGS.map((l) => (
         <button key={l.code} title={l.name} aria-pressed={lang === l.code} onClick={() => setLang(l.code)}
           className={`rounded-full px-2.5 py-1 transition ${lang === l.code
-            ? (tone === 'sky' ? 'bg-white text-ink shadow-sm' : 'bg-ink text-white')
-            : tone === 'sky' ? 'text-white/90 hover:bg-white/15' : 'text-muted hover:bg-brand-50'}`}>
+            ? 'bg-ink text-void'
+            : 'text-muted hover:text-ink'}`}>
           {l.label}
         </button>
       ))}
