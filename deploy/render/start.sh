@@ -17,6 +17,7 @@ mkdir -p "${STORAGE_DIR:-./storage}" "${BACKUP_DIR:-./backups}"
 export MIGRATION_DATABASE_URL="$DATABASE_OWNER_URL"
 APP_URL=$(node /app/deploy/render/prepare-db.cjs role)
 npx prisma migrate deploy
+node /app/deploy/render/prepare-db.cjs lockdown
 if [ "${DEMO_MODE:-false}" = "true" ]; then
   node_modules/.bin/ts-node --transpile-only prisma/seed.ts
 fi

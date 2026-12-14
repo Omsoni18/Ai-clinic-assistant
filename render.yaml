@@ -1,10 +1,10 @@
 # Render Blueprint for a free, always-reachable link: one free web service (API and web app in
-# one container). The database is a free Neon Postgres (neon.tech), whose connection string you
-# paste in when Render asks for DATABASE_OWNER_URL. Step by step: docs/RENDER.md.
+# one container). The database is a free Supabase Postgres (supabase.com), whose connection
+# string you paste in when Render asks for DATABASE_OWNER_URL. Step by step: docs/RENDER.md.
 #
-# Free-tier limits: the app sleeps after 15 minutes without visits and takes about a minute to
-# wake up; uploaded files (x-rays, PDFs) are lost when it restarts, because free services have
-# no disk. Everything else is kept in the database.
+# Free-tier limits: the app sleeps after 15 minutes without visits unless a free uptime monitor
+# opens /api/health every 10 minutes; uploaded files (x-rays, PDFs) are lost when it restarts,
+# because free services have no disk. Everything else is kept in the database.
 services:
   - type: web
     name: clinic-app
@@ -18,7 +18,7 @@ services:
       # The web app listens here; the API stays inside the container on port 4000.
       - key: PORT
         value: "10000"
-      # The database owner's connection string (Neon: the direct one, not "pooled").
+      # The database owner's connection string (Supabase: Connect → Session pooler).
       - key: DATABASE_OWNER_URL
         sync: false
       # Optional. Leave empty to keep AI replies and prescription drafting off.
