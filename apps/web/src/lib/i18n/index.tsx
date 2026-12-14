@@ -43,14 +43,17 @@ export function LangProvider({ children }: { children: React.ReactNode }) {
 export const useT = () => useContext(Ctx).t;
 export const useLang = () => useContext(Ctx);
 
-/** Small EN / हि / ગુ switch. */
-export function LangSwitch({ className = '' }: { className?: string }) {
+/** Small EN / हि / ગુ switch. Use tone="sky" when it sits on the coloured band. */
+export function LangSwitch({ className = '', tone = 'light' }: { className?: string; tone?: 'light' | 'sky' }) {
   const { lang, setLang } = useLang();
+  const box = tone === 'sky' ? 'glass-dark' : 'border border-[#e4e0f3] bg-white';
   return (
-    <div className={`flex overflow-hidden rounded-lg border border-slate-200 text-xs ${className}`} role="group" aria-label="Language">
+    <div className={`flex gap-0.5 rounded-full p-0.5 text-xs font-bold ${box} ${className}`} role="group" aria-label="Language">
       {LANGS.map((l) => (
         <button key={l.code} title={l.name} aria-pressed={lang === l.code} onClick={() => setLang(l.code)}
-          className={`px-2 py-1 ${lang === l.code ? 'bg-brand-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+          className={`rounded-full px-2.5 py-1 transition ${lang === l.code
+            ? (tone === 'sky' ? 'bg-white text-ink shadow-sm' : 'bg-ink text-white')
+            : tone === 'sky' ? 'text-white/90 hover:bg-white/15' : 'text-muted hover:bg-brand-50'}`}>
           {l.label}
         </button>
       ))}

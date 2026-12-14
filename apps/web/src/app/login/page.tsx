@@ -7,6 +7,7 @@ import { api, setToken, type Role } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { ErrorNote, ROLE_LABEL } from '@/components/Shell';
 import { LangSwitch, useT } from '@/lib/i18n';
+import { Logo, Sky } from '@/components/Sky';
 
 type Step = 'mobile' | 'code' | 'pick' | 'create';
 
@@ -46,17 +47,19 @@ function Login() {
   };
 
   return (
-    <div className="grid min-h-screen place-items-center px-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center gap-2">
-          <LangSwitch className="order-last ml-auto self-start" />
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-brand-600 text-lg font-bold text-white">C</div>
-          <div>
-            <div className="font-semibold">{t('Clinic Assistant')}</div>
-            <div className="text-xs text-slate-500">{t('Bookings, prescriptions and WhatsApp in one place')}</div>
-          </div>
+    <div className="min-h-screen pb-10">
+      <Sky className="px-4 pt-4 pb-36 text-center text-white sm:pb-44">
+        <div className="mx-auto flex max-w-sm justify-end"><LangSwitch tone="sky" /></div>
+        <div className="mx-auto mt-8 flex max-w-sm flex-col items-center sm:mt-12">
+          <Logo size="lg" />
+          <h1 className="mt-5 text-3xl font-extrabold tracking-tight">
+            {t('Clinic Assistant').split(' ').map((w, i) => <span key={i} className="inline-block animate-blur-in" style={{ animationDelay: `${i * 0.12}s` }}>{w}&nbsp;</span>)}
+          </h1>
+          <p className="mt-2 text-sm text-white/90">{t('Bookings, prescriptions and WhatsApp in one place')}</p>
         </div>
-        <div className="card space-y-4">
+      </Sky>
+      <div className="relative mx-auto -mt-28 w-full max-w-sm px-4 sm:-mt-32">
+        <div className="card animate-rise space-y-4 p-5 sm:p-6">
           <ErrorNote error={error} />
           {step === 'mobile' && (
             <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(async () => {
@@ -65,8 +68,8 @@ function Login() {
               setStep('code');
             }); }}>
               <label className="label">{t('Mobile number')}</label>
-              <input className="input" inputMode="tel" placeholder="98765 43210" value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus />
-              <button className="btn-primary w-full" disabled={busy}>{t('Send OTP')}</button>
+              <input className="input py-3 text-base" inputMode="tel" placeholder="98765 43210" value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus />
+              <button className="btn-primary shine w-full py-3 text-base" disabled={busy}>{t('Send OTP')}</button>
             </form>
           )}
           {step === 'code' && (
@@ -80,10 +83,10 @@ function Login() {
               setStep('pick');
             }); }}>
               <label className="label">{t('Enter the 6-digit code sent to {mobile}', { mobile })}</label>
-              <input className="input tracking-[0.4em]" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
+              <input className="input py-3 text-center text-2xl font-extrabold tracking-[0.5em]" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
               {devCode && <p className="text-xs text-amber-700">{t('Dev mode: your code is')} <b>{devCode}</b></p>}
-              <button className="btn-primary w-full" disabled={busy || code.length !== 6}>{t('Verify')}</button>
-              <button type="button" className="btn w-full text-slate-500" onClick={() => setStep('mobile')}>{t('Change number')}</button>
+              <button className="btn-primary shine w-full py-3 text-base" disabled={busy || code.length !== 6}>{t('Verify')}</button>
+              <button type="button" className="btn w-full text-muted" onClick={() => setStep('mobile')}>{t('Change number')}</button>
             </form>
           )}
           {step === 'pick' && (
@@ -101,7 +104,7 @@ function Login() {
                 {t('My appointments and prescriptions')}
               </button>
               {isAdmin && <button className="btn-secondary w-full" onClick={() => router.push('/admin')}>{t('Platform admin')}</button>}
-              <button className="btn w-full text-slate-500" onClick={() => setStep('create')}>{t('Set up a new clinic')}</button>
+              <button className="btn w-full text-muted" onClick={() => setStep('create')}>{t('Set up a new clinic')}</button>
             </div>
           )}
           {step === 'create' && (
