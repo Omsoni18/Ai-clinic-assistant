@@ -144,16 +144,17 @@ export function InkHelix({
   return <canvas ref={ref} aria-hidden className={`pointer-events-none ${className}`} />;
 }
 
-/** The app's mark: a medical cross, drawn as a line icon so it takes the colour of its text. Fits every kind of clinic. */
+/** The app's mark: a chat bubble with a heartbeat line, drawn as a line icon so it takes the colour of its text. Fits every business type. */
 export function ClinicIcon({ className = 'h-5 w-5' }: { className?: string }) {
   return (
     <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M9 3.5h6v5.5h5.5v6H15v5.5H9V15H3.5V9H9z" />
+      <path d="M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5v-3.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5z" />
+      <path d="M6 11.5h3l1.5-3 3 6 1.5-3h3" />
     </svg>
   );
 }
 
-/** Medical cross in a thin green ring. */
+/** Chat-and-pulse mark in a thin green ring. */
 export function Logo({ size = 'md' }: { size?: 'md' | 'lg' }) {
   const box = size === 'lg' ? 'h-14 w-14' : 'h-9 w-9';
   return (
