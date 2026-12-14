@@ -281,7 +281,8 @@ export class BotService {
     if (state.choices) {
       await this.messaging.send(m.clinicId, m.waId, { kind: 'interactive', ...state.choices, listButton: 'Choose' });
     } else if (reply) {
-      await this.messaging.sendText(m.clinicId, m.waId, reply);
+      // WhatsApp bold is *one star*; models often write **two**.
+      await this.messaging.sendText(m.clinicId, m.waId, reply.replace(/\*\*(.+?)\*\*/g, '*$1*'));
     }
     if (state.handedOff) await this.handoff(m.clinicId, conversationId, state.handedOff);
     if (state.booked) {

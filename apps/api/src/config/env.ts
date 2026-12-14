@@ -31,6 +31,11 @@ export const env = {
   /** Google Gemini key for the AI features. Free from aistudio.google.com. Empty turns AI off. */
   get geminiApiKey() { return (process.env.GEMINI_API_KEY ?? '').trim(); },
   get geminiModel() { return process.env.GEMINI_MODEL || 'gemini-3.8-flash'; },
+  /** Tried once when the main model is busy or over its free limit. 'none' turns it off. */
+  get geminiFallbackModel() {
+    const v = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+    return v === 'none' ? '' : v;
+  },
   /** Speech-to-text for doctor dictation: 'gemini', 'none', or 'auto' (gemini when a key is set). */
   get sttProvider() {
     const v = (process.env.STT_PROVIDER ?? '').trim();

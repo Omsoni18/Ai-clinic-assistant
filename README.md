@@ -96,6 +96,7 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Sign-out after inactivity (default 240 minutes) and maximum session length (default 12 hours) |
 | `OTP_DEV_MODE` | Shows OTP in the response. Ignored when `NODE_ENV=production` |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Google Gemini key and model (default `gemini-3.8-flash`) |
+| `GEMINI_FALLBACK_MODEL` | Tried once when the main model is busy or over its free limit (default `gemini-3.5-flash-lite`; `none` turns it off) |
 | `REMINDERS_ENABLED` | Set to `false` to stop the reminder scheduler on this instance (on by default) |
 | `STT_PROVIDER` | `auto` (Gemini when a key is set), `gemini` or `none` |
 | `WHATSAPP_MODE` | `simulator` or `cloud` |
