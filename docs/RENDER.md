@@ -1,10 +1,11 @@
-# A free, always-on link (Render + Neon)
+# A free, always-on link (Render + Supabase)
 
 This puts the app on the internet for free, with a link like `https://clinic-app-xxxx.onrender.com`
-that works from any phone or computer. It uses two free services:
+that works from any phone or computer. It uses three free services:
 
-- **Neon** (neon.com) holds the database.
+- **Supabase** (supabase.com) holds the database. It stays on all the time.
 - **Render** (render.com) runs the app. The settings are in `render.yaml` and `deploy/render/`.
+- **cron-job.org** opens the app every 10 minutes so Render never puts it to sleep.
 
 It starts in **demo mode**: the demo clinic is loaded and sign-in codes are shown on screen, as in
 Codespaces. Anyone who has the link can sign in, so do not enter real patients yet.
@@ -13,21 +14,30 @@ Codespaces. Anyone who has the link can sign in, so do not enter real patients y
 
 | What | What happens |
 |---|---|
-| App sleeps after 15 minutes without visits | The next visit takes about a minute to load |
-| Uploaded files (x-rays, PDFs) | Lost when the app restarts or sleeps; free Render has no disk |
-| Database | 1 GB, never expires; pauses when idle and wakes in a second or two |
+| Render sleeps the app after 15 minutes without visits | The cron-job.org check every 10 minutes prevents it. Render's 750 free hours a month cover one app running all month |
+| Uploaded files (x-rays, PDFs) | Lost when the app restarts or is updated; free Render has no disk |
+| Database | 500 MB. Supabase pauses a free project after a week with no activity; the app uses it every minute, so this should not happen. If it does, click **Restore** in Supabase |
 
-To keep files and stop the sleeping, change `plan: free` to `plan: 0.5c-512mb` ($7 a month) and add a
-`disk` (see `docs/DEPLOY.md`).
+Why not Neon: its free plan gives 100 compute hours a month, and an app that is awake all the
+time uses the database every minute (appointment reminders), so the database would stop halfway
+through the month.
+
+To keep uploaded files, change `plan: free` to `plan: 0.5c-512mb` ($7 a month) and add a `disk`
+(see `docs/DEPLOY.md`).
 
 ## Steps
 
-### 1. Make the database (Neon)
+### 1. Make the database (Supabase)
 
-1. Go to neon.com and click **Sign up**. Choose **Continue with GitHub**.
-2. Create a project: any name, Postgres **16**, region **AWS Asia Pacific (Singapore)**.
-3. On the project dashboard click **Connect**. Turn **Connection pooling** off.
-4. Copy the connection string (it starts with `postgresql://` and ends with `sslmode=require`).
+1. Go to supabase.com and click **Start your project**. Choose **Continue with GitHub**.
+2. Click **New project**: any name, a database password (click **Generate a password** and copy it
+   somewhere safe), region **South Asia (Mumbai)**.
+3. When the project is ready, click **Connect** at the top.
+4. Under **Session pooler**, copy the connection string. It looks like
+   `postgresql://postgres.abcd:[YOUR-PASSWORD]@aws-0-ap-south-1.pooler.supabase.com:5432/postgres`.
+5. Replace `[YOUR-PASSWORD]` (including the brackets) with the password from step 2.
+
+Use the session pooler, not the "Direct connection": Render cannot reach Supabase's direct address.
 
 ### 2. Start the app (Render)
 
@@ -35,11 +45,25 @@ To keep files and stop the sleeping, change `plan: free` to `plan: 0.5c-512mb` (
 2. Click **New +**, then **Blueprint**.
 3. Click **Connect GitHub** (or **Configure account**), allow access to the `ai-clinic-assistant` repository, and pick it.
 4. Render reads `render.yaml` and asks for two values:
-   - `DATABASE_OWNER_URL`: paste the Neon connection string.
+   - `DATABASE_OWNER_URL`: paste the Supabase connection string.
    - `ANTHROPIC_API_KEY`: your key for the AI features, or leave it empty.
 5. Click **Apply** (or **Deploy Blueprint**). The first build takes about 10 minutes.
 6. Open **clinic-app**. The link is at the top of the page. Open it and sign in with
    `9000000002` (doctor) or `9000000003` (receptionist); the code is shown on screen.
+
+Already set up with another database? In Render open **clinic-app → Environment**, change
+`DATABASE_OWNER_URL` to the Supabase string and click **Save, rebuild, and deploy**. The demo clinic
+is loaded again in the new database.
+
+### 3. Keep it awake (cron-job.org)
+
+1. Go to cron-job.org and click **Sign up** (free).
+2. Click **Create cronjob**.
+3. Title: `Clinic app`. URL: your app link followed by `/api/health`, for example
+   `https://clinic-app-xxxx.onrender.com/api/health`.
+4. Schedule: **Every 10 minutes**. Click **Create**.
+
+Each check answers `{"ok":true}` when the app and the database are working.
 
 Each time a change is merged into `main`, Render rebuilds and updates the app by itself.
 
@@ -54,11 +78,13 @@ Each time a change is merged into `main`, Render rebuilds and updates the app by
 `deploy/render/Dockerfile` builds one image with the API and the web app. On start,
 `deploy/render/start.sh`:
 
-1. creates the restricted `clinic_app` database role (`deploy/render/prepare-db.cjs`), so row-level
-   security applies to the app, as in the Docker Compose setup;
+1. creates the restricted `clinic_app` database role (`deploy/render/prepare-db.cjs role`), so
+   row-level security applies to the app, as in the Docker Compose setup;
 2. runs the database migrations as the owner;
-3. loads the demo clinic when `DEMO_MODE=true` (only once);
-4. runs the API on port 4000 inside the container, and the web app on `$PORT`, which forwards
+3. on Supabase, removes the app's tables from Supabase's built-in web API roles (`anon`,
+   `authenticated`), so the data is reachable only through this app (`prepare-db.cjs lockdown`);
+4. loads the demo clinic when `DEMO_MODE=true` (only once);
+5. runs the API on port 4000 inside the container, and the web app on `$PORT`, which forwards
    `/api/*` to the API.
 
 The public address comes from Render's `RENDER_EXTERNAL_URL`. Secrets (`JWT_SECRET`,
