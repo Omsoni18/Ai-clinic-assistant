@@ -10,7 +10,7 @@ These need accounts or paperwork that only you can do. Without them, the app run
 |---|---|---|
 | **SMS provider with DLT registration** (for example MSG91 or Gupshup) | Staff and patients sign in with a code sent by SMS | **Nobody can sign in in production.** The code is only shown on screen in dev mode, and dev mode is switched off when `NODE_ENV=production`. Connecting a provider means filling in `OtpSender` in `apps/api/src/auth/auth.service.ts`. |
 | Meta WhatsApp Business account, number and approved templates | The WhatsApp receptionist, reminders, payment links | Only the in-app simulator works. See README, "Connecting real WhatsApp" and "Message templates". |
-| Anthropic API key | AI replies on WhatsApp and prescription drafting | The bot and AI drafting are off; everything else works. |
+| Google Gemini API key, on a paid (billing-enabled) Google project | AI replies on WhatsApp, prescription drafting and voice dictation. The free tier may use data to improve Google's models, so it is not for real patients. | The bot, AI drafting and voice dictation are off; everything else works. |
 | Each clinic's Razorpay keys | Online payment links | Desk payments (cash, card, UPI) still work. |
 | Your company's legal name, GSTIN and address | Tax invoices for clinic subscriptions | Subscription bills print as payment receipts. |
 | A domain name | HTTPS and webhooks | Meta and Razorpay cannot reach the server. |

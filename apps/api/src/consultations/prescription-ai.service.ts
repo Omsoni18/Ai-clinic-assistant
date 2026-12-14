@@ -1,7 +1,7 @@
 import { HttpException, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { z } from 'zod';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
-import { ClaudeService } from '../ai/claude.service';
+import { ThinkingLevel } from '@google/genai';
+import { blockReason, GeminiService, textOf } from '../ai/gemini.service';
 
 export const medicineSchema = z.object({
   name: z.string().describe('Medicine as the doctor said it, brand or generic'),
@@ -25,6 +25,8 @@ export const draftSchema = z.object({
   unclear: z.array(z.string()).describe('Words or instructions you could not make out with confidence'),
 });
 export type Draft = z.infer<typeof draftSchema>;
+/** JSON Schema Gemini fills in, generated from the same zod schema the answer is checked against. */
+const { $schema: _ignored, ...DRAFT_JSON_SCHEMA } = z.toJSONSchema(draftSchema) as Record<string, unknown>;
 export type DraftMedicine = z.infer<typeof medicineSchema>;
 
 const SYSTEM = `You are a medical scribe for a doctor in an Indian clinic. The doctor dictates a
@@ -46,7 +48,7 @@ Rules:
 export class PrescriptionAiService {
   private readonly log = new Logger(PrescriptionAiService.name);
 
-  constructor(private readonly claude: ClaudeService) {}
+  constructor(private readonly gemini: GeminiService) {}
 
   async structure(transcript: string, patient: { ageYears?: number | null; gender?: string | null }): Promise<Draft> {
     try {
@@ -59,25 +61,36 @@ export class PrescriptionAiService {
   }
 
   private async call(transcript: string, patient: { ageYears?: number | null; gender?: string | null }): Promise<Draft> {
-    const res = await this.claude.api.beta.messages.parse({
-      ...this.claude.common,
-      max_tokens: 8000,
-      output_config: { effort: 'low', format: betaZodOutputFormat(draftSchema) },
-      system: SYSTEM,
-      messages: [
+    const res = await this.gemini.generate({
+      contents: [
         {
           role: 'user',
-          content:
-            `Patient: ${patient.ageYears ?? 'unknown'} years, ${patient.gender ?? 'unknown gender'}\n\n` +
-            `<dictation>\n${transcript}\n</dictation>`,
+          parts: [{
+            text:
+              `Patient: ${patient.ageYears ?? 'unknown'} years, ${patient.gender ?? 'unknown gender'}\n\n` +
+              `<dictation>\n${transcript}\n</dictation>`,
+          }],
         },
       ],
+      config: {
+        systemInstruction: SYSTEM,
+        maxOutputTokens: 8000,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseJsonSchema: DRAFT_JSON_SCHEMA,
+      },
     });
-    if (res.stop_reason === 'refusal') {
-      this.log.warn(`Draft refused: ${res.stop_details?.category ?? 'unknown'}`);
+    const blocked = blockReason(res);
+    if (blocked) {
+      this.log.warn(`Draft refused: ${blocked}`);
       throw new UnprocessableEntityException('Could not draft this dictation. Please fill the prescription by hand.');
     }
-    if (!res.parsed_output) throw new UnprocessableEntityException('Could not read the draft. Please try again.');
-    return res.parsed_output;
+    let parsed: Draft;
+    try {
+      parsed = draftSchema.parse(JSON.parse(textOf(res)));
+    } catch {
+      throw new UnprocessableEntityException('Could not read the draft. Please try again.');
+    }
+    return parsed;
   }
 }

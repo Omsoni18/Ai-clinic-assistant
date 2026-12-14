@@ -1,7 +1,7 @@
 import { Global, Module } from '@nestjs/common';
-import { ClaudeService } from './claude.service';
+import { GeminiService } from './gemini.service';
 import { SttService } from './stt.service';
 
 @Global()
-@Module({ providers: [ClaudeService, SttService], exports: [ClaudeService, SttService] })
+@Module({ providers: [GeminiService, SttService], exports: [GeminiService, SttService] })
 export class AiModule {}

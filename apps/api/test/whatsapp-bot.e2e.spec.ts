@@ -1,10 +1,10 @@
 import type { INestApplication } from '@nestjs/common';
 import { createHmac } from 'crypto';
-import { bootApp, FakeClaude, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse } from './helpers';
+import { bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse } from './helpers';
 
 describe('WhatsApp AI receptionist', () => {
   let app: INestApplication;
-  let claude: FakeClaude;
+  let gemini: FakeGemini;
   let c: Awaited<ReturnType<typeof seedClinic>>;
   let token: string;
   const monday = nextMonday();
@@ -13,7 +13,7 @@ describe('WhatsApp AI receptionist', () => {
   beforeAll(async () => {
     await resetDb();
     c = await seedClinic();
-    ({ app, claude } = await bootApp());
+    ({ app, gemini } = await bootApp());
     token = (await login(app, c.users.receptionist.mobile)).token;
   });
   afterAll(async () => {
@@ -21,13 +21,13 @@ describe('WhatsApp AI receptionist', () => {
     await owner.$disconnect();
   });
   beforeEach(() => {
-    claude.createQueue = [];
-    claude.calls = [];
+    gemini.queue = [];
+    gemini.calls = [];
   });
 
   it('answers emergency words instantly, without the AI, and alerts the clinic', async () => {
     const res = await sim('9811100001', { text: 'Papa ko seene mein dard ho raha hai' });
-    expect(claude.calls).toHaveLength(0);
+    expect(gemini.calls).toHaveLength(0);
     expect(res.body.mode).toBe('HUMAN');
     expect(res.body.alert).toMatch(/^EMERGENCY/);
     expect(res.body.messages.at(-1).content).toContain('108');
@@ -36,13 +36,13 @@ describe('WhatsApp AI receptionist', () => {
   it('hands over to staff when the patient asks for a person', async () => {
     const res = await sim('9811100002', { text: 'Please call me, I want to talk to staff' });
     expect(res.body.mode).toBe('HUMAN');
-    expect(claude.calls).toHaveLength(0);
+    expect(gemini.calls).toHaveLength(0);
   });
 
   it('books a new patient end to end through tools', async () => {
     const from = '9811100003';
     // Turn 1: patient asks; bot checks slots and offers them as buttons
-    claude.createQueue.push(
+    gemini.queue.push(
       toolUse('get_slots', { doctor_id: c.doctor.id, date: monday }),
       toolUse('offer_choices', {
         text: 'Dr. Test Doctor ke free slots:',
@@ -55,66 +55,66 @@ describe('WhatsApp AI receptionist', () => {
     expect(offered.kind).toBe('interactive');
     expect(offered.payload.choices[0].title).toBe('10:00 AM');
     // The AI saw the doctor list and clinic details in its context
-    const firstCall = claude.calls[0].params;
-    expect(firstCall.system[1].text).toContain(c.doctor.id);
-    expect(firstCall.system[1].text).toContain('No patient is registered on this number yet');
+    const firstCall = gemini.calls[0].params;
+    expect(firstCall.config.systemInstruction.parts[1].text).toContain(c.doctor.id);
+    expect(firstCall.config.systemInstruction.parts[1].text).toContain('No patient is registered on this number yet');
 
     // Turn 2: taps the slot; bot registers and books
-    claude.createQueue.push(
+    gemini.queue.push(
       toolUse('register_patient', { name: 'Ravi Kumar', age_years: 40, gender: 'male' }),
     );
     // patient_id comes from the tool result; resolve it lazily
-    const realCreate = claude.api.beta.messages.create;
-    claude.api.beta.messages.create = async (params: any) => {
-      const last = params.messages.at(-1);
-      const result = Array.isArray(last.content) ? last.content.find((b: any) => b.type === 'tool_result') : null;
-      if (result && claude.createQueue.length === 0 && result.content.includes('patient_id')) {
-        const { patient_id } = JSON.parse(result.content);
-        claude.createQueue.push(
+    const realCreate = gemini.generate;
+    gemini.generate = async (params: any) => {
+      const last = params.contents.at(-1);
+      const result = last.parts.find((p: any) => p.functionResponse)?.functionResponse.response.output;
+      if (result?.patient_id && gemini.queue.length === 0) {
+        const { patient_id } = result;
+        gemini.queue.push(
           toolUse('book_appointment', { patient_id, doctor_id: c.doctor.id, starts_at: `${monday}T10:00:00+05:30` }),
           say('Booked! Token 1 with Dr. Test Doctor, 10:00 AM.'),
         );
       }
       return realCreate(params);
     };
-    const turn2 = claude.calls.length;
+    const turn2 = gemini.calls.length;
     res = await sim(from, { choice: { id: `slot:${monday}T10:00:00+05:30`, title: '10:00 AM' } });
-    claude.api.beta.messages.create = realCreate;
+    gemini.generate = realCreate;
     expect(res.body.messages.at(-1).content).toContain('Token 1');
 
     const rec = await http(app, token).get(`/appointments/queue?date=${monday}`).expect(200);
     expect(rec.body).toHaveLength(1);
     expect(rec.body[0]).toMatchObject({ source: 'WHATSAPP', token: 1, patient: { name: 'Ravi Kumar', mobile: '919811100003' } });
     // History sent to the model shows the tapped button
-    const sentHistory = JSON.stringify(claude.calls[turn2].params.messages);
+    const sentHistory = JSON.stringify(gemini.calls[turn2].params.contents);
     expect(sentHistory).toContain('Tapped \\"10:00 AM\\"');
   });
 
   it('will not book or cancel for a patient on another number', async () => {
-    claude.createQueue.push(
+    gemini.queue.push(
       toolUse('book_appointment', { patient_id: c.patients[0].id, doctor_id: c.doctor.id, starts_at: `${monday}T10:30:00+05:30` }),
       say('Sorry, I could not do that.'),
     );
     await sim('9811100004', { text: 'Book for Amit Joshi' });
-    const toolResult = claude.calls[1].params.messages.at(-1).content[0];
-    expect(toolResult.is_error).toBe(true);
-    expect(toolResult.content).toMatch(/not registered on this WhatsApp number/);
+    const toolResult = gemini.calls[1].params.contents.at(-1).parts[0].functionResponse.response;
+    expect(toolResult.output).toBeUndefined();
+    expect(toolResult.error).toMatch(/not registered on this WhatsApp number/);
   });
 
   it('hands over after two failed attempts', async () => {
     const from = '9811100005';
-    claude.createQueue.push(toolUse('cannot_help', { reason: 'unclear' }), say('Sorry, could you say that another way?'));
+    gemini.queue.push(toolUse('cannot_help', { reason: 'unclear' }), say('Sorry, could you say that another way?'));
     let res = await sim(from, { text: 'asdf qwer' });
     expect(res.body.mode).toBe('BOT');
-    claude.createQueue.push(toolUse('cannot_help', { reason: 'unclear again' }), say('Staff will reply.'));
+    gemini.queue.push(toolUse('cannot_help', { reason: 'unclear again' }), say('Staff will reply.'));
     res = await sim(from, { text: 'zxcv' });
     expect(res.body.mode).toBe('HUMAN');
     expect(res.body.alert).toMatch(/could not help twice/);
 
     // In staff mode, the AI stays quiet
-    claude.calls = [];
+    gemini.calls = [];
     await sim(from, { text: 'hello?' });
-    expect(claude.calls).toHaveLength(0);
+    expect(gemini.calls).toHaveLength(0);
   });
 
   it('falls back to staff if the AI errors', async () => {
@@ -125,9 +125,9 @@ describe('WhatsApp AI receptionist', () => {
 
   it('tells the AI how a non-clinic business talks to its customers', async () => {
     await owner.clinic.update({ where: { id: c.clinic.id }, data: { specialty: 'gym' } });
-    claude.createQueue.push(say('Namaste! How can I help?'));
+    gemini.queue.push(say('Namaste! How can I help?'));
     await sim('9811100009', { text: 'Hi, what are your timings?' });
-    const context = claude.calls[0].params.system[1].text as string;
+    const context = gemini.calls[0].params.config.systemInstruction.parts[1].text as string;
     expect(context).toContain('Gym or fitness studio');
     expect(context).toContain('patient means member');
     await owner.clinic.update({ where: { id: c.clinic.id }, data: { specialty: 'general' } });

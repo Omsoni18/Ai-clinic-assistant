@@ -7,8 +7,8 @@ if node -e "require('net').connect(3000,'127.0.0.1').on('connect',()=>process.ex
   exit 0
 fi
 
-if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-  echo "No ANTHROPIC_API_KEY secret found: AI drafting and the bot are off. Everything else works."
+if [ -z "${GEMINI_API_KEY:-}" ]; then
+  echo "No GEMINI_API_KEY secret found: AI drafting, voice dictation and the bot are off. Everything else works."
 fi
 echo "Starting the clinic app. When you see 'Ready', open the Ports tab and click the globe next to port 3000."
 echo "Demo login: 9000000002 (doctor) or 9000000003 (receptionist). The OTP is shown on screen."

@@ -9,8 +9,8 @@
     "4000": { "label": "API", "onAutoForward": "silent" }
   },
   "secrets": {
-    "ANTHROPIC_API_KEY": {
-      "description": "Optional. Your Claude API key, for AI prescription drafting and the WhatsApp bot. Leave it empty to try everything else."
+    "GEMINI_API_KEY": {
+      "description": "Optional. A free Google Gemini key from aistudio.google.com, for AI prescription drafting, voice dictation and the WhatsApp bot. Leave it empty to try everything else."
     }
   },
   "postCreateCommand": "bash .devcontainer/setup.sh",

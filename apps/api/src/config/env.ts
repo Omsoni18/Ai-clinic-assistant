@@ -28,8 +28,14 @@ export const env = {
   get webOrigin() { return process.env.WEB_ORIGIN ?? 'http://localhost:3000'; },
   get storageDir() { return process.env.STORAGE_DIR ?? './storage'; },
   get otpDevMode() { return process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production'; },
-  get claudeModel() { return process.env.CLAUDE_MODEL ?? 'claude-opus-5-5'; },
-  get sttProvider() { return process.env.STT_PROVIDER ?? 'none'; },
+  /** Google Gemini key for the AI features. Free from aistudio.google.com. Empty turns AI off. */
+  get geminiApiKey() { return (process.env.GEMINI_API_KEY ?? '').trim(); },
+  get geminiModel() { return process.env.GEMINI_MODEL || 'gemini-3.8-flash'; },
+  /** Speech-to-text for doctor dictation: 'gemini', 'none', or 'auto' (gemini when a key is set). */
+  get sttProvider() {
+    const v = (process.env.STT_PROVIDER ?? '').trim();
+    return !v || v === 'auto' ? (this.geminiApiKey ? 'gemini' : 'none') : v;
+  },
   get whatsappMode() { return (process.env.WHATSAPP_MODE ?? 'simulator') as 'simulator' | 'cloud'; },
   get whatsappAccessToken() { return process.env.WHATSAPP_ACCESS_TOKEN ?? ''; },
   get whatsappVerifyToken() { return process.env.WHATSAPP_VERIFY_TOKEN ?? ''; },

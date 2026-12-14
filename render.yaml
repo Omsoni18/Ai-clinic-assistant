@@ -21,8 +21,9 @@ services:
       # The database owner's connection string (Supabase: Connect → Session pooler).
       - key: DATABASE_OWNER_URL
         sync: false
-      # Optional. Leave empty to keep AI replies and prescription drafting off.
-      - key: ANTHROPIC_API_KEY
+      # Optional. A free Google Gemini key from aistudio.google.com. Leave empty to keep
+      # AI replies, prescription drafting and voice dictation off.
+      - key: GEMINI_API_KEY
         sync: false
       - key: APP_DB_PASSWORD
         generateValue: true
@@ -41,9 +42,10 @@ services:
       # Render's proxy sets X-Forwarded-For; the web app passes it on to the API.
       - key: WEB_TRUST_FORWARDED_FOR
         value: "true"
-      - key: CLAUDE_MODEL
-        value: claude-opus-5-5
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      # auto: voice dictation uses Gemini when GEMINI_API_KEY is set.
       - key: STT_PROVIDER
-        value: none
+        value: auto
       - key: TRIAL_DAYS
         value: "14"

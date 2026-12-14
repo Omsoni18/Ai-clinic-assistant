@@ -8,7 +8,7 @@ WhatsApp-first assistant for small Indian clinics: booking, a token queue, patie
 - **Clinic setup.** Clinic profile, branches, staff, doctors with registration details, fees and weekly timings, holidays.
 - **Calendar and queue.** Open slots from doctor timings minus holidays and bookings, desk and walk-in booking, per-doctor daily tokens, status flow (booked, checked in, in consultation, done, no-show, cancelled), reschedule.
 - **Patient records.** Search, family links, allergies and chronic conditions. What each role sees is limited (receptionists see contact details only), and every record read is written to the audit log.
-- **Prescriptions.** The doctor dictates (or types) the consultation, Claude structures it into a draft, drugs are matched against the drug list with warnings (allergy, unknown drug, missing dose, high frequency, long duration), the doctor edits and signs, and a PDF with NMC fields and a verification QR code is generated and sent to the patient on WhatsApp. If AI is unavailable the doctor can write the prescription by hand. The AI never adds or suggests anything the doctor didn't say.
+- **Prescriptions.** The doctor dictates (or types) the consultation, the AI (Google Gemini) structures it into a draft, drugs are matched against the drug list with warnings (allergy, unknown drug, missing dose, high frequency, long duration), the doctor edits and signs, and a PDF with NMC fields and a verification QR code is generated and sent to the patient on WhatsApp. If AI is unavailable the doctor can write the prescription by hand. The AI never adds or suggests anything the doctor didn't say.
 - **Other businesses.** At sign-up the owner picks the kind of business: a clinic (eleven kinds), or a gym, wellness centre, diagnostic lab, diet practice, CA or tax office, financial or insurance advisor, software or IT company, or other business. Non-clinics get their own words in English, Hindi and Gujarati (client or member instead of patient, consultant, trainer or advisor instead of doctor, business instead of clinic), start and finish appointments with one tap, and have no prescriptions, vitals, health history or medical registration fields. The AI receptionist is told the kind of business and its words.
 - **WhatsApp bot.** Patients book, cancel, reschedule, check their queue position and fetch their latest prescription. Emergency and self-harm phrases (English, Hindi, Gujarati) get an immediate safety reply with helpline numbers and are handed to staff. Staff can take over a chat from the inbox. A simulator page lets you try the bot without a WhatsApp account.
 
@@ -27,7 +27,7 @@ To get a permanent link without Codespaces, deploy it for free on Render and Sup
 
 ## Try it in your browser (GitHub Codespaces)
 
-No installs needed. On the repository page click **Code**, then the **Codespaces** tab, then **Create codespace on main**. If you want AI features, GitHub asks for an `ANTHROPIC_API_KEY` on the create page; you can leave it empty. The first start takes about 5 minutes while it installs everything and loads demo data. When the terminal says the app is starting, open the **Ports** tab and click the globe next to port **3000**.
+No installs needed. On the repository page click **Code**, then the **Codespaces** tab, then **Create codespace on main**. If you want AI features, GitHub asks for a `GEMINI_API_KEY` on the create page (free from aistudio.google.com); you can leave it empty. The first start takes about 5 minutes while it installs everything and loads demo data. When the terminal says the app is starting, open the **Ports** tab and click the globe next to port **3000**.
 
 The setup lives in `.devcontainer/`. The web app forwards `/api/*` to the API, so only port 3000 needs to be open in the browser.
 
@@ -61,9 +61,11 @@ To try the bot, open **WhatsApp simulator** in the menu and message the clinic a
 
 ### Turning on AI
 
-Prescription drafting and the bot use Claude. Either run `ant auth login` on your machine or set `ANTHROPIC_API_KEY` in `apps/api/.env`. The model is set by `CLAUDE_MODEL` (default `claude-opus-5-5`); server-side refusal fallbacks are enabled. Without credentials, everything else works and the doctor writes prescriptions by hand.
+Prescription drafting, voice dictation and the bot use Google Gemini. Get a free key at [aistudio.google.com](https://aistudio.google.com) (**Get API key**) and set `GEMINI_API_KEY` in `apps/api/.env`. The model is set by `GEMINI_MODEL` (default `gemini-3.8-flash`). Without a key, everything else works and the doctor types or writes prescriptions by hand.
 
-Speech-to-text is not wired to a provider yet (`STT_PROVIDER=none`), so the doctor types or pastes the dictation.
+**The free tier is for demos only.** Google may use what is sent on the free tier to improve its models, so do not use it with real patients. For a live clinic, turn on billing for the key's Google Cloud project (paid tier data is not used that way).
+
+The doctor's microphone button sends the recording to Gemini for a word-for-word transcript (`STT_PROVIDER=auto` uses Gemini whenever a key is set; `none` turns it off). WhatsApp voice notes are not transcribed yet; the bot asks the patient to type.
 
 ### Tests
 
@@ -72,7 +74,7 @@ createdb clinic_test   # once; tests use the clinic_test database
 cd apps/api && pnpm test
 ```
 
-The tests boot the real API against Postgres with a fake Claude client, and cover login, clinic isolation, booking conflicts, the consultation flow and the bot.
+The tests boot the real API against Postgres with a fake Gemini client, and cover login, clinic isolation, booking conflicts, the consultation flow and the bot.
 
 ## Clinic isolation
 
@@ -93,9 +95,9 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `STORAGE_DIR` | Where prescription PDFs are stored |
 | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Sign-out after inactivity (default 240 minutes) and maximum session length (default 12 hours) |
 | `OTP_DEV_MODE` | Shows OTP in the response. Ignored when `NODE_ENV=production` |
-| `ANTHROPIC_API_KEY`, `CLAUDE_MODEL` | Claude access and model |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Google Gemini key and model (default `gemini-3.8-flash`) |
 | `REMINDERS_ENABLED` | Set to `false` to stop the reminder scheduler on this instance (on by default) |
-| `STT_PROVIDER` | `none` for now |
+| `STT_PROVIDER` | `auto` (Gemini when a key is set), `gemini` or `none` |
 | `WHATSAPP_MODE` | `simulator` or `cloud` |
 | `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_GRAPH_VERSION` | WhatsApp Cloud API |
 | `DATA_ENCRYPTION_KEY` | 64 hex characters (32 bytes). Encrypts each clinic's payment gateway secrets with AES-256-GCM. Back it up: without it saved keys cannot be read. Codespaces setup generates one |

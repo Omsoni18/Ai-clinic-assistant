@@ -1,13 +1,13 @@
 import type { INestApplication } from '@nestjs/common';
 import { WaitlistService } from '../src/waitlist/waitlist.service';
 import { istDateTime } from '../src/common/time';
-import { bootApp, type FakeClaude, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse } from './helpers';
+import { bootApp, type FakeGemini, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse } from './helpers';
 
 const MINUTE = 60_000;
 
 describe('waitlist for full days', () => {
   let app: INestApplication;
-  let claude: FakeClaude;
+  let gemini: FakeGemini;
   let c: Awaited<ReturnType<typeof seedClinic>>;
   let waitlist: WaitlistService;
   let rec: string;
@@ -43,7 +43,7 @@ describe('waitlist for full days', () => {
   beforeAll(async () => {
     await resetDb();
     c = await seedClinic('Wait Dental', '95000');
-    ({ app, claude } = await bootApp());
+    ({ app, gemini } = await bootApp());
     waitlist = app.get(WaitlistService);
     rec = (await login(app, c.users.receptionist.mobile)).token;
     nurse = (await login(app, c.users.nurse.mobile)).token;
@@ -197,29 +197,29 @@ describe('waitlist for full days', () => {
 
   it('lets the WhatsApp assistant add a patient only when the day is full', async () => {
     await book(filler[0].id, '10:00');
-    claude.createQueue.push(
+    gemini.queue.push(
       toolUse('join_waitlist', { patient_id: c.patients[0].id, doctor_id: c.doctor.id, date: monday }),
       say('That day still has times.'),
     );
     await sim(c.patients[0].mobile, { text: 'Monday waitlist please' });
-    const firstResult = claude.calls.at(-1)!.params.messages.at(-1).content[0].content;
-    expect(JSON.parse(firstResult)).toMatchObject({ added: false });
+    const firstResult = gemini.calls.at(-1)!.params.contents.at(-1).parts[0].functionResponse.response.output;
+    expect(firstResult).toMatchObject({ added: false });
 
     await book(filler[1].id, '10:30');
     await book(filler[2].id, '11:00');
     await book(filler[3].id, '11:30');
-    claude.createQueue.push(
+    gemini.queue.push(
       toolUse('join_waitlist', { patient_id: c.patients[0].id, doctor_id: c.doctor.id, date: monday }),
       say('You are on the waitlist.'),
     );
     await sim(c.patients[0].mobile, { text: 'Monday waitlist please' });
-    const result = JSON.parse(claude.calls.at(-1)!.params.messages.at(-1).content[0].content);
+    const result = gemini.calls.at(-1)!.params.contents.at(-1).parts[0].functionResponse.response.output;
     expect(result).toMatchObject({ added: true });
     const list = await http(app, rec).get(`/waitlist?date=${monday}`).expect(200);
     expect(list.body[0]).toMatchObject({ source: 'WHATSAPP', status: 'WAITING' });
     // The next message's context tells the assistant about it.
-    claude.createQueue.push(say('ok'));
+    gemini.queue.push(say('ok'));
     await sim(c.patients[0].mobile, { text: 'status?' });
-    expect(claude.calls.at(-1)!.params.system[1].text).toMatch(/On the waitlist \(not booked\): Amit Joshi/);
+    expect(gemini.calls.at(-1)!.params.config.systemInstruction.parts[1].text).toMatch(/On the waitlist \(not booked\): Amit Joshi/);
   });
 });
