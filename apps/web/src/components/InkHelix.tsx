@@ -144,21 +144,21 @@ export function InkHelix({
   return <canvas ref={ref} aria-hidden className={`pointer-events-none ${className}`} />;
 }
 
-/** The clinic's tooth mark, drawn as a line icon so it takes the colour of its text. */
-export function ToothIcon({ className = 'h-5 w-5' }: { className?: string }) {
+/** The app's mark: a medical cross, drawn as a line icon so it takes the colour of its text. Fits every kind of clinic. */
+export function ClinicIcon({ className = 'h-5 w-5' }: { className?: string }) {
   return (
     <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M7 3c-2.5 0-4 2-4 4.5 0 3 1.5 4.5 2 7 .5 3 1 6.5 2.5 6.5S9 17 10 15.5c.5-.8 1.5-.8 2 0 1 1.5 1.5 5.5 3 5.5s2-3.5 2.5-6.5c.5-2.5 2-4 2-7C21 5 19.5 3 17 3c-2 0-3 1-5 1S9 3 7 3z" />
+      <path d="M9 3.5h6v5.5h5.5v6H15v5.5H9V15H3.5V9H9z" />
     </svg>
   );
 }
 
-/** Tooth in a thin green ring. */
+/** Medical cross in a thin green ring. */
 export function Logo({ size = 'md' }: { size?: 'md' | 'lg' }) {
   const box = size === 'lg' ? 'h-14 w-14' : 'h-9 w-9';
   return (
     <div className={`grid shrink-0 place-items-center rounded-full border border-brand-500/50 bg-black/40 text-brand-500 shadow-[0_0_20px_-6px_rgb(62_240_143_/_0.8)] backdrop-blur ${box}`}>
-      <ToothIcon className={size === 'lg' ? 'h-7 w-7' : 'h-[18px] w-[18px]'} />
+      <ClinicIcon className={size === 'lg' ? 'h-7 w-7' : 'h-[18px] w-[18px]'} />
     </div>
   );
 }

@@ -43,6 +43,18 @@ describe('auth, roles and clinic isolation', () => {
     expect(res.body.role).toBe('OWNER');
     const clinic = await http(app, res.body.token).get('/clinic').expect(200);
     expect(clinic.body.name).toBe('New Smile');
+    expect(clinic.body.specialty).toBe('general');
+  });
+
+  it('lets a clinic of any kind sign up and change its kind later', async () => {
+    const { token } = await login(app, '9123456799');
+    await http(app, token).post('/auth/clinics').send({ clinicName: 'Bad Kind', ownerName: 'Dr. X', specialty: 'astrology' }).expect(400);
+    const res = await http(app, token).post('/auth/clinics').send({ clinicName: 'Little Steps', ownerName: 'Dr. Kid', specialty: 'paediatrics' }).expect(201);
+    expect(res.body.clinic.specialty).toBe('paediatrics');
+    const owner = http(app, res.body.token);
+    await owner.patch('/clinic').send({ specialty: 'dermatology' }).expect(200);
+    expect((await http(app, res.body.token).get('/clinic').expect(200)).body.specialty).toBe('dermatology');
+    await http(app, res.body.token).patch('/clinic').send({ specialty: 'astrology' }).expect(400);
   });
 
   it('never shows one clinic’s patient to another clinic', async () => {

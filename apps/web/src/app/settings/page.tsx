@@ -6,6 +6,7 @@ import { api, dateLabel, rupees } from '@/lib/api';
 import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
 import { inr, toPaise } from '@/lib/billing';
+import { SPECIALTIES, specialtyOf } from '@/lib/specialties';
 
 const DAYS = [tk('Sun'), tk('Mon'), tk('Tue'), tk('Wed'), tk('Thu'), tk('Fri'), tk('Sat')];
 const ROLES = ['DOCTOR', 'RECEPTIONIST', 'NURSE', 'ACCOUNTANT', 'OWNER'];
@@ -14,6 +15,8 @@ export default function SettingsPage() {
   const t = useT();
   const [error, setError] = useState<string | null>(null);
   const wrap = (fn: () => Promise<unknown>) => async () => { setError(null); try { await fn(); } catch (e) { setError((e as Error).message); } };
+  // The clinic's type sets sensible defaults below (doctor specialty, council, package examples).
+  const [specialty, setSpecialty] = useState<string | null>(null);
   return (
     <Shell>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -22,13 +25,13 @@ export default function SettingsPage() {
       </div>
       <ErrorNote error={error} />
       <div className="mt-3 grid gap-4 lg:grid-cols-2">
-        <ClinicProfile wrap={wrap} />
+        <ClinicProfile wrap={wrap} onSpecialty={setSpecialty} />
         <Staff wrap={wrap} />
-        <div className="lg:col-span-2"><Doctors wrap={wrap} /></div>
+        <div className="lg:col-span-2"><Doctors wrap={wrap} specialty={specialty} /></div>
         <Holidays wrap={wrap} />
         <ReminderSettings wrap={wrap} />
         <PaymentSettings wrap={wrap} />
-        <div className="lg:col-span-2"><Packages wrap={wrap} /></div>
+        <div className="lg:col-span-2"><Packages wrap={wrap} specialty={specialty} /></div>
       </div>
     </Shell>
   );
@@ -36,11 +39,16 @@ export default function SettingsPage() {
 
 type Wrap = (fn: () => Promise<unknown>) => () => Promise<void>;
 
-function ClinicProfile({ wrap }: { wrap: Wrap }) {
+function ClinicProfile({ wrap, onSpecialty }: { wrap: Wrap; onSpecialty: (s: string) => void }) {
   const t = useT();
   const [c, setC] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
-  useEffect(() => { api('/clinic').then((d) => setC(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' ? v : ''])))); }, []);
+  useEffect(() => {
+    api('/clinic').then((d) => {
+      setC(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' ? v : ''])));
+      onSpecialty(d.specialty);
+    });
+  }, [onSpecialty]);
   const fields: [string, string, string?][] = [
     ['name', tk('Clinic name')], ['address', tk('Address')], ['city', tk('City')], ['phone', tk('Phone')], ['mapUrl', tk('Google Maps link')], ['gstin', tk('GSTIN (optional)')],
     ['whatsappNumber', tk('WhatsApp number'), tk('Number patients message, with country code')],
@@ -50,6 +58,10 @@ function ClinicProfile({ wrap }: { wrap: Wrap }) {
     <section className="card space-y-3">
       <h2 className="h2">{t('Clinic profile')}</h2>
       <div className="grid grid-cols-2 gap-2">
+        <div className="col-span-2"><label className="label" htmlFor="clinic-type">{t('Type of clinic')}</label>
+          <select id="clinic-type" className="input" value={c.specialty ?? 'general'} onChange={(e) => { setC({ ...c, specialty: e.target.value }); setSaved(false); }}>
+            {SPECIALTIES.map((s) => <option key={s.code} value={s.code}>{t(s.label)}</option>)}
+          </select></div>
         {fields.map(([k, label, hint]) => (
           <div key={k} className={k === 'address' ? 'col-span-2' : ''}><label className="label">{t(label)}</label>
             <input className="input" value={c[k] ?? ''} onChange={(e) => { setC({ ...c, [k]: e.target.value }); setSaved(false); }} />
@@ -59,8 +71,9 @@ function ClinicProfile({ wrap }: { wrap: Wrap }) {
       <div><label className="label">{t('Answers for the AI receptionist (parking, payments, common questions)')}</label>
         <textarea className="input" rows={4} value={c.faq ?? ''} onChange={(e) => { setC({ ...c, faq: e.target.value }); setSaved(false); }} /></div>
       <button className="btn-primary" onClick={wrap(async () => {
-        const body = Object.fromEntries(fields.map(([k]) => [k, c[k]]).concat([['faq', c.faq]]).filter(([, v]) => v));
+        const body = Object.fromEntries(fields.map(([k]) => [k, c[k]]).concat([['faq', c.faq], ['specialty', c.specialty]]).filter(([, v]) => v));
         await api('/clinic', { method: 'PATCH', json: body });
+        if (c.specialty) onSpecialty(c.specialty);
         setSaved(true);
       })}>{saved ? t('Saved ✓') : t('Save')}</button>
     </section>
@@ -102,11 +115,16 @@ function Staff({ wrap }: { wrap: Wrap }) {
   );
 }
 
-function Doctors({ wrap }: { wrap: Wrap }) {
+function Doctors({ wrap, specialty }: { wrap: Wrap; specialty: string | null }) {
   const t = useT();
   const [rows, setRows] = useState<any[]>([]);
-  const empty = { name: '', qualification: '', registrationNumber: '', registrationCouncil: 'Gujarat State Dental Council', specialty: 'Dentist', fee: '500', slotMinutes: '15', mobile: '' };
+  const kind = specialtyOf(specialty);
+  const empty = { name: '', qualification: '', registrationNumber: '', registrationCouncil: kind.council, specialty: kind.doctor, fee: '500', slotMinutes: '15', mobile: '' };
   const [f, setF] = useState(empty);
+  // Once the clinic's type is known (or changed), pre-fill the doctor's specialty and council.
+  useEffect(() => {
+    if (specialty) setF((cur) => ({ ...cur, specialty: specialtyOf(specialty).doctor, registrationCouncil: specialtyOf(specialty).council }));
+  }, [specialty]);
   const [editing, setEditing] = useState<string | null>(null);
   const load = useCallback(() => api('/doctors').then(setRows), []);
   useEffect(() => { load(); }, [load]);
@@ -295,7 +313,7 @@ interface Pkg { id: string; name: string; sittings: number; pricePaise: number; 
 const blankPkg = { name: '', sittings: '3', price: '', gstRate: '0' };
 
 /** Fixed-price treatments over several sittings. Prices here are what the bill will show. */
-function Packages({ wrap }: { wrap: Wrap }) {
+function Packages({ wrap, specialty }: { wrap: Wrap; specialty: string | null }) {
   const t = useT();
   const [rows, setRows] = useState<Pkg[]>([]);
   const [f, setF] = useState(blankPkg);
@@ -305,7 +323,7 @@ function Packages({ wrap }: { wrap: Wrap }) {
   return (
     <section className="card space-y-3">
       <h2 className="h2">{t('Treatment packages')}</h2>
-      <p className="text-sm text-slate-600">{t('For treatments done over several sittings, such as a root canal or aligners. The patient gets one bill and staff tick off each sitting.')}</p>
+      <p className="text-sm text-slate-600">{t('For treatments done over several sittings or sessions, such as a course of physiotherapy, laser sessions or a root canal. The patient gets one bill and staff tick off each sitting.')}</p>
       <ul className="divide-y divide-slate-100 text-sm">
         {rows.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
@@ -324,7 +342,7 @@ function Packages({ wrap }: { wrap: Wrap }) {
         setF(blankPkg);
         await load();
       })(); }}>
-        <div><label className="label" htmlFor="pkg-name">{t('Name')}</label><input id="pkg-name" className="input" placeholder={t('Root canal, molar')} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+        <div><label className="label" htmlFor="pkg-name">{t('Name')}</label><input id="pkg-name" className="input" placeholder={t(specialtyOf(specialty).packageExample)} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
         <div><label className="label" htmlFor="pkg-sit">{t('Sittings')}</label><input id="pkg-sit" type="number" min={2} max={100} className="input" value={f.sittings} onChange={(e) => setF({ ...f, sittings: e.target.value })} /></div>
         <div><label className="label" htmlFor="pkg-price">{t('Price (₹)')}</label><input id="pkg-price" inputMode="decimal" className="input" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></div>
         <div><label className="label" htmlFor="pkg-gst">GST</label>

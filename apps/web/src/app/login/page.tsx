@@ -8,6 +8,7 @@ import { useSession } from '@/lib/session';
 import { ErrorNote, ROLE_LABEL } from '@/components/Shell';
 import { LangSwitch, useT } from '@/lib/i18n';
 import { InkHelix, Logo } from '@/components/InkHelix';
+import { SPECIALTIES } from '@/lib/specialties';
 
 type Step = 'mobile' | 'code' | 'pick' | 'create';
 
@@ -22,7 +23,7 @@ function Login() {
   const [devCode, setDevCode] = useState<string | null>(null);
   const [clinics, setClinics] = useState<{ id: string; name: string; role: Role; suspended?: boolean }[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [form, setForm] = useState({ clinicName: '', ownerName: '', city: 'Vadodara' });
+  const [form, setForm] = useState({ clinicName: '', ownerName: '', city: 'Vadodara', specialty: 'general' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -121,6 +122,10 @@ function Login() {
               <p className="text-sm text-slate-600">{t('Set up your clinic. You can add doctors, staff and timings next.')}</p>
               <div><label className="label">{t('Your name')}</label><input className="input" value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} /></div>
               <div><label className="label">{t('Clinic name')}</label><input className="input" value={form.clinicName} onChange={(e) => setForm({ ...form, clinicName: e.target.value })} /></div>
+              <div><label className="label">{t('Type of clinic')}</label>
+                <select className="input" value={form.specialty} onChange={(e) => setForm({ ...form, specialty: e.target.value })}>
+                  {SPECIALTIES.map((s) => <option key={s.code} value={s.code}>{t(s.label)}</option>)}
+                </select></div>
               <div><label className="label">{t('City')}</label><input className="input" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></div>
               <button className="btn-primary w-full" disabled={busy}>{t('Create clinic')}</button>
             </form>

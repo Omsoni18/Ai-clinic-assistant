@@ -8,6 +8,7 @@ import { settingsOf } from '../reminders/reminders.service';
 import { Role } from '../../generated/prisma/enums';
 import { dbDate, minutes } from '../common/time';
 import { SubscriptionsService } from '../plans/subscriptions.service';
+import { specialtySchema } from './specialties';
 
 const clinicPatch = z.object({
   name: z.string().min(2),
@@ -16,6 +17,7 @@ const clinicPatch = z.object({
   phone: z.string(),
   mapUrl: z.url(),
   gstin: z.string().regex(/^[0-9A-Z]{15}$/, 'GSTIN has 15 characters'),
+  specialty: specialtySchema,
   faq: z.string().max(4000),
   whatsappNumber: z.string(),
   whatsappPhoneNumberId: z.string(),

@@ -110,6 +110,8 @@ model Clinic {
   phone                    String?
   mapUrl                   String?               @map("map_url")
   gstin                    String?
+  /// Kind of clinic: general, multispeciality, dental, ... (see src/clinics/specialties.ts)
+  specialty                String                @default("general")
   /// starter | clinic | pro (see src/plans/plans.ts)
   plan                     String                @default("starter")
   billingCycle             BillingCycle          @default(MONTHLY) @map("billing_cycle")
