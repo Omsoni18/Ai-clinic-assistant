@@ -19,7 +19,7 @@ export function Thread({ messages, onChoice, patientSide = false }: { messages: 
         const mine = patientSide ? m.direction === 'IN' : m.direction === 'OUT';
         return (
           <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-sm ${mine ? 'rounded-br-sm bg-[#005c4b]' : 'rounded-bl-sm bg-[#202c33]'}`}>
+            <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-sm ${mine ? 'rounded-br-sm bg-[#d9fdd3]' : 'rounded-bl-sm bg-white'}`}>
               {m.direction === 'OUT' && !patientSide && <div className="mb-0.5 text-[10px] font-semibold uppercase text-slate-400">{t(WHO[m.author])}</div>}
               {m.kind === 'document' ? (
                 <a href={m.payload?.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-lg bg-slate-100 px-2 py-2 text-slate-700 hover:bg-slate-200">
@@ -31,7 +31,7 @@ export function Thread({ messages, onChoice, patientSide = false }: { messages: 
                 <div className="mt-2 flex flex-col gap-1 border-t border-slate-200 pt-2">
                   {m.payload.choices.map((c: { id: string; title: string; description?: string }) => (
                     <button key={c.id} disabled={!onChoice} onClick={() => onChoice?.(c)}
-                      className="rounded-lg bg-white/[0.06] px-2 py-1.5 text-center text-sm font-medium text-sky-700 enabled:hover:bg-white/10 disabled:cursor-default">
+                      className="rounded-lg bg-ink/[0.06] px-2 py-1.5 text-center text-sm font-medium text-sky-700 enabled:hover:bg-ink/10 disabled:cursor-default">
                       {c.title}{c.description ? <span className="block text-xs font-normal text-slate-500">{c.description}</span> : null}
                     </button>
                   ))}

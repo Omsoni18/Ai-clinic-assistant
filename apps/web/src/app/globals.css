@@ -1,101 +1,101 @@
 @import "tailwindcss";
 
 /*
- * Look: "ink helix". Near-black screens with a glowing green double helix that sheds ink into the
- * background, elegant serif headings, green as the one action colour, and cards that ride up over
- * each other. Motion is switched off for anyone who asks their device for reduced motion.
+ * Look: "periodical". Warm paper screens, black ink, one typeface (Inter) used like a magazine:
+ * huge tight headings, small uppercase labels, hairline rules and black outlined frames.
+ * Yellow is the one highlight colour, lime is a rare second one. Corners are nearly square
+ * (2-3px) except pills. Behind the page a faint dot-matrix field breathes and drifts with the
+ * pointer. Motion is switched off for anyone who asks their device for reduced motion.
  *
- * The app's pages use Tailwind's standard colour names (slate, emerald, amber, red ...). Instead of
- * rewriting every page, those names are re-pointed below at dark-screen versions: light shades
- * (50-200) become dark tints for backgrounds and dark shades (600-900) become bright text colours.
+ * The app's pages use Tailwind's standard colour names (slate, brand, emerald ...). Those names are
+ * pointed below at this palette, so every page picks up the look without being rewritten.
+ * `void` is the paper and `ink` is the black: text on a black button is `text-void`.
  */
 @theme inline {
-  --color-brand-50: #0e1a13;
-  --color-brand-100: #123020;
-  --color-brand-200: #1d4a31;
-  --color-brand-500: #3ef08f;
-  --color-brand-600: #3ef08f;
-  --color-brand-700: #6ff5aa;
-  --color-lime-ink: #e8ff6b;
-  --color-ink: #eef3ef;
-  --color-muted: #8c968f;
-  --color-void: #060606;
-  --color-surface: #0f1311;
-  --color-surface-2: #151a17;
+  --color-pop: #f6c343;          /* primary: yellow */
+  --color-pop-soft: #fbe8b0;
+  --color-lime: #b1fc47;         /* tertiary: lime */
+  --color-steel: #374151;        /* secondary: slate */
+
+  --color-brand-50: #fbf3da;
+  --color-brand-100: #f8e7b0;
+  --color-brand-200: #e9cf7f;
+  --color-brand-500: #0a0a0a;
+  --color-brand-600: #0a0a0a;
+  --color-brand-700: #6b5210;
+  --color-lime-ink: #f6c343;
+  --color-ink: #0a0a0a;
+  --color-muted: #66635c;
+  --color-void: #ebe9e4;
+  --color-surface: #f3f1ec;
+  --color-surface-2: #e2dfd8;
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Gujarati", sans-serif;
-  --font-serif: var(--font-serif-display), Georgia, "Noto Serif Devanagari", "Noto Serif Gujarati", serif;
+  --font-serif: var(--font-inter), ui-sans-serif, system-ui, "Noto Sans Devanagari", "Noto Sans Gujarati", sans-serif;
 
-  --color-slate-50: #0f1311;
-  --color-slate-100: #171c19;
-  --color-slate-200: #242b27;
-  --color-slate-300: #343d38;
-  --color-slate-400: #6b756f;
-  --color-slate-500: #8c968f;
-  --color-slate-600: #a9b3ac;
-  --color-slate-700: #c6cec8;
-  --color-slate-800: #dfe6e1;
-  --color-slate-900: #eef3ef;
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
+  --radius-2xl: 3px;
+  --radius-3xl: 4px;
 
-  --color-emerald-50: #0d1f15;
-  --color-emerald-100: #12301f;
-  --color-emerald-200: #1d4a31;
-  --color-emerald-500: #3ef08f;
-  --color-emerald-700: #6ff5aa;
-  --color-emerald-800: #9af7c3;
+  /* warm greys instead of Tailwind's blue-grey slate */
+  --color-slate-50: #f3f1ec;
+  --color-slate-100: #e6e3dc;
+  --color-slate-200: #d6d2c9;
+  --color-slate-300: #bdb8ae;
+  --color-slate-400: #8f8a80;
+  --color-slate-500: #6e6a62;
+  --color-slate-600: #4b4842;
+  --color-slate-700: #374151;
+  --color-slate-800: #1f1f1d;
+  --color-slate-900: #0a0a0a;
 
-  --color-amber-50: #1f1a08;
-  --color-amber-100: #2c240b;
-  --color-amber-200: #4a3c10;
-  --color-amber-700: #f5d04a;
-  --color-amber-800: #f8dc78;
-  --color-amber-900: #fbe9a8;
+  --color-emerald-50: #eefbd9;
+  --color-emerald-100: #e0f8bb;
+  --color-emerald-200: #b6dc7c;
+  --color-emerald-500: #4f8a10;
+  --color-emerald-700: #3a6a08;
+  --color-emerald-800: #2c5106;
 
-  --color-red-50: #260e0f;
-  --color-red-200: #5a1e21;
-  --color-red-600: #ff6b6b;
-  --color-red-700: #ff8a8a;
-  --color-red-800: #ffabab;
-  --color-red-900: #ffcccc;
-  --color-rose-50: #260e12;
-  --color-rose-200: #5a1e29;
-  --color-rose-700: #ff8fa6;
-
-  --color-sky-50: #0c1a24;
-  --color-sky-700: #7cc8ff;
-  --color-pink-100: #33122a;
-  --color-pink-700: #ff9ccc;
-  --color-violet-100: #1d1b3a;
-  --color-violet-700: #b5bcff;
+  --color-amber-50: #fbf3da;
+  --color-amber-100: #f8e7b0;
+  --color-amber-200: #e9cf7f;
+  --color-amber-700: #7a5a00;
+  --color-amber-800: #5e4500;
+  --color-amber-900: #443200;
 }
 
-html { color-scheme: dark; }
+html { color-scheme: light; }
 body {
   @apply bg-void text-ink antialiased;
 }
-::selection { background: #3ef08f; color: #060606; }
+::selection { background: #f6c343; color: #0a0a0a; }
 
 /* ---------- motion ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@keyframes ride { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }
+@keyframes ride { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 @keyframes blur-in { from { opacity: 0; filter: blur(8px); } to { opacity: 1; filter: none; } }
-@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
-@keyframes ping-soft { 0% { box-shadow: 0 0 0 0 rgb(62 240 143 / 0.55); } 80%, 100% { box-shadow: 0 0 0 8px rgb(62 240 143 / 0); } }
-@keyframes ping-lime { 0% { box-shadow: 0 0 0 0 rgb(232 255 107 / 0.55); } 80%, 100% { box-shadow: 0 0 0 7px rgb(232 255 107 / 0); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes ping-soft { 0% { box-shadow: 0 0 0 0 rgb(10 10 10 / 0.45); } 80%, 100% { box-shadow: 0 0 0 7px rgb(10 10 10 / 0); } }
+@keyframes ping-lime { 0% { box-shadow: 0 0 0 0 rgb(246 195 67 / 0.9); } 80%, 100% { box-shadow: 0 0 0 7px rgb(246 195 67 / 0); } }
 @keyframes nudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(3px); } }
 @keyframes grow { from { transform: scaleX(0); } }
 @keyframes ring-fill { from { stroke-dashoffset: var(--ring-len); } }
+@keyframes marquee { to { transform: translateX(-50%); } }
 
-@utility animate-rise { animation: rise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@utility animate-rise { animation: rise 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @utility animate-ride { animation: ride 0.8s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
-@utility animate-blur-in { animation: blur-in 0.8s ease both; }
+@utility animate-blur-in { animation: blur-in 1s ease both; }
 @utility animate-float { animation: float 6s ease-in-out infinite; }
 @utility animate-ping-soft { animation: ping-soft 1.6s infinite; }
 @utility animate-ping-lime { animation: ping-lime 1.4s infinite; }
 @utility animate-nudge { animation: nudge 2.2s ease-in-out infinite; }
-@utility animate-grow { transform-origin: left; animation: grow 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) 0.4s both; }
-@utility animate-ring { animation: ring-fill 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s both; }
-/* Kept for pages that still use it: a soft green glow behind the most important button. */
-@utility shine { box-shadow: 0 10px 30px -10px rgb(62 240 143 / 0.7); }
+@utility animate-grow { transform-origin: left; animation: grow 1.2s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s both; }
+@utility animate-ring { animation: ring-fill 1.2s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s both; }
+/* Kept for pages that still use it: a yellow offset block behind the most important button. */
+@utility shine { box-shadow: 3px 3px 0 0 #f6c343; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -103,75 +103,127 @@ body {
 
 /* ---------- building blocks used across the app ---------- */
 @utility font-display {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-weight: 400;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.045em;
 }
 
+/* Black, heavy, uppercase: the masthead style. */
+@utility font-heavy {
+  font-family: var(--font-sans);
+  font-weight: 900;
+  letter-spacing: -0.05em;
+  text-transform: uppercase;
+}
+
+/*
+ * A dot-matrix shadow behind big type, like a print halftone. Put the same text in data-text:
+ * <h1 class="halftone" data-text="Hello">Hello</h1>
+ */
+@utility halftone {
+  position: relative;
+  isolation: isolate;
+  &::after {
+    content: attr(data-text);
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    transform: translate(0.07em, 0.06em);
+    color: transparent;
+    background: radial-gradient(circle, rgb(10 10 10 / 0.55) 0.9px, transparent 1.3px) 0 0 / 4px 4px;
+    -webkit-background-clip: text;
+    background-clip: text;
+    pointer-events: none;
+  }
+}
+
+/* Outlined panel: the main surface. */
 @utility glass {
-  @apply border border-white/10 bg-[#0c100e]/70 shadow-[0_20px_40px_-20px_rgb(0_0_0_/_0.9)] backdrop-blur-xl;
+  @apply border-[0.8px] border-ink bg-surface/80 backdrop-blur-[2px];
 }
 
+/* Quieter panel, no hard outline. */
 @utility glass-dark {
-  @apply border border-white/12 bg-black/40 backdrop-blur-md;
+  @apply border border-ink/15 bg-surface/70;
 }
 
 @utility btn {
-  @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed;
+  @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-[0.08em] transition duration-150 disabled:opacity-40 disabled:cursor-not-allowed;
 }
 
 @utility btn-primary {
-  @apply btn bg-brand-500 text-void hover:bg-[#5cf5a3] hover:shadow-[0_0_24px_-4px_rgb(62_240_143_/_0.8)] active:brightness-95;
+  @apply btn bg-ink text-void hover:bg-pop hover:text-ink active:brightness-95;
 }
 
 @utility btn-dark {
-  @apply btn border border-brand-500/60 bg-brand-500/10 text-brand-700 hover:bg-brand-500/20;
+  @apply btn bg-pop text-ink hover:bg-ink hover:text-void;
 }
 
 @utility btn-secondary {
-  @apply btn border border-white/18 bg-white/[0.03] text-ink hover:border-white/35 hover:bg-white/[0.07];
+  @apply btn border border-ink/70 bg-transparent text-ink hover:border-ink hover:bg-ink hover:text-void;
 }
 
 @utility btn-danger {
-  @apply btn border border-red-200 bg-transparent text-red-700 hover:bg-red-50;
+  @apply btn border border-red-300 bg-transparent text-red-700 hover:bg-red-50;
 }
 
 @utility btn-sm {
-  @apply px-3 py-1.5 text-xs;
+  @apply px-3 py-1.5 text-[11px];
 }
 
 @utility input {
-  @apply w-full rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:shadow-[0_0_0_4px_rgb(62_240_143_/_0.15)];
+  @apply w-full rounded-sm border border-ink/25 bg-surface/90 px-3 py-2 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-ink focus:shadow-[3px_3px_0_0_#f6c343];
 }
 
 @utility label {
-  @apply mb-1 block text-xs font-semibold text-muted;
+  @apply mb-1 block text-[11px] font-semibold uppercase tracking-[0.1em] text-muted;
 }
 
 @utility card {
-  @apply glass rounded-2xl p-4;
+  @apply glass rounded-sm p-4;
 }
 
 @utility h1 {
-  @apply font-display text-3xl text-ink;
+  @apply font-display text-4xl leading-[1] text-ink;
 }
 
 @utility h2 {
-  @apply text-[11px] font-semibold uppercase tracking-[0.2em] text-muted;
+  @apply text-[11px] font-semibold uppercase tracking-[0.16em] text-ink;
 }
 
 @utility badge {
-  @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap;
+  @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap;
 }
 
-/* Small uppercase line with a green dash in front, used above big headings. */
+/* Small uppercase label with a square bullet in front, used above big headings. */
 @utility kicker {
-  @apply flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-500;
-  &::before { content: ""; width: 1.75rem; height: 1px; background: currentColor; }
+  @apply flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-ink;
+  &::before { content: ""; width: 6px; height: 6px; background: currentColor; }
 }
 
-select option { background: #0f1311; color: #eef3ef; }
+/* Hairline rule with a + at each end. */
+@utility rule-plus {
+  position: relative;
+  height: 1px;
+  background: #0a0a0a;
+  &::before, &::after {
+    content: "+";
+    position: absolute;
+    top: 50%;
+    transform: translateY(-52%);
+    font-size: 11px;
+    line-height: 1;
+    color: #0a0a0a;
+    background: var(--color-void);
+    padding: 0 2px;
+  }
+  &::before { left: -4px; }
+  &::after { right: -4px; }
+}
+
+select option { background: #f3f1ec; color: #0a0a0a; }
 
 /* Hindi and Gujarati letters join up, so spreading them apart breaks the words. */
-:lang(hi) :is(.kicker, .h2, [class*="tracking-"]):not(input),
-:lang(gu) :is(.kicker, .h2, [class*="tracking-"]):not(input) { letter-spacing: 0; }
+:lang(hi) :is(.kicker, .h2, .label, .btn, [class*="btn-"], [class*="tracking-"]):not(input),
+:lang(gu) :is(.kicker, .h2, .label, .btn, [class*="btn-"], [class*="tracking-"]):not(input) { letter-spacing: 0; }
+:lang(hi) :is(.font-display, .font-heavy), :lang(gu) :is(.font-display, .font-heavy) { letter-spacing: 0; }

@@ -7,7 +7,8 @@ import { api, setToken, type Role } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { ErrorNote, ROLE_LABEL } from '@/components/Shell';
 import { LangSwitch, useLang, useT } from '@/lib/i18n';
-import { InkHelix, Logo } from '@/components/InkHelix';
+import { Logo } from '@/components/InkHelix';
+import { DotField, ShaderGradient, Spotlight } from '@/components/Paper';
 import { BusinessTypeSelect } from '@/components/BusinessTypeSelect';
 
 type Step = 'mobile' | 'code' | 'pick' | 'create';
@@ -52,25 +53,31 @@ function Login() {
 
   return (
     <div className="relative min-h-screen overflow-hidden">
-      <div aria-hidden className="pointer-events-none fixed inset-0">
-        <InkHelix className="absolute inset-0 h-full w-full" x={0.5} top={0.02} bottom={0.62} radius={80} turns={1.5} />
-        <div className="absolute inset-0 bg-[linear-gradient(180deg,transparent_25%,rgb(6_6_6_/_0.88)_48%,#060606_65%)]" />
-      </div>
-      <div className="relative mx-auto flex min-h-screen w-full max-w-sm flex-col px-5 pt-5 pb-8">
-        <div className="flex items-center justify-between">
-          <Logo />
+      <DotField className="fixed inset-0 h-full w-full" />
+      <div className="relative mx-auto flex min-h-screen w-full max-w-6xl flex-col px-5 pt-5 pb-10 sm:px-8">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Logo />
+            <span className="hidden text-[11px] font-semibold uppercase tracking-[0.16em] sm:inline">{t('Bookings, prescriptions and WhatsApp in one place')}</span>
+          </div>
           <LangSwitch tone="sky" />
         </div>
-        <div className="mt-auto pt-[30vh]">
-          <h1 className="font-display text-6xl leading-[0.95]">
-            {t('Clinic Assistant').split(' ').map((w, i, all) => (
-              <span key={i} className={`inline-block animate-blur-in ${i === all.length - 1 && all.length > 1 ? 'text-brand-500 italic' : ''}`} style={{ animationDelay: `${i * 0.15}s` }}>{w}&nbsp;</span>
-            ))}
-          </h1>
-          <p className="mt-3 text-sm text-muted">{t('Bookings, prescriptions and WhatsApp in one place')}</p>
-        </div>
-      <div className="mt-6 w-full">
-        <div className="card animate-rise space-y-4 rounded-3xl p-5 [animation-delay:0.3s] sm:p-6">
+        <div className="rule-plus mt-5" />
+        <h1 className="mt-6 flex flex-wrap justify-between gap-x-6 font-heavy text-[17vw] leading-[0.82] sm:text-[11vw] lg:text-[8.5rem]">
+          {t('Clinic Assistant').split(' ').map((w, i) => (
+            <span key={i} className="halftone inline-block animate-blur-in" data-text={w} style={{ animationDelay: `${i * 0.15}s` }}>{w}</span>
+          ))}
+        </h1>
+        <div className="mt-8 h-px bg-ink" />
+        <div className="mt-10 grid flex-1 gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] lg:items-start">
+          <div className="hidden lg:block">
+            <Spotlight label="WhatsApp" no="No. 001">
+              <ShaderGradient className="h-80" />
+            </Spotlight>
+          </div>
+      <div className="w-full max-w-md lg:justify-self-end">
+        <p className="mb-6 font-display text-4xl leading-[1] sm:text-5xl lg:hidden">{t('Bookings, prescriptions and WhatsApp in one place')}</p>
+        <div className="card animate-rise space-y-4 p-5 [animation-delay:0.3s] sm:p-7">
           <ErrorNote error={error} />
           {step === 'mobile' && (
             <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(async () => {
@@ -94,7 +101,7 @@ function Login() {
               setStep('pick');
             }); }}>
               <label className="label">{t('Enter the 6-digit code sent to {mobile}', { mobile })}</label>
-              <input className="input py-3 text-center font-display text-4xl tracking-[0.5em]" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
+              <input className="input py-3 text-center font-heavy text-4xl tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
               {devCode && <p className="text-xs text-amber-700">{t('Dev mode: your code is')} <b>{devCode}</b></p>}
               <button className="btn-primary w-full py-3 text-base" disabled={busy || code.length !== 6}>{t('Verify')}</button>
               <button type="button" className="btn w-full text-muted" onClick={() => setStep('mobile')}>{t('Change number')}</button>
@@ -133,6 +140,7 @@ function Login() {
           )}
         </div>
       </div>
+        </div>
       </div>
     </div>
   );
