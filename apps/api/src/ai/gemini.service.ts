@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { GoogleGenAI, type Content, type GenerateContentParameters, type GenerateContentResponse, type Part } from '@google/genai';
+import { Injectable, Logger } from '@nestjs/common';
+import { ApiError, GoogleGenAI, type Content, type GenerateContentParameters, type GenerateContentResponse, type Part } from '@google/genai';
 import { env } from '../config/env';
 
 /** Thrown when no GEMINI_API_KEY is set, so callers can tell staff plainly. */
@@ -14,8 +14,12 @@ export class MissingAiKeyError extends Error {
  * Without a key every call fails with MissingAiKeyError and the app falls back to staff and
  * hand-written prescriptions.
  */
+/** Busy, overloaded or over the free limit: worth one try on the fallback model. */
+const BUSY = new Set([429, 500, 502, 503, 504]);
+
 @Injectable()
 export class GeminiService {
+  private readonly log = new Logger(GeminiService.name);
   private client?: GoogleGenAI;
 
   get api(): GoogleGenAI {
@@ -29,8 +33,29 @@ export class GeminiService {
     return env.geminiModel;
   }
 
-  generate(params: Omit<GenerateContentParameters, 'model'>): Promise<GenerateContentResponse> {
-    return this.api.models.generateContent({ model: this.model, ...params });
+  /**
+   * One request. The free tier is often busy, and the SDK's default retries can take minutes, so
+   * it retries once quickly, then tries the fallback model once, then gives up so staff take over.
+   */
+  async generate(params: Omit<GenerateContentParameters, 'model'>): Promise<GenerateContentResponse> {
+    try {
+      return await this.send(this.model, params);
+    } catch (e) {
+      const fallback = env.geminiFallbackModel;
+      if (!(e instanceof ApiError) || !BUSY.has(e.status) || !fallback || fallback === this.model) throw e;
+      this.log.warn(`${this.model} answered ${e.status}; trying ${fallback}`);
+      // The fallback picks its own thinking level, in case it does not accept ours.
+      const { thinkingConfig: _ignored, ...config } = params.config ?? {};
+      return this.send(fallback, { ...params, config });
+    }
+  }
+
+  private send(model: string, params: Omit<GenerateContentParameters, 'model'>): Promise<GenerateContentResponse> {
+    return this.api.models.generateContent({
+      model,
+      ...params,
+      config: { ...params.config, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 2 } } },
+    });
   }
 }
 
