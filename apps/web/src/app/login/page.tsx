@@ -63,17 +63,19 @@ function Login() {
           <LangSwitch tone="sky" />
         </div>
         <div className="rule-plus mt-5" />
-        <h1 className="mt-6 flex flex-wrap justify-between gap-x-6 font-heavy text-[17vw] leading-[0.82] sm:text-[11vw] lg:text-[8.5rem]">
-          {t('Clinic Assistant').split(' ').map((w, i) => (
+        <h1 className="mt-6 flex flex-wrap gap-x-[0.22em] font-heavy text-[12.5vw] leading-[0.84] sm:text-[9vw] lg:text-[7rem]">
+          {BRAND.split(' ').map((w, i) => (
             <span key={i} className="halftone inline-block animate-blur-in" data-text={w} style={{ animationDelay: `${i * 0.15}s` }}>{w}</span>
           ))}
         </h1>
         <div className="mt-8 h-px bg-ink" />
         <div className="mt-10 grid flex-1 gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] lg:items-start">
           <div className="hidden lg:block">
-            <Spotlight label="WhatsApp" no="No. 001">
-              <ShaderGradient className="h-80" />
+            <Spotlight label={t('How patients book on WhatsApp')} no="No. 001">
+              <ShaderGradient className="h-[22rem]" />
+              <WhatsAppDemo />
             </Spotlight>
+            <p className="mt-3 max-w-md text-sm text-steel">{t('The AI receptionist answers patients on your WhatsApp number, books them in and sends their token, reminders and prescriptions.')}</p>
           </div>
       <div className="w-full max-w-md lg:justify-self-end">
         <p className="mb-6 font-display text-4xl leading-[1] sm:text-5xl lg:hidden">{t('Bookings, prescriptions and WhatsApp in one place')}</p>
@@ -142,6 +144,42 @@ function Login() {
       </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The product name. A brand, so it is the same in every language. */
+const BRAND = 'AI Client Assistance';
+
+/** A sample chat (sent exactly as patients write) that plays out on a loop, to show what the WhatsApp bot does. */
+const DEMO: { me: boolean; text: string }[] = [
+  { me: false, text: 'Kal doctor se milna hai' },
+  { me: true, text: 'Sure! Dr. Shah has these times tomorrow: 10:30, 11:00, 5:15 pm' },
+  { me: false, text: '11:00' },
+  { me: true, text: 'Booked ✓ Tomorrow 11:00 with Dr. Shah. Your token is 07. We will remind you 2 hours before.' },
+];
+
+function WhatsAppDemo() {
+  const [shown, setShown] = useState(DEMO.length);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    setShown(0);
+    let n = 0;
+    const timer = setInterval(() => { n = (n + 1) % (DEMO.length + 3); setShown(Math.min(n, DEMO.length)); }, 1600);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="absolute inset-0 flex flex-col justify-end gap-2 p-4" aria-hidden>
+      {DEMO.slice(0, shown).map((m, i) => (
+        <div key={i} className={`max-w-[78%] animate-rise border-[0.8px] border-ink px-3 py-2 text-[13px] leading-snug shadow-[2px_2px_0_0_#0a0a0a] ${m.me ? 'self-end bg-pop' : 'self-start bg-void'}`}>
+          {m.text}
+        </div>
+      ))}
+      {shown < DEMO.length && shown % 2 === 1 && (
+        <div className="flex gap-1 self-end border-[0.8px] border-ink bg-pop px-3 py-2.5">
+          {[0, 1, 2].map((i) => <span key={i} className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink" style={{ animationDelay: `${i * 0.2}s` }} />)}
+        </div>
+      )}
     </div>
   );
 }
