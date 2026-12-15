@@ -11,8 +11,14 @@ ALTER TABLE "clinics"
   ADD COLUMN "longitude" DOUBLE PRECISION,
   ADD COLUMN "opening_hours" TEXT,
   ADD COLUMN "website" TEXT,
+  ADD COLUMN "description" TEXT,
+  ADD COLUMN "services" TEXT[] DEFAULT ARRAY[]::TEXT[],
+  ADD COLUMN "public_email" TEXT,
   ADD COLUMN "directory_verified_at" TIMESTAMP(3),
-  ADD COLUMN "directory_verified_by" UUID;
+  ADD COLUMN "directory_verified_by" UUID,
+  ADD COLUMN "directory_verified_hash" TEXT;
+
+CREATE INDEX "clinics_directory_listed_city_idx" ON "clinics"("directory_listed", "city");
 
 -- Medical-advice policy log. No user text is stored, only which rule matched.
 CREATE TABLE "ai_policy_events" (

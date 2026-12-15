@@ -41,6 +41,9 @@ import { InboxController } from './whatsapp/inbox.controller';
 import { MessagingService } from './whatsapp/messaging.service';
 import { WebhookController } from './whatsapp/webhook.controller';
 import { WhatsAppSender } from './whatsapp/whatsapp.sender';
+import { DiscoveryController } from './discovery/discovery.controller';
+import { DiscoveryService } from './discovery/discovery.service';
+import { AssistantService } from './discovery/assistant.service';
 
 @Module({
   imports: [DbModule, AiModule],
@@ -62,6 +65,7 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     AdminController,
     PortalController,
     PackagesController,
+    DiscoveryController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
@@ -87,6 +91,8 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
     RemindersService,
     BillingService,
     RazorpayClient,
+    DiscoveryService,
+    AssistantService,
   ],
 })
 export class AppModule {}

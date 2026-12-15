@@ -150,8 +150,16 @@ model Clinic {
   /// Plain text, e.g. "Mon–Sat 9 AM–1 PM, 5–8 PM"
   openingHours             String?               @map("opening_hours")
   website                  String?
+  /// Public profile text and contact details for the directory
+  description              String?
+  services                 String[]              @default([])
+  publicEmail              String?               @map("public_email")
   directoryVerifiedAt      DateTime?             @map("directory_verified_at")
   directoryVerifiedBy      String?               @map("directory_verified_by") @db.Uuid
+  /// Fingerprint of the listing (name, address, phone, location, hours...) as verified. When the
+  /// clinic changes any of it, the fingerprint no longer matches and the listing is hidden until
+  /// it is verified again.
+  directoryVerifiedHash    String?               @map("directory_verified_hash")
   createdAt                DateTime              @default(now()) @map("created_at")
   branches                 Branch[]
   subscriptionPayments     SubscriptionPayment[]
@@ -178,6 +186,7 @@ model Clinic {
   waitlistOffers           WaitlistOffer[]
   patientFiles             PatientFile[]
 
+  @@index([directoryListed, city])
   @@map("clinics")
 }
 

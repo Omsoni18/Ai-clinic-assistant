@@ -1,0 +1,454 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'crypto';
+import { AppointmentsService } from '../appointments/appointments.service';
+import { addDays, istDate } from '../common/time';
+import { PrismaService, type Tx } from '../db/prisma.service';
+import { AppointmentSource } from '../../generated/prisma/enums';
+import type { Clinic } from '../../generated/prisma/client';
+import { specialtyLabel } from '../clinics/specialties';
+import { categoryOf, clinicKindMatches, doctorMatches, FACILITY_LABEL, HEALTHCARE_KINDS, SEARCH_SPECIALTIES, type Category, type FacilityType } from './specialties';
+
+export interface SearchParams {
+  q?: string;
+  specialty?: string;
+  /** Directory section; omitted means every section */
+  category?: Category;
+  city?: string;
+  area?: string;
+  pincode?: string;
+  lat?: number;
+  lng?: number;
+  radiusKm?: number;
+  /** Only providers with a free slot within this many days (1 = today) */
+  availableWithinDays?: number;
+  maxFeeRupees?: number;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface DoctorCard {
+  id: string;
+  /** Doctor for healthcare organisations; consultant, advisor and so on for others */
+  role: string;
+  name: string;
+  qualification: string;
+  specialty: string;
+  /** Healthcare only. Entered by the clinic; the platform has not checked it against the council register. */
+  registration: { council: string; number: string; status: 'provided_by_clinic' } | null;
+  feeRupees: number;
+  nextAvailable: { date: string; time: string; freeSlots: number } | null;
+}
+
+export interface ProviderCard {
+  id: string;
+  name: string;
+  category: Exclude<Category, 'doctor'>;
+  description: string | null;
+  services: string[];
+  email: string | null;
+  /** The organisation's WhatsApp Business number, digits only, for wa.me links */
+  whatsapp: string | null;
+  facilityType: FacilityType;
+  facilityLabel: string;
+  kind: string;
+  address: string | null;
+  area: string | null;
+  city: string | null;
+  pincode: string | null;
+  phone: string | null;
+  openingHours: string | null;
+  website: string | null;
+  location: { lat: number; lng: number } | null;
+  distanceKm: number | null;
+  mapUrl: string | null;
+  directionsUrl: string | null;
+  verifiedAt: string;
+  specialties: string[];
+  doctors: DoctorCard[];
+  bookable: boolean;
+}
+
+const LISTED_SELECT = {
+  id: true, name: true, specialty: true, facilityType: true, address: true, area: true, city: true, pincode: true, phone: true,
+  openingHours: true, website: true, latitude: true, longitude: true, mapUrl: true, directoryVerifiedAt: true,
+  directoryVerifiedHash: true, description: true, services: true, publicEmail: true, whatsappNumber: true,
+} as const;
+
+type ListedClinic = Pick<Clinic, keyof typeof LISTED_SELECT>;
+
+/**
+ * Fingerprint of everything the directory shows about a clinic. Verification stores it; a later
+ * change to any of these fields (through Settings or the listing form) hides the listing until
+ * platform admin verifies it again, so the directory never shows unverified details.
+ */
+export function listingHash(c: Pick<Clinic, 'name' | 'address' | 'area' | 'city' | 'pincode' | 'phone' | 'openingHours' | 'website' | 'latitude' | 'longitude' | 'mapUrl' | 'facilityType' | 'specialty' | 'description' | 'services' | 'publicEmail' | 'whatsappNumber'>): string {
+  const parts = [c.name, c.address, c.area, c.city, c.pincode, c.phone, c.openingHours, c.website, c.latitude, c.longitude, c.mapUrl, c.facilityType, c.specialty, c.description, c.services, c.publicEmail, c.whatsappNumber];
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const R = 6371;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/** Google Maps directions to the clinic's own coordinates, or to its address when it has none. */
+export function directionsUrl(c: Pick<Clinic, 'latitude' | 'longitude' | 'name' | 'address' | 'city' | 'pincode'>): string | null {
+  if (c.latitude != null && c.longitude != null) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${c.latitude},${c.longitude}`;
+  }
+  const addr = [c.name, c.address, c.city, c.pincode].filter(Boolean).join(', ');
+  return c.address ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(addr)}` : null;
+}
+
+const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+
+const STAFF_WORD: Record<string, string> = { gym: 'Trainer', wellness: 'Therapist', nutrition: 'Dietitian', ca: 'Chartered accountant', advisor: 'Advisor', software: 'Consultant', business: 'Consultant' };
+
+/**
+ * Public healthcare directory: verified clinics, hospitals and labs on the platform, their
+ * doctors and open slots. Reads only the listing fields below; never patient data.
+ */
+@Injectable()
+export class DiscoveryService {
+  constructor(
+    private readonly db: PrismaService,
+    private readonly appts: AppointmentsService,
+  ) {}
+
+  /** Clinics whose listing is on, verified, unchanged since verification, and not paused. */
+  private async listed(where: Record<string, unknown> = {}): Promise<ListedClinic[]> {
+    // Looking across clinics needs the system path; only public listing fields are selected.
+    const rows = await this.db.system((tx) =>
+      tx.clinic.findMany({
+        where: { directoryListed: true, directoryVerifiedAt: { not: null }, suspendedAt: null, ...where },
+        select: LISTED_SELECT,
+        orderBy: { name: 'asc' },
+        take: 500,
+      }),
+    );
+    return rows.filter((c) => c.directoryVerifiedHash === listingHash(c));
+  }
+
+  async cities(): Promise<string[]> {
+    const rows = await this.listed();
+    return [...new Set(rows.map((c) => c.city?.trim()).filter((x): x is string => !!x))].sort();
+  }
+
+  /** Names and areas of verified listings, so the assistant can recognise them in a message. */
+  async names(): Promise<{ names: string[]; areas: string[] }> {
+    const rows = await this.listed();
+    return { names: rows.map((c) => c.name), areas: [...new Set(rows.map((c) => c.area).filter((x): x is string => !!x))] };
+  }
+
+  async search(p: SearchParams): Promise<{ results: ProviderCard[]; doctors: (DoctorCard & { provider: Pick<ProviderCard, 'id' | 'name' | 'category' | 'city' | 'area' | 'address' | 'phone' | 'whatsapp' | 'directionsUrl' | 'distanceKm'> })[]; total: number; page: number; pageSize: number; note: string | null }> {
+    const pageSize = Math.min(Math.max(p.pageSize ?? 12, 1), 50);
+    const page = Math.max(p.page ?? 1, 1);
+    let clinics = await this.listed(p.city ? { city: { equals: p.city.trim(), mode: 'insensitive' } } : {});
+
+    if (p.area) clinics = clinics.filter((c) => norm(c.area).includes(norm(p.area)) || norm(c.address).includes(norm(p.area)));
+    if (p.pincode) clinics = clinics.filter((c) => c.pincode === p.pincode);
+    if (p.category === 'doctor') clinics = clinics.filter((c) => HEALTHCARE_KINDS.has(c.specialty));
+    else if (p.category) clinics = clinics.filter((c) => categoryOf(c.specialty, c.facilityType) === p.category);
+
+    const here = p.lat != null && p.lng != null ? { lat: p.lat, lng: p.lng } : null;
+    let pool = clinics.map((c) => ({
+      c,
+      distanceKm: here && c.latitude != null && c.longitude != null ? Math.round(haversineKm(here, { lat: c.latitude, lng: c.longitude }) * 10) / 10 : null,
+    }));
+    if (here && p.radiusKm) pool = pool.filter((x) => x.distanceKm != null && x.distanceKm <= p.radiusKm!);
+
+    const q = norm(p.q);
+    const out: ProviderCard[] = [];
+    for (const { c, distanceKm } of pool) {
+      const card = await this.card(c, distanceKm, 7);
+      let doctors = card.doctors;
+      if (p.specialty) {
+        const clinicMatch = clinicKindMatches(p.specialty, c.specialty);
+        doctors = doctors.filter((d) => doctorMatches(p.specialty!, d.specialty) || (clinicMatch && c.specialty !== 'multispeciality'));
+        if (!doctors.length && !clinicMatch) continue;
+      }
+      if (q) {
+        const orgHit = [c.name, card.kind, card.description, ...card.services].some((x) => norm(x).includes(q));
+        const docHits = doctors.filter((d) => norm(d.name).includes(q) || norm(d.specialty).includes(q) || norm(d.qualification).includes(q));
+        if (!orgHit && !docHits.length) continue;
+        if (!orgHit || p.category === 'doctor') doctors = docHits.length ? docHits : doctors;
+      }
+      if (p.maxFeeRupees != null) {
+        doctors = doctors.filter((d) => d.feeRupees <= p.maxFeeRupees!);
+        if (!doctors.length) continue;
+      }
+      if (p.availableWithinDays != null) {
+        const last = addDays(istDate(), p.availableWithinDays - 1);
+        doctors = doctors.filter((d) => d.nextAvailable && d.nextAvailable.date <= last);
+        if (!doctors.length) continue;
+      }
+      if (p.category === 'doctor' && !doctors.length) continue;
+      out.push({ ...card, doctors, bookable: doctors.some((d) => d.nextAvailable) });
+    }
+    out.sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) || a.name.localeCompare(b.name));
+
+    const flat = p.category === 'doctor'
+      ? out.flatMap((r) => r.doctors.map((d) => ({ ...d, provider: { id: r.id, name: r.name, category: r.category, city: r.city, area: r.area, address: r.address, phone: r.phone, whatsapp: r.whatsapp, directionsUrl: r.directionsUrl, distanceKm: r.distanceKm } })))
+      : [];
+    const total = p.category === 'doctor' ? flat.length : out.length;
+    const from = (page - 1) * pageSize;
+    const note = total ? (here && out.some((r) => r.distanceKm == null) ? 'Some providers have not shared map coordinates, so no distance is shown for them.' : null) : 'No verified match was found.';
+    return {
+      results: p.category === 'doctor' ? [] : out.slice(from, from + pageSize),
+      doctors: flat.slice(from, from + pageSize),
+      total, page, pageSize, note,
+    };
+  }
+
+  /** Featured listings for the homepage: real verified records only, newest verifications first. */
+  async featured() {
+    const all = await this.listed();
+    const by = (cat: string) => all.filter((c) => (cat === 'doctor' ? HEALTHCARE_KINDS.has(c.specialty) : categoryOf(c.specialty, c.facilityType) === cat))
+      .sort((a, b) => b.directoryVerifiedAt!.getTime() - a.directoryVerifiedAt!.getTime()).slice(0, 6);
+    const cards = async (list: ListedClinic[]) => Promise.all(list.map((c) => this.card(c, null, 7)));
+    const clinics = await cards(by('clinic'));
+    const hospitals = await cards(by('hospital'));
+    const companies = await cards(by('company'));
+    const finance = await cards(by('finance'));
+    const doctors = [...clinics, ...hospitals].flatMap((r) => r.doctors.map((d) => ({ ...d, provider: { id: r.id, name: r.name, category: r.category, city: r.city, area: r.area, address: r.address, phone: r.phone, whatsapp: r.whatsapp, directionsUrl: r.directionsUrl, distanceKm: null } }))).slice(0, 6);
+    const counts = { clinic: 0, hospital: 0, company: 0, finance: 0 } as Record<string, number>;
+    for (const c of all) counts[categoryOf(c.specialty, c.facilityType)]++;
+    return { doctors, clinics, hospitals, companies, finance, counts, cities: [...new Set(all.map((c) => c.city?.trim()).filter(Boolean))].sort() };
+  }
+
+  /** One doctor's public profile with their organisation and open slots. */
+  async doctor(doctorId: string) {
+    const row = await this.db.system((tx) => tx.doctor.findFirst({ where: { id: doctorId, active: true }, select: { clinicId: true } }));
+    if (!row) throw new NotFoundException('No verified doctor with that id');
+    const [c] = await this.listed({ id: row.clinicId });
+    if (!c || !HEALTHCARE_KINDS.has(c.specialty)) throw new NotFoundException('No verified doctor with that id');
+    const provider = await this.provider(c.id);
+    const doctor = provider.doctors.find((d) => d.id === doctorId);
+    if (!doctor) throw new NotFoundException('No verified doctor with that id');
+    return { ...doctor, provider: { ...provider, slots: undefined }, slots: provider.slots[doctorId] ?? [], workingHours: provider.hours[doctorId] ?? [] };
+  }
+
+  /** One provider's public page, with open slots for the next 7 days. */
+  async provider(clinicId: string) {
+    const [c] = await this.listed({ id: clinicId });
+    if (!c) throw new NotFoundException('No verified provider with that id');
+    const card = await this.card(c, null, 7);
+    const hours = await this.db.tenant(c.id, async (tx) => {
+      const rows = await tx.doctorSchedule.findMany({ where: { clinicId: c.id, doctorId: { in: card.doctors.map((d) => d.id) } }, orderBy: [{ weekday: 'asc' }, { startTime: 'asc' }], select: { doctorId: true, weekday: true, startTime: true, endTime: true } });
+      const out: Record<string, { weekday: number; start: string; end: string }[]> = {};
+      for (const r of rows) (out[r.doctorId] ??= []).push({ weekday: r.weekday, start: r.startTime, end: r.endTime });
+      return out;
+    });
+    const days = await this.db.tenant(c.id, async (tx) => {
+      const out: Record<string, { date: string; slots: { startsAt: string; time: string }[] }[]> = {};
+      for (const d of card.doctors) {
+        out[d.id] = [];
+        for (let i = 0; i < 7; i++) {
+          const date = addDays(istDate(), i);
+          const free = (await this.appts.slots(tx, c.id, d.id, date)).filter((s) => s.available).map(({ startsAt, time }) => ({ startsAt, time }));
+          if (free.length) out[d.id].push({ date, slots: free });
+        }
+      }
+      return out;
+    });
+    return { ...card, slots: days, hours };
+  }
+
+  private async card(c: ListedClinic, distanceKm: number | null, days: number): Promise<ProviderCard> {
+    const medical = HEALTHCARE_KINDS.has(c.specialty);
+    const doctors = await this.db.tenant(c.id, async (tx) => {
+      const list = await tx.doctor.findMany({
+        where: { clinicId: c.id, active: true },
+        select: { id: true, name: true, qualification: true, specialty: true, registrationCouncil: true, registrationNumber: true, feePaise: true },
+        orderBy: { name: 'asc' },
+      });
+      const cards: DoctorCard[] = [];
+      for (const d of list) {
+        const open = await this.appts.nextOpenDays(tx, c.id, d.id, Math.min(Math.max(days, 1), 14));
+        cards.push({
+          id: d.id,
+          role: medical ? 'Doctor' : STAFF_WORD[c.specialty] ?? 'Consultant',
+          name: d.name,
+          qualification: d.qualification,
+          specialty: d.specialty,
+          registration: medical && d.registrationNumber ? { council: d.registrationCouncil, number: d.registrationNumber, status: 'provided_by_clinic' } : null,
+          feeRupees: Math.round(d.feePaise / 100),
+          nextAvailable: open[0] ? { date: open[0].date, time: open[0].first, freeSlots: open[0].free } : null,
+        });
+      }
+      return cards;
+    });
+    const ft = (FACILITY_LABEL[c.facilityType as FacilityType] ? c.facilityType : 'clinic') as FacilityType;
+    return {
+      id: c.id,
+      name: c.name,
+      category: categoryOf(c.specialty, c.facilityType),
+      description: c.description,
+      services: c.services ?? [],
+      email: c.publicEmail,
+      whatsapp: c.whatsappNumber ? c.whatsappNumber.replace(/\D/g, '') : null,
+      facilityType: ft,
+      facilityLabel: FACILITY_LABEL[ft],
+      kind: specialtyLabel(c.specialty),
+      address: c.address,
+      area: c.area,
+      city: c.city,
+      pincode: c.pincode,
+      phone: c.phone,
+      openingHours: c.openingHours,
+      website: c.website,
+      location: c.latitude != null && c.longitude != null ? { lat: c.latitude, lng: c.longitude } : null,
+      distanceKm,
+      mapUrl: c.mapUrl,
+      directionsUrl: directionsUrl(c),
+      verifiedAt: c.directoryVerifiedAt!.toISOString(),
+      specialties: [...new Set(doctors.map((d) => d.specialty))],
+      doctors,
+      bookable: doctors.some((d) => d.nextAvailable),
+    };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Clinic owner: the listing
+  // -------------------------------------------------------------------------------------------
+
+  async listing(clinicId: string) {
+    return this.db.tenant(clinicId, async (tx) => {
+      const c = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId } });
+      return this.listingView(c);
+    });
+  }
+
+  async updateListing(clinicId: string, input: {
+    listed?: boolean; facilityType?: FacilityType; area?: string | null; pincode?: string | null;
+    latitude?: number | null; longitude?: number | null; openingHours?: string | null; website?: string | null;
+    description?: string | null; services?: string[]; publicEmail?: string | null;
+  }) {
+    if ((input.latitude == null) !== (input.longitude == null) && (input.latitude !== undefined || input.longitude !== undefined)) {
+      throw new BadRequestException('Give both latitude and longitude, or neither');
+    }
+    return this.db.tenant(clinicId, async (tx) => {
+      const c = await tx.clinic.update({
+        where: { id: clinicId },
+        data: {
+          directoryListed: input.listed,
+          facilityType: input.facilityType,
+          area: input.area,
+          pincode: input.pincode,
+          latitude: input.latitude,
+          longitude: input.longitude,
+          openingHours: input.openingHours,
+          website: input.website,
+          description: input.description,
+          services: input.services,
+          publicEmail: input.publicEmail,
+        },
+      });
+      return this.listingView(c);
+    });
+  }
+
+  private listingView(c: Clinic) {
+    const verified = !!c.directoryVerifiedAt && c.directoryVerifiedHash === listingHash(c);
+    return {
+      listed: c.directoryListed,
+      facilityType: c.facilityType,
+      area: c.area, pincode: c.pincode, latitude: c.latitude, longitude: c.longitude,
+      openingHours: c.openingHours, website: c.website, description: c.description, services: c.services, publicEmail: c.publicEmail,
+      category: categoryOf(c.specialty, c.facilityType),
+      status: !c.directoryListed ? 'off' : verified ? 'verified' : c.directoryVerifiedAt ? 'changed_since_verification' : 'awaiting_verification',
+      verifiedAt: verified ? c.directoryVerifiedAt : null,
+    };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Platform admin: verification
+  // -------------------------------------------------------------------------------------------
+
+  async pending() {
+    const rows = await this.db.system((tx) =>
+      tx.clinic.findMany({
+        where: { directoryListed: true },
+        select: { ...LISTED_SELECT, suspendedAt: true, createdAt: true, doctors: { where: { active: true }, select: { name: true, qualification: true, specialty: true, registrationCouncil: true, registrationNumber: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+    );
+    return rows
+      .map(({ directoryVerifiedHash, ...c }) => ({ ...c, verified: !!c.directoryVerifiedAt && directoryVerifiedHash === listingHash(c) }));
+  }
+
+  async verify(clinicId: string, adminUserId: string, note: string) {
+    return this.db.system(async (tx) => {
+      const c = await tx.clinic.findUnique({ where: { id: clinicId } });
+      if (!c) throw new NotFoundException('Clinic not found');
+      if (!c.directoryListed) throw new ConflictException('The clinic has not asked to be listed');
+      if (!c.address || !c.city || !c.phone) throw new ConflictException('Address, city and phone are needed before verification');
+      const at = new Date();
+      await tx.clinic.update({ where: { id: clinicId }, data: { directoryVerifiedAt: at, directoryVerifiedBy: adminUserId, directoryVerifiedHash: listingHash(c) } });
+      await this.platformLog(tx, adminUserId, clinicId, 'directory_verify', note);
+      await tx.auditLog.create({ data: { clinicId, userId: adminUserId, action: 'directory_verify', entity: 'clinic', entityId: clinicId, meta: { note } } });
+      return { verifiedAt: at };
+    });
+  }
+
+  async unverify(clinicId: string, adminUserId: string, note: string) {
+    return this.db.system(async (tx) => {
+      const c = await tx.clinic.findUnique({ where: { id: clinicId } });
+      if (!c) throw new NotFoundException('Clinic not found');
+      await tx.clinic.update({ where: { id: clinicId }, data: { directoryVerifiedAt: null, directoryVerifiedBy: null, directoryVerifiedHash: null } });
+      await this.platformLog(tx, adminUserId, clinicId, 'directory_unverify', note);
+      await tx.auditLog.create({ data: { clinicId, userId: adminUserId, action: 'directory_unverify', entity: 'clinic', entityId: clinicId, meta: { note } } });
+      return { ok: true };
+    });
+  }
+
+  private async platformLog(tx: Tx, adminUserId: string, clinicId: string, action: string, note: string) {
+    await tx.platformAuditLog.create({ data: { userId: adminUserId, clinicId, action, meta: { note } } });
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Patients: booking from the directory
+  // -------------------------------------------------------------------------------------------
+
+  async book(userId: string, ip: string | undefined, input: { clinicId: string; doctorId: string; startsAt: string; patientId?: string; name?: string; ageYears?: number }) {
+    const [c] = await this.listed({ id: input.clinicId });
+    if (!c) throw new NotFoundException('No verified provider with that id');
+    const mobile = (await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } }))).mobile;
+    const startsAt = new Date(input.startsAt);
+    if (Number.isNaN(startsAt.getTime())) throw new BadRequestException('Bad time');
+
+    return this.db.tenant(c.id, async (tx) => {
+      const mine = await tx.patient.findMany({ where: { clinicId: c.id, mobile, erasedAt: null }, select: { id: true, name: true }, orderBy: { createdAt: 'asc' } });
+      let patientId = input.patientId;
+      if (patientId) {
+        // Possession of an id is not enough: it must be a patient registered on the caller's own number.
+        if (!mine.some((p) => p.id === patientId)) throw new ForbiddenException('You can only book for patients on your own mobile number');
+      } else if (mine.length === 1 && !input.name) {
+        patientId = mine[0].id;
+      } else if (input.name) {
+        const same = mine.find((p) => norm(p.name) === norm(input.name));
+        patientId = same?.id ?? (await tx.patient.create({ data: { clinicId: c.id, name: input.name.trim(), mobile, ageYears: input.ageYears } })).id;
+        if (!same) await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'patient', entityId: patientId, ip, meta: { via: 'directory' } } });
+      } else if (mine.length > 1) {
+        throw new ConflictException({ message: 'Choose who the appointment is for', patients: mine });
+      } else {
+        throw new BadRequestException('Give the patient name');
+      }
+      const appt = await this.appts.book(tx, c.id, { patientId, doctorId: input.doctorId, startsAt, source: AppointmentSource.PORTAL });
+      await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'appointment', entityId: appt.id, ip, meta: { via: 'directory' } } });
+      return {
+        appointmentId: appt.id, token: appt.token, startsAt: appt.startsAt, patientName: appt.patient.name,
+        doctorName: appt.doctor.name, clinicName: c.name, address: c.address, directionsUrl: directionsUrl(c),
+      };
+    });
+  }
+
+  /** Specialties a visitor can pick, with their labels. */
+  specialties() {
+    return Object.entries(SEARCH_SPECIALTIES).map(([key, s]) => ({ key, label: s.label }));
+  }
+}
