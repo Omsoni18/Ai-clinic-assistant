@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, istDate } from '../common/time';
 import { PrismaService, type Tx } from '../db/prisma.service';
-import { AppointmentSource } from '../../generated/prisma/enums';
+import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
 import type { Clinic } from '../../generated/prisma/client';
 import { specialtyLabel } from '../clinics/specialties';
 import { categoryOf, clinicKindMatches, doctorMatches, FACILITY_LABEL, HEALTHCARE_KINDS, SEARCH_SPECIALTIES, type Category, type FacilityType } from './specialties';
@@ -237,25 +237,32 @@ export class DiscoveryService {
     const [c] = await this.listed({ id: clinicId });
     if (!c) throw new NotFoundException('No verified provider with that id');
     const card = await this.card(c, null, 7);
-    const hours = await this.db.tenant(c.id, async (tx) => {
-      const rows = await tx.doctorSchedule.findMany({ where: { clinicId: c.id, doctorId: { in: card.doctors.map((d) => d.id) } }, orderBy: [{ weekday: 'asc' }, { startTime: 'asc' }], select: { doctorId: true, weekday: true, startTime: true, endTime: true } });
+    const { hours, blocks, branches } = await this.db.tenant(c.id, async (tx) => {
+      const rows = await tx.doctorSchedule.findMany({ where: { clinicId: c.id, doctorId: { in: card.doctors.map((d) => d.id) } }, orderBy: [{ weekday: 'asc' }, { startTime: 'asc' }], select: { doctorId: true, weekday: true, startTime: true, endTime: true, branchId: true } });
       const out: Record<string, { weekday: number; start: string; end: string }[]> = {};
       for (const r of rows) (out[r.doctorId] ??= []).push({ weekday: r.weekday, start: r.startTime, end: r.endTime });
-      return out;
+      // Only branches someone actually works at are shown, by name and address (public details).
+      const used = [...new Set(rows.flatMap((r) => (r.branchId ? [r.branchId] : [])))];
+      const branches = used.length ? await tx.branch.findMany({ where: { clinicId: c.id, id: { in: used } }, select: { id: true, name: true, address: true }, orderBy: { name: 'asc' } }) : [];
+      return { hours: out, blocks: rows, branches };
     });
+    const branchOf = (doctorId: string, date: string, time: string) => {
+      const wd = new Date(`${date}T00:00:00Z`).getUTCDay();
+      return blocks.find((b) => b.doctorId === doctorId && b.weekday === wd && b.startTime <= time && time < b.endTime)?.branchId ?? null;
+    };
     const days = await this.db.tenant(c.id, async (tx) => {
-      const out: Record<string, { date: string; slots: { startsAt: string; time: string }[] }[]> = {};
+      const out: Record<string, { date: string; slots: { startsAt: string; time: string; branchId: string | null }[] }[]> = {};
       for (const d of card.doctors) {
         out[d.id] = [];
         for (let i = 0; i < 7; i++) {
           const date = addDays(istDate(), i);
-          const free = (await this.appts.slots(tx, c.id, d.id, date)).filter((s) => s.available).map(({ startsAt, time }) => ({ startsAt, time }));
+          const free = (await this.appts.slots(tx, c.id, d.id, date)).filter((s) => s.available).map(({ startsAt, time }) => ({ startsAt, time, branchId: branchOf(d.id, date, time) }));
           if (free.length) out[d.id].push({ date, slots: free });
         }
       }
       return out;
     });
-    return { ...card, slots: days, hours };
+    return { ...card, slots: days, hours, branches };
   }
 
   private async card(c: ListedClinic, distanceKm: number | null, days: number): Promise<ProviderCard> {
@@ -414,14 +421,33 @@ export class DiscoveryService {
   // Patients: booking from the directory
   // -------------------------------------------------------------------------------------------
 
-  async book(userId: string, ip: string | undefined, input: { clinicId: string; doctorId: string; startsAt: string; patientId?: string; name?: string; ageYears?: number }) {
+  async book(userId: string, ip: string | undefined, input: { clinicId: string; doctorId: string; startsAt: string; branchId?: string; patientId?: string; name?: string; ageYears?: number }) {
     const [c] = await this.listed({ id: input.clinicId });
     if (!c) throw new NotFoundException('No verified provider with that id');
     const mobile = (await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } }))).mobile;
     const startsAt = new Date(input.startsAt);
     if (Number.isNaN(startsAt.getTime())) throw new BadRequestException('Bad time');
 
+    // The same person cannot hold two appointments at the same time, at any provider.
+    const clash = await this.db.system((tx) => tx.appointment.count({
+      where: {
+        patient: { mobile, erasedAt: null, ...(input.name ? { name: { equals: input.name.trim(), mode: 'insensitive' as const } } : {}) },
+        status: { in: [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_CONSULTATION] },
+        startsAt: { lt: new Date(startsAt.getTime() + 60_000 * 15) },
+        endsAt: { gt: startsAt },
+        ...(input.patientId ? { patientId: input.patientId } : {}),
+      },
+    }));
+    if (clash) throw new ConflictException({ message: 'You already have an appointment at this time. Pick another time.', code: 'PATIENT_CLASH' });
+
     return this.db.tenant(c.id, async (tx) => {
+      // The doctor must work for this provider, and the branch (when chosen) must be where they work at that time.
+      const doctor = await tx.doctor.findFirst({ where: { id: input.doctorId, clinicId: c.id, active: true }, select: { id: true } });
+      if (!doctor) throw new NotFoundException('That doctor does not work here');
+      if (input.branchId) {
+        const at = await this.appts.branchAt(tx, c.id, input.doctorId, startsAt);
+        if (!at || at.id !== input.branchId) throw new BadRequestException({ message: 'That time is not at the chosen branch', code: 'WRONG_BRANCH' });
+      }
       const mine = await tx.patient.findMany({ where: { clinicId: c.id, mobile, erasedAt: null }, select: { id: true, name: true }, orderBy: { createdAt: 'asc' } });
       let patientId = input.patientId;
       if (patientId) {
@@ -432,13 +458,19 @@ export class DiscoveryService {
       } else if (input.name) {
         const same = mine.find((p) => norm(p.name) === norm(input.name));
         patientId = same?.id ?? (await tx.patient.create({ data: { clinicId: c.id, name: input.name.trim(), mobile, ageYears: input.ageYears } })).id;
-        if (!same) await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'patient', entityId: patientId, ip, meta: { via: 'directory' } } });
+        if (!same) {
+          await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'patient', entityId: patientId, ip, meta: { via: 'directory' } } });
+          // A record this person just created on their own verified number is theirs: it shows
+          // on their dashboard straight away. Older records on the number still need linking.
+          const consent = await tx.consent.create({ data: { clinicId: c.id, patientId, purpose: 'portal_access', scope: 'Created by the patient when booking online with their verified mobile' } });
+          await tx.patientLink.create({ data: { clinicId: c.id, userId, patientId, mobile, method: 'otp', consentId: consent.id } });
+        }
       } else if (mine.length > 1) {
         throw new ConflictException({ message: 'Choose who the appointment is for', patients: mine });
       } else {
         throw new BadRequestException('Give the patient name');
       }
-      const appt = await this.appts.book(tx, c.id, { patientId, doctorId: input.doctorId, startsAt, source: AppointmentSource.PORTAL });
+      const appt = await this.appts.book(tx, c.id, { patientId: patientId!, doctorId: input.doctorId, startsAt, source: AppointmentSource.PORTAL });
       await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'appointment', entityId: appt.id, ip, meta: { via: 'directory' } } });
       return {
         appointmentId: appt.id, token: appt.token, startsAt: appt.startsAt, patientName: appt.patient.name,

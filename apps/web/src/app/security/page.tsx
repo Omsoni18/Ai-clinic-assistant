@@ -71,7 +71,7 @@ export default function SecurityCenter() {
   const [clinic, setClinic] = useState<ClinicView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => api<Overview>('/security/overview').then(setD).catch((e) => setError(e.message)), []);
+  const load = useCallback(() => (session?.workspace === 'PATIENT' ? Promise.resolve() : api<Overview>('/security/overview').then(setD).catch((e) => setError(e.message))), [session?.workspace]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     if (session?.workspace === 'CLINIC' && session.role === 'OWNER') api<ClinicView>('/security/clinic').then(setClinic).catch(() => undefined);
@@ -199,7 +199,8 @@ export default function SecurityCenter() {
     </>
   );
 
-  if (!session) return null;
+  // Not part of the patient/client portal: those sessions are sent to their dashboard.
+  if (!session || session.workspace === 'PATIENT') return null;
   return session.clinicId && session.workspace === 'CLINIC' ? <Shell>{body}</Shell> : <PlainShell title={t('Security Center')}>{body}</PlainShell>;
 }
 

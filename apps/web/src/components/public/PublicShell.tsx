@@ -7,6 +7,7 @@ import { ClinicIcon } from '@/components/InkHelix';
 import { DotField } from '@/components/Paper';
 import { homeFor, useSession } from '@/lib/session';
 import { Assistant } from './Assistant';
+import { FloatingWhatsApp, WhatsAppTargetProvider } from '@/components/FloatingWhatsApp';
 
 export const NAV = [
   { href: '/', label: 'Home' },
@@ -16,8 +17,8 @@ export const NAV = [
   { href: '/companies', label: 'Companies' },
   { href: '/finance', label: 'Finance Offices' },
   { href: '/nearby', label: 'Nearby Services' },
-  { href: '/about', label: 'About Us' },
-  { href: '/contact', label: 'Contact Us' },
+  { href: '/about', label: 'About' },
+  { href: '/contact', label: 'Contact' },
 ];
 
 export function Brand({ light = false }: { light?: boolean }) {
@@ -48,6 +49,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
   const active = (href: string) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
 
   return (
+    <WhatsAppTargetProvider>
     <div className="pub relative min-h-screen overflow-x-clip bg-[#f6f8f7] text-ink">
       <DotField className="pointer-events-none fixed inset-0 h-full w-full opacity-60" />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">Skip to content</a>
@@ -64,14 +66,13 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
           </nav>
           <div className="ml-auto hidden items-center gap-2 md:flex">
             {workspace ? (
-              <Link href={workspace} className="pub-btn-primary">My workspace</Link>
+              <Link href={workspace} className="pub-btn-primary">My dashboard</Link>
             ) : (
               <>
-                <Link href="/login" className="whitespace-nowrap rounded-full px-2 py-1.5 text-[13px] font-semibold text-ink hover:text-teal">Login</Link>
-                <Link href="/login?register=1" className="pub-btn-ghost">Register</Link>
+                <Link href="/login" className="whitespace-nowrap rounded-full px-2 py-1.5 text-[13px] font-semibold text-ink hover:text-teal">Login / Register</Link>
               </>
             )}
-            <Link href="/list-your-organization" className="pub-btn-primary">List Your Organization</Link>
+            <Link href="/list-your-organization" className="pub-btn-ghost">List Your Organization</Link>
           </div>
           <button type="button" className="ml-auto grid h-10 w-10 place-items-center rounded-full border border-ink/15 bg-white xl:hidden md:ml-2"
             aria-expanded={open} aria-controls="mobile-menu" aria-label={open ? 'Close menu' : 'Open menu'} onClick={() => setOpen((o) => !o)}>
@@ -88,7 +89,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
               ))}
             </nav>
             <div className="mt-3 grid grid-cols-2 gap-2 md:hidden">
-              {workspace ? <Link href={workspace} className="pub-btn-primary col-span-2">My workspace</Link> : (
+              {workspace ? <Link href={workspace} className="pub-btn-primary col-span-2">My dashboard</Link> : (
                 <>
                   <Link href="/login" className="pub-btn-ghost">Login</Link>
                   <Link href="/login?register=1" className="pub-btn-ghost">Register</Link>
@@ -102,7 +103,12 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
       <main id="main" className="relative z-10">{children}</main>
       <Footer />
       <Assistant />
+      <FloatingWhatsApp
+        label={(p) => (p ? `WhatsApp ${p.name}` : 'WhatsApp support')}
+        providerText={(name) => `Hello ${name}, I found your profile on AI Clinic Assistant. I would like to enquire about an appointment.`}
+        supportText="Hello, I need help with AI Clinic Assistant." />
     </div>
+    </WhatsAppTargetProvider>
   );
 }
 
@@ -116,8 +122,8 @@ function Footer() {
           <p className="mt-4 max-w-sm text-xs text-white/50">Our assistant helps you find and contact providers. It does not give medical advice, diagnoses or prescriptions. In an emergency call 108 or 112.</p>
         </div>
         <FooterCol title="Discover" links={[['Find Doctors', '/doctors'], ['Hospitals', '/hospitals'], ['Clinics', '/clinics'], ['Companies', '/companies'], ['Finance Offices', '/finance'], ['Nearby Services', '/nearby']]} />
-        <FooterCol title="For organizations" links={[['List Your Organization', '/list-your-organization'], ['Login', '/login'], ['Register', '/login?register=1']]} />
-        <FooterCol title="Platform" links={[['About Us', '/about'], ['Contact Us', '/contact'], ['Search', '/search']]} />
+        <FooterCol title="For organizations" links={[['List Your Organization', '/list-your-organization'], ['Login', '/login'], ['Register', '/login?register=1&as=business']]} />
+        <FooterCol title="Platform" links={[['About', '/about'], ['Contact', '/contact'], ['Search', '/search'], ['Terms', '/terms'], ['Privacy', '/privacy']]} />
       </div>
       <div className="border-t border-white/10">
         <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-2 px-4 py-5 text-xs text-white/50 sm:px-6">

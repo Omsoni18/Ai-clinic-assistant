@@ -44,7 +44,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   const data = type.includes('application/json') ? await res.json() : await res.blob();
   const code = (data as { code?: string })?.code;
   if (res.status === 401 && typeof window !== 'undefined' && !NO_REDIRECT.some((p) => path.startsWith(p)) && !location.pathname.startsWith('/login')) {
-    window.location.href = code === 'MFA_REQUIRED' ? '/login?mfa=1' : '/login';
+    window.location.href = code === 'MFA_REQUIRED' ? '/login?mfa=1' : `/login?next=${encodeURIComponent(location.pathname)}`;
   }
   // A sensitive action asks the person to confirm it is them, then tries once more.
   if (res.status === 403 && code === 'STEP_UP_REQUIRED' && stepUpHandler && !retried) {

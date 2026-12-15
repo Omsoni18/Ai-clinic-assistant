@@ -8,6 +8,7 @@ import { Actions, Empty, Skeleton, VerifiedBadge } from '@/components/public/Car
 import { Icon } from '@/components/public/Icons';
 import { MapView } from '@/components/public/MapView';
 import { PublicShell } from '@/components/public/PublicShell';
+import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
 
 /** Public profile of a verified clinic, hospital, company or finance office. */
 export default function ListingPage() {
@@ -27,6 +28,7 @@ export default function ListingPage() {
 }
 
 function Profile({ p }: { p: ProviderPage }) {
+  useWhatsAppTarget(p.whatsapp, p.name);
   const healthcare = p.category === 'clinic' || p.category === 'hospital';
   const staffWord = healthcare ? 'Doctors' : p.category === 'finance' ? 'Professionals' : 'Team';
   return (

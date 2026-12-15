@@ -147,6 +147,18 @@ export const PlatformAdmin = (...roles: PlatformRole[]) =>
   applyDecorators(SetMetadata(USER_ONLY_KEY, true), SetMetadata(PLATFORM_KEY, roles), SetMetadata(WORKSPACE_KEY, Workspace.ADMIN));
 /** Sensitive action: the session must have re-verified (OTP or authenticator) in the last few minutes. */
 export const StepUp = () => SetMetadata(STEP_UP_KEY, true);
+
+/**
+ * Security settings (authenticator set-up, device and sign-in dashboards) are not part of the
+ * patient/client portal. The protections themselves (OTP, an authenticator already turned on,
+ * session expiry, rate limits, audit) still apply to every patient session; only the settings
+ * screens and their endpoints are closed to it.
+ */
+export function refuseInPatientPortal(auth: { workspace?: Workspace | null }) {
+  if (auth.workspace === Workspace.PATIENT) {
+    throw new ForbiddenException({ message: 'Security settings are not available in the patient portal.', code: 'NOT_IN_PATIENT_PORTAL' });
+  }
+}
 /** Usable before the authenticator check is passed (reading who you are, signing out, passing MFA). */
 export const AllowPendingMfa = () => SetMetadata(PENDING_MFA_KEY, true);
 

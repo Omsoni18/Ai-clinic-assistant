@@ -77,6 +77,7 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `API_INTERNAL_URL` | Opt | Where the web server forwards `/api` (default the API on the same machine). |
 | `WEB_TRUST_FORWARDED_FOR` | Opt | `true` only behind a proxy that sets `X-Forwarded-For`. |
 | `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_SUPPORT_PHONE` | Rec | Shown on the public Contact Us page. Empty hides them; nothing is made up. |
+| `NEXT_PUBLIC_SUPPORT_WHATSAPP` | Rec | Platform support WhatsApp number (with country code) for the floating WhatsApp button on general pages. Empty hides the button there; provider pages use the provider's registered number. |
 
 ## Never commit
 

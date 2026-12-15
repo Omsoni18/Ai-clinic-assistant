@@ -9,6 +9,7 @@ import { dateNice, pub, time12, type ProviderPage } from '@/lib/directory';
 import { Empty, Skeleton } from '@/components/public/Cards';
 import { Icon } from '@/components/public/Icons';
 import { PublicShell } from '@/components/public/PublicShell';
+import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
 
 interface Booked { appointmentId: string; token: number; startsAt: string; patientName: string; doctorName: string; clinicName: string; address: string | null; directionsUrl: string | null }
 
@@ -39,6 +40,8 @@ function Booking() {
   const [family, setFamily] = useState<{ id: string; name: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Booked | null>(null);
+  const [branchId, setBranchId] = useState('');
+  useWhatsAppTarget(p?.whatsapp, p?.name);
 
   useEffect(() => { pub<ProviderPage>(`/directory/providers/${providerId}`).then((x) => {
     setP(x);
@@ -51,7 +54,9 @@ function Booking() {
 
   if (error && !p) return <div className="mx-auto max-w-3xl px-4 py-10"><Empty title="Provider not found">This provider is not listed or is waiting for verification.</Empty></div>;
   if (!p) return <div className="mx-auto max-w-3xl px-4 py-10"><Skeleton n={1} /></div>;
-  const days = p.slots[doctorId] ?? [];
+  const branches = p.branches ?? [];
+  // With several branches, only the chosen branch's times are offered.
+  const days = (p.slots[doctorId] ?? []).map((d) => ({ ...d, slots: d.slots.filter((s) => !branchId || s.branchId === branchId) })).filter((d) => d.slots.length);
   const slots = days.find((d) => d.date === date)?.slots ?? [];
   const doctor = p.doctors.find((d) => d.id === doctorId);
   const signedIn = !!session;
@@ -60,7 +65,7 @@ function Booking() {
     setBusy(true);
     setError(null);
     try {
-      const r = await api<Booked>('/directory/book', { method: 'POST', json: { clinicId: p.id, doctorId, startsAt, ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}) } });
+      const r = await api<Booked>('/directory/book', { method: 'POST', json: { clinicId: p.id, doctorId, startsAt, ...(branchId ? { branchId } : {}), ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}) } });
       setDone(r);
     } catch (e) {
       const body = (e as ApiError).body as { patients?: { id: string; name: string }[] } | undefined;
@@ -123,7 +128,16 @@ function Booking() {
               );
             })}
           </div>
-          <p className="mt-2 text-xs text-slate-500">Branch: {[p.address, p.area, p.city].filter(Boolean).join(', ') || p.name}</p>
+          {branches.length > 1 ? (
+            <label className="mt-3 block text-sm"><span className="text-xs font-semibold text-slate-500">Branch</span>
+              <select className="pub-input mt-1" value={branchId} onChange={(e) => { setBranchId(e.target.value); setStartsAt(''); setDate(''); }}>
+                <option value="">Any branch</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.address ? ` · ${b.address}` : ''}</option>)}
+              </select>
+            </label>
+          ) : (
+            <p className="mt-2 text-xs text-slate-500">Branch: {branches[0] ? `${branches[0].name}${branches[0].address ? `, ${branches[0].address}` : ''}` : [p.address, p.area, p.city].filter(Boolean).join(', ') || p.name}</p>
+          )}
         </Step>
 
         {doctor && (

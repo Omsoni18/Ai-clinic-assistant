@@ -16,7 +16,7 @@ Milestone 2: reminders, Razorpay UPI billing, day-end summary, Hindi and Gujarat
 
 ## Public website and directory
 
-The root address `/` is a public homepage; no sign-in is needed to browse. Staff open their workspace at `/today` after signing in.
+The root address `/` is a public homepage; no sign-in is needed to browse. Sign-in is asked for only when a private page or a booking needs it, and the person returns to that page afterwards. Patients and clients land on their dashboard at `/me` (appointments, Add New Appointment, WhatsApp Conversations, records or invoices, notifications, profile, settings). Staff open their workspace at `/today`.
 
 - **Find:** `/doctors`, `/hospitals`, `/clinics`, `/companies`, `/finance`, `/nearby`, `/search` with filters (specialty, availability, fee, distance), list and map views, and profiles at `/listing/<id>` and `/doctors/<id>`.
 - **Contact:** Call Now (`tel:`), WhatsApp (opens wa.me with an editable message; nothing is sent automatically), Get Directions (only from the address or map point the clinic gave).

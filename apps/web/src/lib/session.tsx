@@ -31,9 +31,9 @@ const Ctx = createContext<{ session: Session | null; refresh: () => Promise<Sess
 
 const PUBLIC = ['/login', '/verify'];
 /** The public website: homepage, directory, profiles and info pages. Never sent to /login. */
-const PUBLIC_SITE = ['/doctors', '/clinics', '/hospitals', '/companies', '/finance', '/nearby', '/search', '/listing', '/appointment', '/about', '/contact', '/list-your-organization'];
+const PUBLIC_SITE = ['/doctors', '/clinics', '/hospitals', '/companies', '/finance', '/nearby', '/search', '/listing', '/appointment', '/about', '/contact', '/list-your-organization', '/terms', '/privacy'];
 export const isPublicPath = (path: string) => path === '/' || PUBLIC.some((p) => path.startsWith(p)) || PUBLIC_SITE.some((p) => path === p || path.startsWith(`${p}/`));
-/** Pages that need a signed-in person but no clinic: patients, platform admins, the Security Center. */
+/** Pages that need a signed-in person but no clinic: the patient/client portal, platform admins, the staff Security Center. */
 const NO_CLINIC: { prefix: string; workspace: Session['workspace'] | 'ANY' }[] = [
   { prefix: '/me', workspace: 'PATIENT' },
   { prefix: '/admin', workspace: 'ADMIN' },
@@ -81,17 +81,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   // Screens are only a convenience: every call is checked again on the server.
   useEffect(() => {
     if (!ready || isPublic) return;
-    if (!session || session.mfa.required) { router.replace(session?.mfa.required ? '/login?mfa=1' : '/login'); return; }
+    // Signing in is asked for only here, when a private page is opened; the person comes back to it after.
+    if (!session || session.mfa.required) { router.replace(session?.mfa.required ? '/login?mfa=1' : `/login?next=${encodeURIComponent(path)}`); return; }
+    // Security settings are for staff and administrators; the patient/client portal has none.
+    if (page?.prefix === '/security' && session.workspace === 'PATIENT') { router.replace('/me'); return; }
     if (page) {
       if (page.workspace !== 'ANY' && session.workspace !== page.workspace) router.replace('/login?switch=1');
     } else if (!session.clinicId) router.replace('/login?switch=1');
-  }, [ready, session, isPublic, page, router]);
+  }, [ready, session, isPublic, page, router, path]);
 
   const signOut = () => {
     // Ends the session on the server and clears the cookie, so it cannot be reused.
     api('/auth/logout', { method: 'POST' }).catch(() => {}).finally(() => {
       setSession(null);
-      router.replace('/login');
+      router.replace('/');
     });
   };
 

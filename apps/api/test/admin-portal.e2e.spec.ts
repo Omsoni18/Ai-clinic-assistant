@@ -159,11 +159,14 @@ describe('platform admin and patient access', () => {
       expect(audits).toBe(2);
     });
 
-    it('a number with no records gets no patient portal at all', async () => {
+    it('a number with no records gets an empty patient portal (to book), and sees no one else’s records', async () => {
       const { token, body } = await login(app, '9555500077', 'patient');
-      expect(body.workspaces).toEqual([]);
-      await http(app, token).get('/portal').expect(403);
-      await http(app, token).post('/auth/workspace').send({ kind: 'PATIENT' }).expect(403);
+      expect(body.workspaces).toEqual([{ kind: 'PATIENT', clinics: 0 }]);
+      expect(body.workspace).toBe('PATIENT');
+      const r = await http(app, token).get('/portal').expect(200);
+      expect(r.body.clinics).toEqual([]);
+      expect((await http(app, token).get('/portal/links').expect(200)).body.available).toEqual([]);
+      expect((await http(app, token).get('/portal/appointments').expect(200)).body.appointments).toEqual([]);
     });
 
     it('downloads only its own prescription PDFs', async () => {

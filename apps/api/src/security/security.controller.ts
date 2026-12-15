@@ -1,5 +1,5 @@
 import { Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
-import { Auth, type AuthContext, Roles, UserOnly, type UserOnlyContext } from '../common/auth';
+import { Auth, type AuthContext, refuseInPatientPortal, Roles, UserOnly, type UserOnlyContext } from '../common/auth';
 import { PrismaService } from '../db/prisma.service';
 import { maskMobile } from './security-events.service';
 
@@ -18,6 +18,7 @@ export class SecurityController {
 
   @UserOnly() @Get('overview')
   overview(@Req() req: Req_) {
+    refuseInPatientPortal(req.auth);
     const { userId, sessionId } = req.auth;
     return this.db.system(async (tx) => {
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
@@ -66,6 +67,7 @@ export class SecurityController {
   /** "This was me": the alert stays in the history but stops showing as open. Own alerts only. */
   @UserOnly() @Post('alerts/:id/ack') @HttpCode(200)
   ack(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string) {
+    refuseInPatientPortal(req.auth);
     return this.db.system(async (tx) => {
       const { count } = await tx.securityEvent.updateMany({ where: { id, userId: req.auth.userId, acknowledgedAt: null }, data: { acknowledgedAt: new Date() } });
       if (!count) throw new NotFoundException('Alert not found');
