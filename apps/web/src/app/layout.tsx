@@ -8,7 +8,7 @@ import { LangProvider } from '@/lib/i18n';
 // Hindi and Gujarati letters fall back to the phone's own Noto fonts.
 const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-inter' });
 
-export const metadata: Metadata = { title: 'Clinic Assistant', description: 'WhatsApp-first clinic assistant' };
+export const metadata: Metadata = { title: 'AI Client Assistance', description: 'WhatsApp-first assistant for clinics and small businesses' };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

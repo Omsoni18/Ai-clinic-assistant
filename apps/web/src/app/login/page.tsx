@@ -147,8 +147,8 @@ function Login() {
           <LangSwitch tone="sky" />
         </div>
         <div className="rule-plus mt-5" />
-        <h1 className="mt-6 flex flex-wrap justify-between gap-x-6 font-heavy text-[17vw] leading-[0.82] sm:text-[11vw] lg:text-[8.5rem]">
-          {t('Clinic Assistant').split(' ').map((w, i) => (
+        <h1 className="mt-6 flex flex-wrap gap-x-[0.22em] font-heavy text-[12.5vw] leading-[0.84] sm:text-[9vw] lg:text-[7rem]">
+          {BRAND.split(' ').map((w, i) => (
             <span key={i} className="halftone inline-block animate-blur-in" data-text={w} style={{ animationDelay: `${i * 0.15}s` }}>{w}</span>
           ))}
         </h1>
@@ -168,14 +168,17 @@ function Login() {
 
         <div className="mt-8 grid flex-1 gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] lg:items-start">
           <div className="hidden lg:block">
-            <Spotlight label={chosen ? t(chosen.title) : t('Secure sign-in')} no={`No. ${chosen?.no ?? '000'}`}>
-              <ShaderGradient className="h-72" />
-              <div className="absolute inset-x-0 bottom-0 space-y-2 bg-void/85 p-4 text-[12px] backdrop-blur-[2px]">
-                <SecureLine>{t('Codes are checked on our server and expire in 5 minutes')}</SecureLine>
-                <SecureLine>{t('You only see the workspaces your account is allowed to open')}</SecureLine>
-                <SecureLine>{t('Your session is stored so page scripts cannot read it')}</SecureLine>
-              </div>
+            <Spotlight label={t('How patients book on WhatsApp')} no="No. 001">
+              <ShaderGradient className="h-[22rem]" />
+              <WhatsAppDemo />
             </Spotlight>
+            <p className="mt-3 max-w-md text-sm text-steel">{t('The AI receptionist answers patients on your WhatsApp number, books them in and sends their token, reminders and prescriptions.')}</p>
+            <div className="mt-6 max-w-md space-y-2 border-t-[0.8px] border-ink pt-4 text-[12px]">
+              <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em]"><LockIcon className="h-3 w-3" />{t('Secure sign-in')}</p>
+              <SecureLine>{t('Codes are checked on our server and expire in 5 minutes')}</SecureLine>
+              <SecureLine>{t('You only see the workspaces your account is allowed to open')}</SecureLine>
+              <SecureLine>{t('Your session is stored so page scripts cannot read it')}</SecureLine>
+            </div>
           </div>
 
           <div className="w-full lg:justify-self-end lg:max-w-md">
@@ -249,7 +252,7 @@ function Login() {
                   <div>
                     <p className="kicker">{t('Two-step check')}</p>
                     <h2 className="mt-2 font-display text-3xl leading-none">{t('Authenticator code')}</h2>
-                    <p className="mt-2 text-sm text-slate-600">{mfaMode === 'code' ? t('Open your authenticator app and enter the 6-digit code for Clinic Assistant.') : t('Enter one of the recovery codes you saved when you set up the app. Each works once.')}</p>
+                    <p className="mt-2 text-sm text-slate-600">{mfaMode === 'code' ? t('Open your authenticator app and enter the 6-digit code for AI Client Assistance.') : t('Enter one of the recovery codes you saved when you set up the app. Each works once.')}</p>
                   </div>
                   {mfaMode === 'code'
                     ? <CodeInput value={code} onChange={(v) => { setCode(v); setCodeBad(false); }} onComplete={(v) => verifyMfa(v)} disabled={busy} invalid={codeBad} label={t('Authenticator code')} />
@@ -345,6 +348,42 @@ function PortalChip({ portal, onChange }: { portal?: (typeof PORTALS)[number]; o
         {t(portal.title)}
       </span>
       <button type="button" onClick={onChange} className="text-[11px] font-semibold uppercase tracking-[0.1em] underline-offset-2 hover:underline">{t('Change')}</button>
+    </div>
+  );
+}
+
+/** The product name. A brand, so it is the same in every language. */
+const BRAND = 'AI Client Assistance';
+
+/** A sample chat (sent exactly as patients write) that plays out on a loop, to show what the WhatsApp bot does. */
+const DEMO: { me: boolean; text: string }[] = [
+  { me: false, text: 'Kal doctor se milna hai' },
+  { me: true, text: 'Sure! Dr. Shah has these times tomorrow: 10:30, 11:00, 5:15 pm' },
+  { me: false, text: '11:00' },
+  { me: true, text: 'Booked ✓ Tomorrow 11:00 with Dr. Shah. Your token is 07. We will remind you 2 hours before.' },
+];
+
+function WhatsAppDemo() {
+  const [shown, setShown] = useState(DEMO.length);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    setShown(0);
+    let n = 0;
+    const timer = setInterval(() => { n = (n + 1) % (DEMO.length + 3); setShown(Math.min(n, DEMO.length)); }, 1600);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="absolute inset-0 flex flex-col justify-end gap-2 p-4" aria-hidden>
+      {DEMO.slice(0, shown).map((m, i) => (
+        <div key={i} className={`max-w-[78%] animate-rise border-[0.8px] border-ink px-3 py-2 text-[13px] leading-snug shadow-[2px_2px_0_0_#0a0a0a] ${m.me ? 'self-end bg-pop' : 'self-start bg-void'}`}>
+          {m.text}
+        </div>
+      ))}
+      {shown < DEMO.length && shown % 2 === 1 && (
+        <div className="flex gap-1 self-end border-[0.8px] border-ink bg-pop px-3 py-2.5">
+          {[0, 1, 2].map((i) => <span key={i} className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink" style={{ animationDelay: `${i * 0.2}s` }} />)}
+        </div>
+      )}
     </div>
   );
 }
