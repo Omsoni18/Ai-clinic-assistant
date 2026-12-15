@@ -52,6 +52,17 @@ export class AuthController {
     return deliver(res, out, tokenMode === 'bearer');
   }
 
+  /** Platform-admin sign-in with the server's admin passcode (instead of an SMS code). */
+  @Public() @Post('admin/passcode') @HttpCode(200)
+  async adminPasscode(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const { mobile, passcode, tokenMode } = parse(
+      z.object({ mobile: mobileSchema, passcode: z.string().min(1).max(200), tokenMode: z.enum(['cookie', 'bearer']).optional() }),
+      body,
+    );
+    const m = { ...meta(req), deviceHash: deviceHashFor(req, res) };
+    return deliver(res, await this.auth.adminPasscodeLogin(mobile, passcode, m), tokenMode === 'bearer');
+  }
+
   /** Portals this person may open, from the database. */
   @UserOnly() @Get('workspaces')
   workspaces(@Req() req: AuthedReq) {
@@ -116,7 +127,7 @@ export class AuthController {
 
   @UserOnly() @StepUp() @Post('mfa/setup') @HttpCode(200)
   mfaSetup(@Req() req: AuthedReq) {
-    return this.auth.mfaSetup(req.auth.userId);
+    return this.auth.mfaSetup(req.auth.userId, req.auth.sessionId);
   }
 
   @UserOnly() @StepUp() @Post('mfa/enable') @HttpCode(200)

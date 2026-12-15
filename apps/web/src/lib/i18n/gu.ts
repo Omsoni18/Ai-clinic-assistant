@@ -924,4 +924,13 @@ export const gu: Record<string, string> = {
   'Changes are paused until you are back online.': 'ઇન્ટરનેટ પાછું આવે ત્યાં સુધી ફેરફારો અટકેલા છે.',
   'You are offline.': 'તમે ઑફલાઇન છો.',
   'Showing the queue saved at {time}. Changes are paused until you are back online.': '{time} વાગ્યે સાચવેલી કતાર દેખાય છે. ઇન્ટરનેટ પાછું આવે ત્યાં સુધી ફેરફારો અટકેલા છે.',
+  'Admin sign-in': 'એડમિન સાઇન-ઇન',
+  'Admin passcode': 'એડમિન પાસકોડ',
+  'Only for the platform owner. Too many wrong tries lock this sign-in for an hour.': 'ફક્ત પ્લેટફોર્મ માલિક માટે. ઘણા ખોટા પ્રયાસો પછી આ સાઇન-ઇન એક કલાક માટે બંધ થાય છે.',
+  'Set up your authenticator app. It is required for platform admins.': 'તમારી ઑથેન્ટિકેટર ઍપ સેટ કરો. પ્લેટફોર્મ એડમિન માટે તે જરૂરી છે.',
+  'Recovery codes': 'રિકવરી કોડ',
+  'Each works once if you lose your phone. Save them somewhere safe now; they are not shown again.': 'ફોન ખોવાય તો દરેક કોડ એક વાર ચાલે છે. તેને હમણાં સુરક્ષિત જગ્યાએ રાખો; તે ફરી નહીં દેખાય.',
+  'I saved them, open admin': 'સાચવી લીધા, એડમિન ખોલો',
+  'Back to sign-in': 'સાઇન-ઇન પર પાછા',
+  'Sign in with the admin passcode instead': 'તેના બદલે એડમિન પાસકોડથી સાઇન ઇન કરો',
 };

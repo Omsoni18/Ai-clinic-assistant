@@ -33,6 +33,12 @@ services:
         sync: false
       - key: MSG91_OTP_TEMPLATE_ID
         sync: false
+      # Platform-admin passcode sign-in (instead of an SMS code): the scrypt hash from
+      # `pnpm --filter @clinic/api admin-passcode-hash`, and the one mobile number it works for.
+      - key: ADMIN_PASSCODE_HASH
+        sync: false
+      - key: ADMIN_PASSCODE_MOBILE
+        sync: false
       - key: APP_DB_PASSWORD
         generateValue: true
       - key: JWT_SECRET

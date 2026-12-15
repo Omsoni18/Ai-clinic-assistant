@@ -1,0 +1,91 @@
+import type { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { hashPasscode, verifyPasscode } from '../src/auth/admin-passcode';
+import { bootApp, http, login, owner, resetDb, totpCode } from './helpers';
+
+const MOBILE = '9811100001';
+const PASS = 'correct horse battery';
+
+describe('platform admin passcode sign-in', () => {
+  let app: INestApplication;
+  const post = (body: Record<string, unknown>) => request(app.getHttpServer()).post('/auth/admin/passcode').send({ tokenMode: 'bearer', ...body });
+
+  beforeAll(async () => {
+    await resetDb();
+    ({ app } = await bootApp());
+  });
+  afterEach(async () => {
+    await owner.rateLimit.deleteMany({});
+  });
+  afterAll(async () => {
+    delete process.env.ADMIN_PASSCODE_HASH;
+    delete process.env.ADMIN_PASSCODE_MOBILE;
+    await app.close();
+    await owner.$disconnect();
+  });
+
+  it('hashes with a salt and checks in constant time', () => {
+    const a = hashPasscode(PASS);
+    expect(a).toMatch(/^scrypt:32768:8:1:/);
+    expect(a).not.toContain(PASS);
+    expect(hashPasscode(PASS)).not.toBe(a);
+    expect(verifyPasscode(PASS, a)).toBe(true);
+    expect(verifyPasscode('wrong', a)).toBe(false);
+    expect(verifyPasscode(PASS, 'garbage')).toBe(false);
+  });
+
+  it('is off unless the server has a hash and a number', async () => {
+    await post({ mobile: MOBILE, passcode: PASS }).expect(401);
+    expect(await owner.user.count({ where: { mobile: `91${MOBILE}` } })).toBe(0);
+  });
+
+  it('first sign-in grants admin, needs the authenticator, and sets it up from the web', async () => {
+    process.env.ADMIN_PASSCODE_HASH = hashPasscode(PASS);
+    process.env.ADMIN_PASSCODE_MOBILE = MOBILE;
+    const r = await post({ mobile: MOBILE, passcode: PASS }).expect(200);
+    expect(r.body).toMatchObject({ workspace: 'ADMIN', mfaEnrolmentRequired: true });
+    const tok = r.body.token as string;
+    // No admin data before the authenticator is set up.
+    const blocked = await http(app, tok).get('/admin/clinics').expect(403);
+    expect(blocked.body.code).toBe('MFA_ENROLMENT_REQUIRED');
+    const setup = await http(app, tok).post('/auth/mfa/setup').expect(200);
+    await http(app, tok).post('/auth/mfa/enable').send({ code: await totpCode(setup.body.secret) }).expect(200);
+    await http(app, tok).get('/admin/clinics').expect(200);
+    const user = await owner.user.findUniqueOrThrow({ where: { mobile: `91${MOBILE}` } });
+    expect(user.platformRole).toBe('SUPER');
+    expect(await owner.platformAuditLog.count({ where: { userId: user.id, action: 'grant_admin' } })).toBe(1);
+
+    // Next time the authenticator is asked for, and cannot be replaced from the web.
+    const again = await post({ mobile: MOBILE, passcode: PASS }).expect(200);
+    expect(again.body).toMatchObject({ mfaRequired: true, mfaEnrolmentRequired: false });
+    const t2 = again.body.token as string;
+    await http(app, t2).get('/admin/clinics').expect(401);
+    await http(app, t2).post('/auth/mfa/verify').send({ code: await totpCode(setup.body.secret) }).expect(200);
+    await http(app, t2).get('/admin/clinics').expect(200);
+    await http(app, t2).post('/auth/mfa/setup').expect(400);
+  });
+
+  it('refuses a wrong passcode or another number, and locks after five tries', async () => {
+    process.env.ADMIN_PASSCODE_HASH = hashPasscode(PASS);
+    process.env.ADMIN_PASSCODE_MOBILE = MOBILE;
+    await post({ mobile: '9811100002', passcode: PASS }).expect(401);
+    for (let i = 0; i < 4; i++) await post({ mobile: MOBILE, passcode: `nope ${i}` }).expect(401);
+    const locked = await post({ mobile: MOBILE, passcode: PASS }).expect(429);
+    expect(locked.body.code).toBe('LOCKED');
+    const fails = await owner.securityEvent.findMany({ where: { type: 'login_failed' } });
+    expect(fails.length).toBeGreaterThanOrEqual(5);
+    for (const f of fails) expect(JSON.stringify(f)).not.toContain('nope');
+    expect(await owner.user.count({ where: { mobile: '919811100002', platformAdmin: true } })).toBe(0);
+  });
+
+  it('an admin who signed in by SMS code still cannot set up an authenticator from the web', async () => {
+    process.env.ADMIN_PASSCODE_HASH = hashPasscode(PASS);
+    process.env.ADMIN_PASSCODE_MOBILE = MOBILE;
+    await owner.user.create({ data: { mobile: '919811100003', platformAdmin: true, platformRole: 'SUPER' } });
+    const { token } = await login(app, '9811100003', 'admin');
+    const u = await owner.user.findUniqueOrThrow({ where: { mobile: '919811100003' } });
+    await owner.session.updateMany({ where: { userId: u.id }, data: { stepUpAt: new Date() } });
+    const r = await http(app, token).post('/auth/mfa/setup').expect(403);
+    expect(r.body.message).toMatch(/from the server/);
+  });
+});
