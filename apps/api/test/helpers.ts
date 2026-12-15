@@ -49,10 +49,27 @@ export async function bootApp() {
   return { app, gemini };
 }
 
-export async function login(app: INestApplication, mobile: string, portal?: string): Promise<{ token: string; body: any }> {
+/** Only the OTP step: the session opens no hospital or clinic (those need their access code). */
+export async function otpLogin(app: INestApplication, mobile: string, portal?: string): Promise<{ token: string; body: any }> {
   const r1 = await request(app.getHttpServer()).post('/auth/otp/request').send({ mobile }).expect(200);
   const r2 = await request(app.getHttpServer()).post('/auth/otp/verify').send({ mobile, code: r1.body.devCode, tokenMode: 'bearer', portal }).expect(200);
   return { token: r2.body.token, body: r2.body };
+}
+
+/**
+ * Signs in the way staff do: OTP, then, for someone whose only workspace is one hospital or
+ * clinic, that organisation's access code (from accessCodeFor). Other cases stop after the OTP.
+ */
+export async function login(app: INestApplication, mobile: string, portal?: string): Promise<{ token: string; body: any }> {
+  const first = await otpLogin(app, mobile, portal);
+  const wantsCode = portal === 'clinic' || portal === 'hospital' || portal === 'doctor';
+  if ((portal && !wantsCode) || first.body.workspace || first.body.mfaRequired) return first;
+  const coded = (first.body.workspaces as any[]).filter((w) => w.kind === 'CLINIC' && w.needsCode);
+  if ((!wantsCode && first.body.workspaces.length !== 1) || coded.length !== 1 || !ORG_CODES.has(coded[0].clinicId)) return first;
+  const r = await request(app.getHttpServer()).post('/auth/portal').set('Authorization', `Bearer ${first.token}`)
+    .send({ portal: coded[0].portal, accessCode: ORG_CODES.get(coded[0].clinicId) });
+  if (r.status !== 200) return first; // e.g. a paused clinic: the test checks what happens next
+  return { token: r.body.token as string, body: { ...first.body, ...r.body } };
 }
 
 /** Signs in and opens one workspace (PATIENT, ADMIN or CLINIC) on the new session. */
@@ -60,8 +77,30 @@ export async function loginTo(app: INestApplication, mobile: string, kind: 'PATI
   const first = await login(app, mobile);
   if (first.body.workspace === kind && (!clinicId || first.body.clinicId === clinicId)) return first;
   const r = await request(app.getHttpServer()).post('/auth/workspace')
-    .set('Authorization', `Bearer ${first.token}`).send({ kind, clinicId }).expect(200);
+    .set('Authorization', `Bearer ${first.token}`).send({ kind, clinicId, accessCode: clinicId ? ORG_CODES.get(clinicId) : undefined }).expect(200);
   return { token: r.body.token as string, body: { ...first.body, ...r.body } };
+}
+
+/** Each test organisation's staff sign-in code, as its owner would have it written down. */
+export const ORG_CODES = new Map<string, string>();
+export const accessCodeFor = (clinicId: string) => ORG_CODES.get(clinicId)!;
+
+/** Gives an organisation a sign-in code directly in the database (as admin would), and remembers it. */
+export async function issueOrgCode(clinicId: string, opts: { days?: number } = {}) {
+  const { newCode, normalize, hashCode, orgPortal } = await import('../src/access-codes/codes');
+  return owner.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+    const org = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId } });
+    const type = orgPortal(org) === 'hospital' ? 'HOSPITAL' : 'CLINIC';
+    const plain = newCode(type);
+    const n = normalize(plain, type)!;
+    await tx.accessCode.updateMany({ where: { clinicId, kind: 'LOGIN', revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'rotated' } });
+    const row = await tx.accessCode.create({
+      data: { type, kind: 'LOGIN', codeHash: hashCode(n), hint: n.slice(-4), clinicId, expiresAt: new Date(Date.now() + (opts.days ?? 365) * 86_400_000) },
+    });
+    ORG_CODES.set(clinicId, plain);
+    return { plain, row };
+  });
 }
 
 /** Next date (not today) that falls on a Monday, in IST */
@@ -112,6 +151,9 @@ export async function seedClinic(name = 'Test Dental', prefix = '90000') {
       });
     }
     return { clinic, users, doctor, patients: [p1, p2] };
+  }).then(async (seed) => {
+    await issueOrgCode(seed.clinic.id);
+    return { ...seed, accessCode: ORG_CODES.get(seed.clinic.id)! };
   });
 }
 
@@ -178,6 +220,19 @@ export async function useAdminPasscodeFor(mobile: string) {
   process.env.ADMIN_PASSCODE_HASH = testPasscodeHash;
   process.env.ADMIN_PASSCODE_MOBILE = mobile;
 }
+/** Each test admin's own administrator access code (issued as the deployment bootstrap would). */
+export const ADMIN_CODES = new Map<string, string>();
+export async function adminCodeFor(app: INestApplication, mobile: string) {
+  const { AccessCodesService } = await import('../src/access-codes/access-codes.service');
+  const { PrismaService } = await import('../src/db/prisma.service');
+  const user = await app.get(PrismaService).system((tx) => tx.user.findUnique({ where: { mobile: `91${mobile}` } }));
+  if (!user) return undefined;
+  const svc = app.get(AccessCodesService);
+  if (!ADMIN_CODES.has(user.id) || (await svc.adminBootstrapAllowed(user.id))) {
+    ADMIN_CODES.set(user.id, (await svc.issueAdminCode({ userId: user.id }, user.id)).code);
+  }
+  return ADMIN_CODES.get(user.id);
+}
 export async function adminLogin(app: INestApplication, mobile: string, role: 'SUPER' | 'SECURITY' | 'BILLING' | 'SUPPORT' = 'SUPER', existingSecret?: string) {
   const { AdminService } = await import('../src/admin/admin.service');
   const { PrismaService } = await import('../src/db/prisma.service');
@@ -187,7 +242,8 @@ export async function adminLogin(app: INestApplication, mobile: string, role: 'S
     secret = enrolment?.secret ?? (await new AdminService(app.get(PrismaService)).resetMfa(`91${mobile}`)).secret;
   }
   await useAdminPasscodeFor(mobile);
-  const r = await request(app.getHttpServer()).post('/auth/admin/passcode').send({ mobile, passcode: TEST_ADMIN_PASSCODE, tokenMode: 'bearer' }).expect(200);
+  const accessCode = await adminCodeFor(app, mobile);
+  const r = await request(app.getHttpServer()).post('/auth/admin/passcode').send({ mobile, passcode: TEST_ADMIN_PASSCODE, accessCode, tokenMode: 'bearer' }).expect(200);
   const token = r.body.token as string;
   await request(app.getHttpServer()).post('/auth/mfa/verify').set('Authorization', `Bearer ${token}`).send({ code: await totpCode(secret) }).expect(200);
   return { token, body: r.body, secret };

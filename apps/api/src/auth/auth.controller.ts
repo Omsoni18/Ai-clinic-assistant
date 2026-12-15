@@ -16,7 +16,10 @@ const meta = (req: Request): SessionMeta => {
   const device = readCookie(req, DEVICE_COOKIE);
   return { ip: req.ip, userAgent: req.headers['user-agent'], deviceHash: device ? hashDevice(device) : null };
 };
-const intentSchema = z.enum(['client', 'doctor', 'patient', 'admin']).optional();
+/** The portal chosen on the login page. A request only: the server decides what opens. ('doctor' is the old clinic name.) */
+const portalSchema = z.enum(['patient', 'client', 'hospital', 'clinic', 'admin', 'doctor']);
+const intentSchema = portalSchema.optional();
+const accessCodeSchema = z.string().trim().min(1).max(64);
 const codeSchema = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code');
 
 /**
@@ -55,12 +58,35 @@ export class AuthController {
   /** Platform-admin sign-in with the server's admin passcode (instead of an SMS code). */
   @Public() @Post('admin/passcode') @HttpCode(200)
   async adminPasscode(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
-    const { mobile, passcode, tokenMode } = parse(
-      z.object({ mobile: mobileSchema, passcode: z.string().min(1).max(200), tokenMode: z.enum(['cookie', 'bearer']).optional() }),
+    const { mobile, passcode, accessCode, tokenMode } = parse(
+      z.object({
+        mobile: mobileSchema, passcode: z.string().min(1).max(200), accessCode: z.string().trim().max(64).optional(),
+        tokenMode: z.enum(['cookie', 'bearer']).optional(),
+      }),
       body,
     );
     const m = { ...meta(req), deviceHash: deviceHashFor(req, res) };
-    return deliver(res, await this.auth.adminPasscodeLogin(mobile, passcode, m), tokenMode === 'bearer');
+    return deliver(res, await this.auth.adminPasscodeLogin(mobile, passcode, m, accessCode), tokenMode === 'bearer');
+  }
+
+  /** First admin sign-in only: issues the administrator's own access code after the authenticator check. Shown once. */
+  @UserOnly() @Post('admin/access-code/bootstrap') @HttpCode(200)
+  adminAccessCodeBootstrap(@Req() req: AuthedReq) {
+    return this.auth.adminAccessCodeBootstrap(req.auth.userId, req.auth.sessionId, meta(req));
+  }
+
+  /**
+   * Opens the portal chosen on the login page (after the OTP): patient, client, or a hospital or
+   * clinic with its access code. Refused with PORTAL_DENIED when this account may not open it.
+   */
+  @UserOnly() @Post('portal') @HttpCode(200)
+  async portal(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const input = parse(z.object({
+      portal: portalSchema, accessCode: accessCodeSchema.optional(), clinicId: z.uuid().optional(), remember: z.boolean().optional(),
+    }), body);
+    const out = await this.auth.openPortal(req.auth.userId, req.auth.sessionId, input, meta(req));
+    if (!out.token || !out.sessionId) return { workspace: null, choices: out.choices };
+    return deliver(res, out as typeof out & { token: string; sessionId: string }, !req.auth.viaCookie);
   }
 
   /** Portals this person may open, from the database. */
@@ -71,7 +97,7 @@ export class AuthController {
 
   @UserOnly() @Post('workspace') @HttpCode(200)
   async workspace(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
-    const input = parse(z.object({ kind: z.enum(Workspace), clinicId: z.uuid().optional(), remember: z.boolean().optional() }), body);
+    const input = parse(z.object({ kind: z.enum(Workspace), clinicId: z.uuid().optional(), remember: z.boolean().optional(), accessCode: accessCodeSchema.optional() }), body);
     const out = await this.auth.selectWorkspace(req.auth.userId, req.auth.sessionId, input, meta(req));
     return deliver(res, out, !req.auth.viaCookie);
   }

@@ -9,6 +9,8 @@ import { Role } from '../../generated/prisma/enums';
 import { dbDate, minutes } from '../common/time';
 import { SubscriptionsService } from '../plans/subscriptions.service';
 import { isClinic, specialtySchema } from './specialties';
+import { AccessCodesService } from '../access-codes/access-codes.service';
+import { orgNeedsCode } from '../access-codes/codes';
 
 const clinicPatch = z.object({
   name: z.string().min(2),
@@ -60,7 +62,10 @@ const scheduleInput = z.array(
 
 @Controller()
 export class ClinicsController {
-  constructor(private readonly db: PrismaService, private readonly auditLog: AuditService, private readonly subs: SubscriptionsService) {}
+  constructor(
+    private readonly db: PrismaService, private readonly auditLog: AuditService, private readonly subs: SubscriptionsService,
+    private readonly codes: AccessCodesService,
+  ) {}
 
   // ----- Clinic profile -----
 
@@ -79,10 +84,10 @@ export class ClinicsController {
   }
 
   @Roles() @Patch('clinic')
-  updateClinic(@Auth() auth: AuthContext, @Body() body: unknown) {
+  async updateClinic(@Auth() auth: AuthContext, @Body() body: unknown) {
     const data = parse(clinicPatch, body);
     if (data.whatsappNumber) data.whatsappNumber = data.whatsappNumber.replace(/\D/g, '');
-    return this.db.tenant(auth.clinicId, async (tx) => {
+    const updated = await this.db.tenant(auth.clinicId, async (tx) => {
       if (data.reminderSettings) {
         const current = await tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, select: { reminderSettings: true } });
         data.reminderSettings = settingsOf({ ...settingsOf(current.reminderSettings), ...data.reminderSettings });
@@ -90,6 +95,19 @@ export class ClinicsController {
       const { razorpaySecretEnc: _s, razorpayWebhookSecretEnc: _w, ...updated } = await tx.clinic.update({ where: { id: auth.clinicId }, data });
       return updated;
     });
+    // A business that becomes a clinic or hospital gets its access code now (shown to the owner
+    // once), and this session counts as having proved it, so the owner is not locked out.
+    if (orgNeedsCode(updated)) {
+      const issued = await this.db.system(async (tx) => {
+        const session = await tx.session.findUniqueOrThrow({ where: { id: auth.sessionId }, select: { accessVerifiedAt: true } });
+        if (session.accessVerifiedAt) return null;
+        const out = await this.codes.rotateOrgCode({ userId: auth.userId, ip: auth.ip }, auth.clinicId, {}, tx);
+        await tx.session.update({ where: { id: auth.sessionId }, data: { accessCodeId: out.id, accessVerifiedAt: new Date() } });
+        return out;
+      });
+      if (issued) return { ...updated, accessCode: { code: issued.code, type: issued.type, expiresAt: issued.expiresAt } };
+    }
+    return updated;
   }
 
   // ----- Plan and subscription (owner) -----

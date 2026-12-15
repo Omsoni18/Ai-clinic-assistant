@@ -9,6 +9,7 @@ import type { Request, Response } from 'express';
 import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
 import { env } from '../config/env';
 import { PrismaService, type Tx } from '../db/prisma.service';
+import { orgNeedsCode } from '../access-codes/codes';
 
 export interface AuthContext {
   userId: string;
@@ -98,7 +99,11 @@ export function deviceHashFor(req: Request, res: Response): string {
   return hashDevice(raw);
 }
 
-export interface StartOptions { workspace?: Workspace | null; mfaAt?: Date | null; via?: 'otp' | 'admin_passcode' }
+export interface StartOptions {
+  workspace?: Workspace | null; mfaAt?: Date | null; via?: 'otp' | 'admin_passcode';
+  /** The hospital, clinic or administrator access code checked for this session, if any. */
+  accessCodeId?: string | null;
+}
 
 /**
  * Starts a session (one signed-in device) and returns its token. The token only names the
@@ -114,6 +119,8 @@ export async function startSession(
       workspace: opts.workspace ?? (clinicId ? Workspace.CLINIC : null),
       mfaAt: opts.mfaAt ?? null,
       via: opts.via ?? null,
+      accessCodeId: opts.accessCodeId ?? null,
+      accessVerifiedAt: opts.accessCodeId ? new Date() : null,
       ip: meta.ip?.slice(0, 64),
       userAgent: meta.userAgent?.slice(0, 300),
       deviceHash: meta.deviceHash ?? null,
@@ -233,7 +240,7 @@ export class AuthGuard implements CanActivate {
       const membership = session.clinicId
         ? await tx.membership.findUnique({
             where: { userId_clinicId: { userId: session.userId, clinicId: session.clinicId } },
-            include: { clinic: { select: { suspendedAt: true } } },
+            include: { clinic: { select: { suspendedAt: true, specialty: true, facilityType: true } } },
           })
         : null;
       const user = await tx.user.findUnique({
@@ -262,9 +269,18 @@ export class AuthGuard implements CanActivate {
       }
       if (!user.mfaEnabledAt) throw new ForbiddenException({ message: 'Platform admins must set up an authenticator app first', code: 'MFA_ENROLMENT_REQUIRED' });
       if (!session.mfaAt) throw unauthorized('Enter the code from your authenticator app', 'MFA_REQUIRED');
+      // And the administrator's own access code, checked at this session's sign-in.
+      if (!session.accessVerifiedAt) {
+        throw new ForbiddenException({ message: 'Platform admin needs your administrator access code. Sign in again at the administrator page.', code: 'ADMIN_ACCESS_CODE_REQUIRED' });
+      }
       if (wantRoles.length && platformRole !== PlatformRole.SUPER && !wantRoles.includes(platformRole)) {
         throw new ForbiddenException('Your admin role cannot do this');
       }
+    }
+    // A hospital or clinic workspace is usable only by a session that proved the organisation's
+    // access code. Sessions from before access codes, or opened any other way, must sign in again.
+    if (workspace === Workspace.CLINIC && membership && orgNeedsCode(membership.clinic) && !session.accessVerifiedAt) {
+      throw unauthorized('Sign in again with your organisation access code.', 'ACCESS_CODE_REQUIRED');
     }
     const wantWorkspace = this.reflector.getAllAndOverride<Workspace | undefined>(WORKSPACE_KEY, targets);
     if (wantWorkspace && workspace !== wantWorkspace) {

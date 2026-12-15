@@ -54,6 +54,26 @@ export const env = {
     const d = (process.env.ADMIN_PASSCODE_MOBILE ?? '').replace(/\D/g, '');
     return d.length === 10 ? `91${d}` : d;
   },
+  /**
+   * Key for hashing hospital, clinic and administrator access codes (HMAC-SHA256). Falls back to
+   * OTP_PEPPER, then JWT_SECRET; set its own long random value in production. Changing it makes
+   * every existing access code stop working.
+   */
+  get accessCodePepper() { return process.env.ACCESS_CODE_PEPPER || process.env.OTP_PEPPER || required('JWT_SECRET'); },
+  /**
+   * Deployment-only reset of the administrator access code: an ISO time. If the passcode admin has
+   * no administrator code made after this time, their next passcode + authenticator sign-in may
+   * issue a new one (and revokes the old ones). Unset: only when they never had one.
+   */
+  get adminAccessCodeResetAt() {
+    const v = (process.env.ADMIN_ACCESS_CODE_RESET_AT ?? '').trim();
+    const d = v ? new Date(v) : null;
+    return d && !Number.isNaN(d.getTime()) ? d : null;
+  },
+  /** Access code tries one IP address may make in 15 minutes (right or wrong). */
+  get accessCodeIpTriesPer15Min() { return Number(process.env.ACCESS_CODE_IP_TRIES_PER_15_MIN ?? 60); },
+  /** Wrong access codes one account may enter in 15 minutes before it is locked out for the rest of the window. */
+  get accessCodeFailuresBeforeLock() { return Number(process.env.ACCESS_CODE_FAILURES_BEFORE_LOCK ?? 5); },
   get otpDevMode() { return process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production'; },
   /** Google Gemini key for the AI features. Free from aistudio.google.com. Empty turns AI off. */
   get geminiApiKey() { return (process.env.GEMINI_API_KEY ?? '').trim(); },

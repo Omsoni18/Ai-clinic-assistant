@@ -4,46 +4,67 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api, errorCode } from '@/lib/api';
-import { announceSignIn, homeFor, type Session, useSession, type WorkspaceOption } from '@/lib/session';
+import { announceSignIn, homeFor, type Portal, type Session, useSession, type WorkspaceOption } from '@/lib/session';
 import { pageAllows, safeNext, workspacesFor } from '@/lib/routes';
 import { ErrorNote, ROLE_LABEL } from '@/components/Shell';
 import { LangSwitch, useLang, useT } from '@/lib/i18n';
+import { tk } from '@/lib/i18n/keys';
 import { Logo } from '@/components/InkHelix';
 import { DotField } from '@/components/Paper';
 import { BusinessTypeSelect } from '@/components/BusinessTypeSelect';
 import { CodeInput } from '@/components/CodeInput';
 import { LockIcon } from '@/components/StepUp';
 
-type Step = 'mobile' | 'code' | 'mfa' | 'pick' | 'create' | 'denied';
+type Step = 'portal' | 'mobile' | 'code' | 'mfa' | 'access' | 'choose' | 'portal-denied' | 'savecode' | 'create' | 'denied';
+type ClinicOption = Extract<WorkspaceOption, { kind: 'CLINIC' }>;
+
+/** The five portals. Each has its own sign-in; hospital and clinic also ask for their access code. */
+const PORTALS: { key: Portal; no: string; title: string; text: string; code?: string }[] = [
+  { key: 'patient', no: '01', title: tk('Patient'), text: tk('Book and manage your appointments, records and messages.') },
+  { key: 'client', no: '02', title: tk('Client'), text: tk('Companies, finance and other businesses: services, appointments, finance and subscriptions.') },
+  { key: 'hospital', no: '03', title: tk('Hospital'), text: tk('Hospital staff.'), code: tk('Needs your hospital access code') },
+  { key: 'clinic', no: '04', title: tk('Clinic'), text: tk('Clinic staff.'), code: tk('Needs your clinic access code') },
+  { key: 'admin', no: '05', title: tk('Administrator'), text: tk('Platform administrators only.'), code: tk('Passcode, administrator access code and authenticator') },
+];
+const isPortal = (p: string | null): p is Portal => !!p && PORTALS.some((x) => x.key === p);
+const DENIED = tk('You do not have permission to access this portal. Please select an authorized account or contact your organization administrator.');
 
 /**
- * Sign in: mobile number, one-time code, the authenticator code when the account has one, and the
- * workspace when the account has several. Asked for only when a private page or action needs it;
- * `next` brings the person back there. Plain and quiet on purpose: no promotion here.
+ * One sign-in page for every portal: Patient, Client, Hospital, Clinic and Administrator.
  *
- * Opening /login while signed out always shows this form: nothing stored in the browser (an old
- * role, a last workspace) decides anything. Where a person goes afterwards comes only from the
- * session the server returns: their workspaces, roles and the page they asked for, if one of
- * their workspaces may open it. Otherwise they are told so and offered their own workspace.
+ * The portal chosen here is only a request. After the mobile number is verified (and the
+ * authenticator, when the account has one), the server opens that portal only if this account
+ * really has it: hospital and clinic also need the organisation's access code. When it may not,
+ * the person is told so and chooses again; they are never moved into another portal instead.
+ * Nothing stored in the browser (a last portal, a role) decides anything here.
  */
 function Login() {
   const router = useRouter();
   const params = useSearchParams();
-  const { refresh, session } = useSession();
+  const { refresh, session, signOut } = useSession();
   const t = useT();
   const register = params.get('register') === '1';
   const business = params.get('as') === 'business';
   const next = safeNext(params.get('next'));
   const expired = params.get('expired') === '1';
-  const [remember, setRemember] = useState(false);
+  const asked = params.get('portal');
+  // A page that asked for sign-in may suggest the patient portal; nothing else is preselected.
+  const nextPath = next?.split(/[?#]/)[0] ?? null;
+  const wants = nextPath ? workspacesFor(nextPath) : null;
+  const suggested: Portal | null = isPortal(asked) ? asked
+    : nextPath?.startsWith('/appointment') || (wants?.length === 1 && wants[0] === 'PATIENT') ? 'patient' : null;
+
+  const [portal, setPortal] = useState<Portal | null>(business ? 'client' : suggested);
+  const [step, setStep] = useState<Step>(business || suggested ? 'mobile' : 'portal');
   const [denied, setDenied] = useState<{ home: string } | null>(null);
-  const [step, setStep] = useState<Step>('mobile');
   const [mobile, setMobile] = useState('');
   const [code, setCode] = useState('');
   const [codeBad, setCodeBad] = useState(false);
   const [devCode, setDevCode] = useState<string | null>(null);
   const [resendIn, setResendIn] = useState(0);
-  const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
+  const [accessCode, setAccessCode] = useState('');
+  const [choices, setChoices] = useState<ClinicOption[]>([]);
+  const [newCode, setNewCode] = useState<{ code: string; type: string } | null>(null);
   const [mfaMode, setMfaMode] = useState<'code' | 'recovery'>('code');
   const [recovery, setRecovery] = useState('');
   const [help, setHelp] = useState(false);
@@ -53,32 +74,27 @@ function Login() {
   const { setKind } = useLang();
   useEffect(() => { setKind(step === 'create' ? form.specialty : null); }, [step, form.specialty, setKind]);
 
-  /**
-   * Once a workspace is open: back to the page that asked when this workspace may open it, else
-   * the workspace's own home. Null means the page asked for is not allowed: say so instead.
-   */
-  const destination = useCallback((s: Pick<Session, 'workspace' | 'role' | 'doctorId'>): string | null => {
-    if (next && !pageAllows(next.split(/[?#]/)[0], s.workspace)) return null;
-    return next ?? homeFor(s);
-  }, [next]);
+  // Administrator has its own sign-in page (passcode, administrator code, authenticator).
+  useEffect(() => { if (portal === 'admin') router.push('/login/admin'); }, [portal, router]);
 
+  /** After a workspace opens: the page that asked, if this workspace may open it, else its own home. */
   const go = useCallback((s: Session) => {
-    const to = destination(s);
-    if (to) { router.replace(to); return; }
-    setWorkspaces(s.workspaces);
-    setDenied({ home: homeFor(s) });
-    setStep('denied');
-  }, [destination, router]);
+    if (next && !pageAllows(next.split(/[?#]/)[0], s.workspace)) {
+      setDenied({ home: homeFor(s) });
+      setStep('denied');
+      return;
+    }
+    router.replace(next ?? homeFor(s));
+  }, [next, router]);
 
-  // Coming back signed in: finish MFA, pick another workspace, or carry on.
+  // Coming back signed in: finish the authenticator, or choose a portal when none is open.
   useEffect(() => {
     if (!session) return;
     if (session.mfa.required) { setStep('mfa'); return; }
-    if (params.get('switch') || !(session.clinicId || session.workspace)) {
-      setWorkspaces(session.workspaces);
-      setStep(business && !session.workspaces.some((w) => w.kind === 'CLINIC') ? 'create' : 'pick');
-    } else go(session);
-  }, [params, session, business, go]);
+    if (params.get('switch') || params.get('denied') || !session.workspace) {
+      setStep((s) => (s === 'mobile' || s === 'code' ? 'portal' : s));
+    } else if (step === 'mobile' || step === 'portal') go(session);
+  }, [session]);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -99,17 +115,38 @@ function Login() {
     go(s);
   }, [refresh, go]);
 
-  // Which workspace the page asked for suggests which to open when the account has several. It
-  // grants nothing: the server only opens one this account really has.
-  const nextPath = next?.split(/[?#]/)[0] ?? null;
-  const wants = nextPath ? workspacesFor(nextPath) : null;
-  const portal = business ? 'client'
-    : nextPath?.startsWith('/appointment') || (wants?.length === 1 && wants[0] === 'PATIENT') ? 'patient'
-      : wants?.length === 1 && wants[0] === 'CLINIC' ? 'client' : undefined;
+  /**
+   * Asks the server to open the chosen portal for this signed-in person. Patient and client open
+   * straight away when the account has them; hospital and clinic go on to the access code.
+   */
+  const openChosen = async (p: Portal, extra: { clinicId?: string; accessCode?: string } = {}) => {
+    if (p === 'admin') { router.push('/login/admin'); return; }
+    if ((p === 'hospital' || p === 'clinic') && !extra.accessCode) { setAccessCode(''); setStep('access'); return; }
+    try {
+      const r = await api<{ workspace: string | null; choices?: ClinicOption[]; accessCode?: { code: string; type: string } | null }>(
+        '/auth/portal', { method: 'POST', json: { portal: p, ...extra } });
+      if (!r.workspace && r.choices?.length) { setChoices(r.choices); setStep('choose'); return; }
+      await refresh();
+      if (r.accessCode) { setNewCode(r.accessCode); setStep('savecode'); return; }
+      await land();
+    } catch (e) {
+      if (errorCode(e) === 'PORTAL_DENIED') { await refresh(); setStep('portal-denied'); return; }
+      throw e;
+    }
+  };
+
+  const choosePortal = (p: Portal) => {
+    setError(null);
+    setPortal(p);
+    if (p === 'admin') return; // the effect above opens the administrator page
+    // Already signed in (switching portal): no new OTP, straight to that portal's own check.
+    if (session && !session.mfa.required) { run(() => openChosen(p)); return; }
+    setStep('mobile');
+  };
 
   const sendCode = () => run(async () => {
     try {
-      const r = await api('/auth/otp/request', { method: 'POST', json: { mobile, portal } });
+      const r = await api('/auth/otp/request', { method: 'POST', json: { mobile, portal: portal ?? undefined } });
       setDevCode(r.devCode ?? null);
       setResendIn(r.resendAfterSeconds ?? 30);
       setCode('');
@@ -122,18 +159,27 @@ function Login() {
     }
   });
 
-  const afterSignIn = async (r: { workspace: string | null; workspaces: WorkspaceOption[] }) => {
-    if (r.workspace && !(business && r.workspace !== 'CLINIC')) return land();
+  /** Number (and authenticator) verified: on to the chosen portal, or to setting up a business. */
+  const afterVerified = async (r?: { workspace: string | null; workspaces: WorkspaceOption[]; portalDenied?: { message: string } | null; choices?: ClinicOption[] }) => {
+    if (business) {
+      const s = await refresh();
+      if (s?.workspaces.some((w) => w.kind === 'CLINIC')) { setStep('portal'); return; }
+      setStep('create');
+      return;
+    }
+    if (r?.workspace) return land();
     await refresh();
-    setWorkspaces(r.workspaces);
-    setStep(business && !r.workspaces.some((w) => w.kind === 'CLINIC') ? 'create' : 'pick');
+    if (r?.portalDenied) { setStep('portal-denied'); return; }
+    if (r?.choices?.length) { setChoices(r.choices); setStep('choose'); return; }
+    if (portal) return openChosen(portal);
+    setStep('portal');
   };
 
   const verify = (value = code) => run(async () => {
     try {
-      const r = await api('/auth/otp/verify', { method: 'POST', json: { mobile, code: value, portal } });
+      const r = await api('/auth/otp/verify', { method: 'POST', json: { mobile, code: value, portal: portal ?? undefined } });
       if (r.mfaRequired) { await refresh(); setStep('mfa'); return; }
-      await afterSignIn(r);
+      await afterVerified(r);
     } catch (e) {
       setCodeBad(true);
       setCode('');
@@ -146,18 +192,26 @@ function Login() {
       if (mfaMode === 'code') await api('/auth/mfa/verify', { method: 'POST', json: { code: value } });
       else await api('/auth/mfa/recover', { method: 'POST', json: { recoveryCode: recovery } });
     } catch (e) { setCode(''); setCodeBad(true); throw e; }
-    const s = (await refresh()) as Session | null;
-    if (s?.workspace || s?.clinicId) return land();
-    setWorkspaces(s?.workspaces ?? []);
-    setStep('pick');
+    const s = await refresh();
+    if (s?.workspace) return land();
+    await afterVerified();
   });
 
-  const open = (w: WorkspaceOption) => run(async () => {
-    await api('/auth/workspace', { method: 'POST', json: { ...(w.kind === 'CLINIC' ? { kind: w.kind, clinicId: w.clinicId } : { kind: w.kind }), remember } });
-    await land();
+  const submitAccess = () => run(async () => {
+    if (!portal) return;
+    await openChosen(portal, { accessCode: accessCode.trim() });
   });
 
-  const heading = step === 'denied' ? t('No access to that page') : step === 'mfa' ? t('Two-step check') : step === 'pick' ? t('Choose where to go') : step === 'create' ? t('Set up your organisation') : register ? t('Create your account') : t('Log in');
+  const heading = step === 'denied' ? t('No access to that page')
+    : step === 'portal-denied' ? t('No access to this portal')
+      : step === 'mfa' ? t('Two-step check')
+        : step === 'access' ? (portal === 'hospital' ? t('Hospital access code') : t('Clinic access code'))
+          : step === 'choose' ? t('Choose where to go')
+            : step === 'savecode' ? t('Save your access code')
+              : step === 'create' ? t('Set up your organisation')
+                : step === 'portal' ? t('Choose your portal')
+                  : register ? t('Create your account') : t('Log in');
+  const chosen = PORTALS.find((p) => p.key === portal);
 
   return (
     <div className="relative min-h-screen">
@@ -175,19 +229,46 @@ function Login() {
         <main className="mt-10 flex-1">
           <div key={step} className="card animate-rise space-y-5 p-6 sm:p-7">
             <div>
-              <p className="kicker flex items-center gap-1.5"><LockIcon className="h-3 w-3" />{t('Secure sign-in')}</p>
+              <p className="kicker flex items-center gap-1.5"><LockIcon className="h-3 w-3" />{chosen && step !== 'portal' ? t(chosen.title) : t('Secure sign-in')}</p>
               <h1 className="mt-2 font-heavy text-4xl leading-none tracking-tight">{heading}</h1>
             </div>
             <ErrorNote error={error} />
-            {expired && !session && (step === 'mobile' || step === 'code') && (
+            {expired && !session && (step === 'mobile' || step === 'code' || step === 'portal') && (
               <p role="status" className="border-[0.8px] border-ink/40 bg-surface-2 p-3 text-sm">{t('Your session has ended. Please log in again.')}</p>
+            )}
+
+            {step === 'portal' && (
+              <div className="space-y-2" role="list" aria-label={t('Portals')}>
+                {session && <p className="flex items-center gap-1.5 text-[12px] text-emerald-800"><LockIcon className="h-3 w-3" />{t('Signed in as {mobile}. Choose the portal to open.', { mobile: `+91 ••••••${session.user.mobile.slice(-4)}` })}</p>}
+                {PORTALS.map((p) => (
+                  <button key={p.key} role="listitem" onClick={() => choosePortal(p.key)} disabled={busy} data-portal={p.key}
+                    className="group flex w-full items-start gap-3 border-[0.8px] border-ink/60 bg-surface p-3 text-left transition hover:-translate-y-0.5 hover:border-ink hover:shadow-[4px_4px_0_0_#0a0a0a] disabled:opacity-50">
+                    <span className="mt-0.5 font-mono text-[11px] text-muted">{p.no}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">{t(p.title)}</span>
+                      <span className="block text-[12px] text-slate-600">{t(p.text)}</span>
+                      {p.code && <span className="mt-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted"><LockIcon className="h-3 w-3" />{t(p.code)}</span>}
+                    </span>
+                    <span aria-hidden className="text-lg transition group-hover:translate-x-0.5">→</span>
+                  </button>
+                ))}
+                {session && <button type="button" className="btn w-full text-muted" onClick={signOut}>{t('Sign out')}</button>}
+              </div>
             )}
 
             {step === 'denied' && denied && (
               <div className="space-y-3">
                 <p role="alert" className="text-sm text-slate-700">{t('Your account cannot open the page you asked for. Go to your own workspace, or choose another one you have access to.')}</p>
                 <button className="btn-primary w-full py-3 text-base" onClick={() => router.replace(denied.home)}>{t('Go to my workspace')}</button>
-                {workspaces.length > 1 && <button className="btn w-full" onClick={() => setStep('pick')}>{t('Choose another workspace')}</button>}
+                <button className="btn w-full" onClick={() => setStep('portal')}>{t('Choose another portal')}</button>
+              </div>
+            )}
+
+            {step === 'portal-denied' && (
+              <div className="space-y-3">
+                <p role="alert" className="border-[0.8px] border-red-700 bg-red-50 p-3 text-sm font-medium text-red-800">{t(DENIED)}</p>
+                <button className="btn-primary w-full py-3 text-base" onClick={() => { setError(null); setStep('portal'); }}>{t('Choose another portal')}</button>
+                <button className="btn w-full text-muted" onClick={signOut}>{t('Sign out')}</button>
               </div>
             )}
 
@@ -201,10 +282,12 @@ function Login() {
                       value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus aria-describedby="mobile-help" />
                   </div>
                   <p id="mobile-help" className="mt-1.5 text-[11px] text-muted">{t('We send a 6-digit code by SMS. We never call to ask for it.')}</p>
+                  {(portal === 'hospital' || portal === 'clinic') && <p className="mt-1.5 text-[11px] text-muted">{t('After the SMS code you enter your organisation access code.')}</p>}
                 </div>
                 <button className="btn-primary w-full py-3 text-base" disabled={busy || mobile.replace(/\D/g, '').length < 10}>
                   {busy ? <Spinner /> : null}{busy ? t('Sending…') : t('Send OTP')}
                 </button>
+                {!business && <button type="button" className="w-full text-[11px] font-semibold uppercase tracking-[0.1em] hover:underline" onClick={() => setStep('portal')}>{t('Change portal')}</button>}
               </form>
             )}
 
@@ -238,26 +321,50 @@ function Login() {
               </form>
             )}
 
-            {step === 'pick' && (
-              <div className="space-y-3">
+            {step === 'access' && (
+              <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submitAccess(); }}>
                 <p className="flex items-center gap-1.5 text-[12px] text-emerald-800"><LockIcon className="h-3 w-3" />{t('Number verified')}</p>
-                {workspaces.length === 0 && <p className="border-[0.8px] border-dashed border-ink/50 p-3 text-sm text-slate-600">{t('This number is not part of any clinic yet. Ask your clinic owner to add you, or set up your own clinic below.')}</p>}
-                <div className="space-y-2">
-                  {workspaces.map((w) => <WorkspaceCard key={w.kind === 'CLINIC' ? w.clinicId : w.kind} w={w} busy={busy} onOpen={() => open(w)} />)}
+                <div>
+                  <label className="label" htmlFor="access-code">{portal === 'hospital' ? t('Hospital access code') : t('Clinic access code')}</label>
+                  <input id="access-code" className="input py-3 font-mono text-base uppercase tracking-[0.12em]" autoComplete="off" spellCheck={false} autoFocus
+                    placeholder={portal === 'hospital' ? 'HSP-XXXX-XXXX-XXXX-XXXX' : 'CLN-XXXX-XXXX-XXXX-XXXX'} value={accessCode} onChange={(e) => setAccessCode(e.target.value)} aria-describedby="access-help" />
+                  <p id="access-help" className="mt-1.5 text-[11px] text-muted">{t('Your organisation owner or the platform team gives you this code, or a one-time invitation code. It works only for this portal.')}</p>
                 </div>
-                {workspaces.length > 1 && (
-                  <label className="flex items-center gap-2 text-[13px]">
-                    <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                    {t('Always open the one I choose when I log in')}
-                  </label>
-                )}
-                <button className="btn w-full text-muted" onClick={() => setStep('create')}>{t('Set up a new clinic or business')}</button>
+                <button className="btn-primary w-full py-3 text-base" disabled={busy || accessCode.replace(/[^0-9a-z]/gi, '').length < 16}>{busy ? <Spinner /> : <LockIcon />}{busy ? t('Checking…') : t('Open')}</button>
+                <button type="button" className="w-full text-[11px] font-semibold uppercase tracking-[0.1em] hover:underline" onClick={() => setStep('portal')}>{t('Choose another portal')}</button>
+              </form>
+            )}
+
+            {step === 'choose' && (
+              <div className="space-y-2">
+                <p className="text-sm text-slate-600">{t('Your account has more than one business here. Choose one.')}</p>
+                {choices.map((w) => (
+                  <button key={w.clinicId} disabled={busy || w.suspended} onClick={() => run(() => openChosen(portal ?? 'client', { clinicId: w.clinicId }))}
+                    className="group flex w-full items-center gap-3 border-[0.8px] border-ink/60 bg-surface p-3 text-left transition hover:-translate-y-0.5 hover:border-ink hover:shadow-[4px_4px_0_0_#0a0a0a] disabled:pointer-events-none disabled:opacity-50">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-semibold">{w.name}</span>
+                      <span className="block truncate text-[11px] uppercase tracking-[0.08em] text-muted">{w.suspended ? t('Paused') : t(ROLE_LABEL[w.role])}</span>
+                    </span>
+                    <span aria-hidden className="text-lg">→</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {step === 'savecode' && newCode && (
+              <div className="space-y-3">
+                <p className="text-sm text-slate-700">{newCode.type === 'HOSPITAL' ? t('This is your hospital access code. You and your staff need it to sign in to the Hospital portal.') : t('This is your clinic access code. You and your staff need it to sign in to the Clinic portal.')}</p>
+                <div className="break-all border-[0.8px] border-dashed border-ink bg-void px-3 py-3 text-center font-mono text-lg tracking-[0.12em]" data-testid="new-access-code">{newCode.code}</div>
+                <p className="text-[12px] text-red-800">{t('It is shown only now. Save it somewhere safe. You can make a new one later from Settings.')}</p>
+                <button className="btn-primary w-full" onClick={() => run(land)}>{t('I saved it, continue')}</button>
               </div>
             )}
 
             {step === 'create' && (
               <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(async () => {
-                await api('/auth/clinics', { method: 'POST', json: form });
+                const r = await api<{ accessCode?: { code: string; type: string } | null }>('/auth/clinics', { method: 'POST', json: form });
+                await refresh();
+                if (r.accessCode) { setNewCode(r.accessCode); setStep('savecode'); return; }
                 await land();
               }); }}>
                 <p className="text-sm text-slate-600">{t('Set up your clinic. You can add doctors, staff and timings next.')}</p>
@@ -267,11 +374,11 @@ function Login() {
                 <div><label className="label" htmlFor="clinic-name">{t('Clinic name')}</label><input id="clinic-name" className="input" value={form.clinicName} onChange={(e) => setForm({ ...form, clinicName: e.target.value })} /></div>
                 <div><label className="label" htmlFor="city">{t('City')}</label><input id="city" className="input" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></div>
                 <button className="btn-primary w-full" disabled={busy}>{t('Create clinic')}</button>
-                {workspaces.length > 0 && <button type="button" className="btn w-full text-muted" onClick={() => setStep('pick')}>{t('Back')}</button>}
+                <button type="button" className="btn w-full text-muted" onClick={() => setStep('portal')}>{t('Back')}</button>
               </form>
             )}
 
-            {(step === 'mobile' || step === 'code') && (
+            {(step === 'mobile' || step === 'code' || step === 'portal') && !session && (
               <div className="space-y-2 border-t-[0.8px] border-ink/30 pt-4 text-sm">
                 <p>
                   {register
@@ -284,6 +391,7 @@ function Login() {
                     <p>{t('There is no password to forget: each sign-in uses a new code sent to your mobile.')}</p>
                     <p>{t('No code arriving? Wait for the timer and tap Resend code, and check the number.')}</p>
                     <p>{t('Lost your authenticator app? Use one of your recovery codes at the next step.')}</p>
+                    <p>{t('Lost your hospital or clinic access code? Ask your organisation owner for the current one.')}</p>
                     <p>{t('Changed your mobile number? Ask your provider to update it, or')} <Link className="underline" href="/contact">{t('contact us')}</Link>.</p>
                   </div>
                 )}
@@ -291,6 +399,11 @@ function Login() {
             )}
           </div>
           {register && step === 'mobile' && <p className="mt-3 text-[12px] text-muted">{business ? t('After verifying your number you set up your organisation.') : t('Verifying your number creates your account. No password needed.')}</p>}
+          {step === 'portal' && !session && (
+            <p className="mt-3 text-[12px] text-muted">
+              <Link className="underline" href="/login?register=1&as=business">{t('Set up a new clinic or business')}</Link>
+            </p>
+          )}
         </main>
 
         <footer className="mt-8 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
@@ -300,26 +413,6 @@ function Login() {
         </footer>
       </div>
     </div>
-  );
-}
-
-function WorkspaceCard({ w, busy, onOpen }: { w: WorkspaceOption; busy: boolean; onOpen: () => void }) {
-  const t = useT();
-  const disabled = busy || (w.kind === 'CLINIC' && w.suspended) || (w.kind === 'ADMIN' && !w.mfaEnrolled);
-  const title = w.kind === 'CLINIC' ? w.name : w.kind === 'PATIENT' ? t('My dashboard') : t('Platform admin');
-  const sub = w.kind === 'CLINIC'
-    ? (w.suspended ? t('Paused') : [t(ROLE_LABEL[w.role]), w.isDoctor && w.role !== 'DOCTOR' ? t(ROLE_LABEL.DOCTOR) : null].filter(Boolean).join(' · '))
-    : w.kind === 'PATIENT' ? t('Appointments, providers and WhatsApp')
-    : w.mfaEnrolled ? t('{role} · authenticator required', { role: w.role }) : t('Authenticator not set up. Ask the platform owner.');
-  return (
-    <button onClick={onOpen} disabled={disabled}
-      className="group flex w-full items-center gap-3 border-[0.8px] border-ink/60 bg-surface p-3 text-left transition hover:-translate-y-0.5 hover:border-ink hover:shadow-[4px_4px_0_0_#0a0a0a] disabled:pointer-events-none disabled:opacity-50">
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-semibold">{title}</span>
-        <span className="block truncate text-[11px] uppercase tracking-[0.08em] text-muted">{sub}</span>
-      </span>
-      <span aria-hidden className="text-lg transition group-hover:translate-x-0.5">→</span>
-    </button>
   );
 }
 

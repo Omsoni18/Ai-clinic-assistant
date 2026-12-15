@@ -25,6 +25,8 @@ import { ConsultationsService } from './consultations/consultations.service';
 import { PdfService } from './consultations/pdf.service';
 import { PrescriptionAiService } from './consultations/prescription-ai.service';
 import { DbModule } from './db/db.module';
+import { AccessCodesService } from './access-codes/access-codes.service';
+import { AdminAccessController, OrgAccessController } from './access-codes/access-codes.controller';
 import { DrugsService } from './drugs/drugs.service';
 import { HealthController } from './health.controller';
 import { PatientsController } from './patients/patients.controller';
@@ -77,10 +79,13 @@ import { ContactDelivery } from './contacts/contact-delivery';
     ContactsController,
     ContactReportsController,
     ContactsAdminController,
+    OrgAccessController,
+    AdminAccessController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     AuthService,
+    AccessCodesService,
     AdminService,
     PackagesService,
     SubscriptionsService,

@@ -177,8 +177,12 @@ describe('security: authentication, workspaces and authorization', () => {
       expect(body.token).toBeTruthy();
     });
 
-    it('client: the owner opens the clinic workspace with Software, Finance and Health', async () => {
-      const { token, body } = await login(app, a.users.owner.mobile, 'client');
+    it('clinic: the owner opens the clinic workspace with Software, Finance and Health (with the clinic code)', async () => {
+      // The Client portal is for businesses that are not hospitals or clinics: refused here, nothing opens.
+      const asClient = await login(app, a.users.owner.mobile, 'client');
+      expect(asClient.body.workspace).toBeNull();
+      expect(asClient.body.portalDenied.message).toMatch(/do not have permission to access this portal/);
+      const { token, body } = await login(app, a.users.owner.mobile, 'clinic');
       expect(body).toMatchObject({ workspace: 'CLINIC', role: 'OWNER' });
       const o = await http(app, token).get('/client').expect(200);
       expect(o.body.areas).toEqual({ software: true, finance: true, health: true });
@@ -208,12 +212,15 @@ describe('security: authentication, workspaces and authorization', () => {
       expect(body.workspace).toBeNull();
       expect(body.workspaces.map((w: any) => w.kind).sort()).toEqual(['CLINIC', 'PATIENT']);
       await http(app, token).get('/client').expect(403); // nothing open yet
-      await http(app, token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: b.clinic.id }).expect(403); // not a member of B
+      await http(app, token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: b.clinic.id, accessCode: b.accessCode }).expect(403); // not a member of B
       const p = await http(app, token).post('/auth/workspace').send({ kind: 'PATIENT' }).expect(200);
       await http(app, p.body.token).get('/portal').expect(200);
       await http(app, p.body.token).get('/client').expect(403);
       await http(app, token).get('/auth/me').expect(401); // the old session ended on switching
-      const c = await http(app, p.body.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: a.clinic.id }).expect(200);
+      // Moving to the clinic needs its access code, even for the owner who is already signed in.
+      const noCode = await http(app, p.body.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: a.clinic.id }).expect(403);
+      expect(noCode.body.code).toBe('ACCESS_CODE_REQUIRED');
+      const c = await http(app, p.body.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: a.clinic.id, accessCode: a.accessCode }).expect(200);
       await http(app, c.body.token).get('/portal').expect(403);
       await http(app, c.body.token).get('/client').expect(200);
     });
@@ -248,13 +255,21 @@ describe('security: authentication, workspaces and authorization', () => {
         await http(app, token).post('/auth/mfa/verify').send({ code: '000000' }).expect(400);
         const code = await totpCode(secret);
         await http(app, token).post('/auth/mfa/verify').send({ code }).expect(200);
+        // First admin sign-in: the administrator access code is issued now, once, then admin opens.
+        expect((await http(app, token).get('/admin/clinics').expect(403)).body.code).toBe('ADMIN_ACCESS_CODE_REQUIRED');
+        expect((await http(app, token).get('/auth/me').expect(200)).body.adminAccessCodeSetupRequired).toBe(true);
+        const issued = await http(app, token).post('/auth/admin/access-code/bootstrap').expect(200);
+        expect(issued.body.code).toMatch(/^ADM-/);
+        await http(app, token).post('/auth/admin/access-code/bootstrap').expect(403); // only once
         await http(app, token).get('/admin/clinics').expect(200);
         // Turning the passcode off (or pointing it at another number) closes admin at once.
         process.env.ADMIN_PASSCODE_MOBILE = '9899999000';
         await http(app, token).get('/admin/clinics').expect(403);
         await useAdminPasscodeFor('9899999991');
         // The same code cannot be replayed on another session.
-        const again = await request(app.getHttpServer()).post('/auth/admin/passcode').send({ mobile: '9899999991', passcode: TEST_ADMIN_PASSCODE, tokenMode: 'bearer' }).expect(200);
+        // From now on the passcode alone is not enough: the administrator access code is needed too.
+        await request(app.getHttpServer()).post('/auth/admin/passcode').send({ mobile: '9899999991', passcode: TEST_ADMIN_PASSCODE, tokenMode: 'bearer' }).expect(401);
+        const again = await request(app.getHttpServer()).post('/auth/admin/passcode').send({ mobile: '9899999991', passcode: TEST_ADMIN_PASSCODE, accessCode: issued.body.code, tokenMode: 'bearer' }).expect(200);
         await http(app, again.body.token).post('/auth/mfa/verify').send({ code }).expect(400);
       });
 
@@ -281,7 +296,7 @@ describe('security: authentication, workspaces and authorization', () => {
       it('support sees a clinic setup only while the owner allows it, and never patients', async () => {
         const support = (await adminLogin(app, '9899999994', 'SUPPORT')).token;
         await http(app, support).get(`/admin/clinics/${a.clinic.id}/support-view`).expect(403);
-        const ownerTok = (await login(app, a.users.owner.mobile, 'client')).token;
+        const ownerTok = (await login(app, a.users.owner.mobile, 'clinic')).token;
         await http(app, ownerTok).post('/client/support-access').send({ hours: 2 }).expect(403); // needs step-up
         await stepUp(app, ownerTok);
         await http(app, ownerTok).post('/client/support-access').send({ hours: 2 }).expect(200);
@@ -316,6 +331,9 @@ describe('security: authentication, workspaces and authorization', () => {
       // Lost phone: one recovery code signs in, once.
       const rec = await http(app, next.token).post('/auth/mfa/recover').send({ recoveryCode: en.body.recoveryCodes[0] }).expect(200);
       expect(rec.body.recoveryCodesLeft).toBe(9);
+      // Then the clinic's access code opens the clinic, as for any clinic sign-in.
+      const opened = await http(app, next.token).post('/auth/portal').send({ portal: 'clinic', accessCode: a.accessCode }).expect(200);
+      next.token = opened.body.token;
       await http(app, next.token).get('/patients').expect(200);
       const third = await login(app, a.users.doctor.mobile, 'doctor');
       await http(app, third.token).post('/auth/mfa/recover').send({ recoveryCode: en.body.recoveryCodes[0] }).expect(400);
@@ -359,7 +377,7 @@ describe('security: authentication, workspaces and authorization', () => {
       expect(after.body.allergies).toEqual(['Amoxicillin']);
       expect(after.body.clinicalAccess.basis).toBe('emergency_access');
       // The owner sees it as an alert, and it is in the audit log.
-      const ownerTok = (await login(app, a.users.owner.mobile, 'client')).token;
+      const ownerTok = (await login(app, a.users.owner.mobile, 'clinic')).token;
       const sec = await http(app, ownerTok).get('/security/clinic').expect(200);
       expect(sec.body.emergencyAccess[0]).toMatchObject({ reason: expect.stringContaining('fainted'), user: { role: 'DOCTOR' } });
       // Grants expire.
@@ -368,7 +386,7 @@ describe('security: authentication, workspaces and authorization', () => {
     });
 
     it('a clinic owner who is not a doctor never sees clinical data (client account)', async () => {
-      const { token } = await login(app, a.users.owner.mobile, 'client');
+      const { token } = await login(app, a.users.owner.mobile, 'clinic');
       const p = await http(app, token).get(`/patients/${a.patients[0].id}`).expect(200);
       expect(p.body.allergies).toBeUndefined();
       expect(p.body.notes).toBeUndefined();
@@ -464,7 +482,7 @@ describe('security: authentication, workspaces and authorization', () => {
       await http(app, acc).get('/client/health').expect(403);
       await http(app, acc).get(`/patients/${a.patients[0].id}`).expect(403);
       await http(app, acc).get('/clinic/subscription').expect(403);
-      const own = (await login(app, a.users.owner.mobile, 'client')).token;
+      const own = (await login(app, a.users.owner.mobile, 'clinic')).token;
       const fo = await http(app, own).get('/client/finance').expect(200);
       expect(fo.body.platformSubscription).toMatchObject({ plan: expect.any(String) });
     });
@@ -541,8 +559,13 @@ describe('security: authentication, workspaces and authorization', () => {
       const session = cookies.find((c) => c.startsWith('cs_session='))!;
       expect(session).toMatch(/HttpOnly/i);
       expect(session).toMatch(/SameSite=Strict/i);
-      const csrf = decodeURIComponent(cookies.find((c) => c.startsWith('cs_csrf='))!.split(';')[0].split('=')[1]);
+      const otpCsrf = decodeURIComponent(cookies.find((c) => c.startsWith('cs_csrf='))!.split(';')[0].split('=')[1]);
       expect(cookies.find((c) => c.startsWith('cs_csrf='))).not.toMatch(/HttpOnly/i);
+      await agent.get('/patients').expect(403); // the clinic needs its access code first
+      await agent.post('/auth/portal').send({ portal: 'clinic', accessCode: a.accessCode }).expect(403); // CSRF
+      const opened = await agent.post('/auth/portal').set('x-csrf-token', otpCsrf).send({ portal: 'clinic', accessCode: a.accessCode }).expect(200);
+      expect(opened.body.token).toBeUndefined();
+      const csrf = decodeURIComponent(([] as string[]).concat(opened.headers['set-cookie']).find((c) => c.startsWith('cs_csrf='))!.split(';')[0].split('=')[1]);
 
       await agent.get('/patients').expect(200); // reads work with the cookie
       const no = await agent.patch(`/patients/${a.patients[1].id}`).send({ name: 'Sunita R' }).expect(403);

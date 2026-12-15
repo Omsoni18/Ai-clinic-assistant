@@ -22,3 +22,4 @@ process.env.OTP_IP_REQUESTS_PER_15_MIN = '100000';
 process.env.OTP_IP_VERIFIES_PER_15_MIN = '100000';
 process.env.OTP_FAILURES_BEFORE_LOCK = '10';
 process.env.OTP_CODES_PER_15_MIN = '1000';
+process.env.ACCESS_CODE_IP_TRIES_PER_15_MIN = '100000';

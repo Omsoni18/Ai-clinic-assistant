@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { adminLogin, bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
+import { issueOrgCode } from './helpers';
 import { ContactDelivery } from '../src/contacts/contact-delivery';
 import { normalisePhone, waHref } from '../src/contacts/contact-rules';
 
@@ -51,6 +52,8 @@ describe('provider-owned contact information', () => {
       await http(app, tok[name]).put('/directory/listing').send({ listed: true, facilityType: name === 'hospital' ? 'hospital' : 'clinic' }).expect(200);
       await http(app, adminTok).post(`/directory/admin/listings/${s.clinic.id}/verify`).send({ note: 'Checked by call' }).expect(200);
     }
+    // Now a hospital: its staff sign in with a hospital code (a clinic code no longer opens it).
+    await issueOrgCode(hospital.clinic.id);
     tok.hospitalDoctor = (await login(app, hospital.users.doctor.mobile)).token;
     tok.hospitalReception = (await login(app, hospital.users.receptionist.mobile)).token;
   });
