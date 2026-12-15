@@ -6,7 +6,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, dateLabel, type Role } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { LangSwitch, tk, useT } from '@/lib/i18n';
-import { InkHelix, Logo } from './InkHelix';
+import { Logo } from './InkHelix';
+import { DotField } from './Paper';
 
 const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: '/', label: tk('Today'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
@@ -20,8 +21,8 @@ const NAV: { href: string; label: string; roles: Role[] }[] = [
 ];
 
 /**
- * Page frame: the coloured band with the menu, then the page. `hero` is shown on the band in white,
- * under the menu (the Today screen uses it for its greeting).
+ * Page frame: masthead, a + rule, the black menu bar, then the page. `hero` is shown big under the
+ * menu (the Today screen uses it for its greeting).
  */
 export function Shell({ children, hero }: { children: React.ReactNode; hero?: React.ReactNode }) {
   const { session, signOut } = useSession();
@@ -55,67 +56,61 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
   const activeHref = items.find((n) => (n.href === '/' ? path === '/' : path.startsWith(n.href)))?.href;
   return (
     <div className="relative min-h-screen overflow-x-clip">
-      <InkBackdrop tall={!!hero} />
-      <header className="relative z-10 mx-auto flex max-w-7xl flex-wrap items-center gap-x-8 gap-y-3 px-4 pt-5 print:hidden">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <Backdrop />
+      <header className="relative z-10 mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-3 px-4 pt-5 sm:px-6 print:hidden">
+        <Link href="/" className="flex min-w-0 items-center gap-3">
           <Logo />
           <div className="min-w-0 leading-tight">
-            <div className="truncate text-[15px] font-semibold">{clinic?.name}</div>
-            <div className="truncate text-xs text-muted">{session.user.name ?? session.user.mobile} · {role ? t(ROLE_LABEL[role]) : ''}</div>
+            <div className="truncate font-heavy text-lg leading-none sm:text-xl">{clinic?.name}</div>
+            <div className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{session.user.name ?? session.user.mobile} · {role ? t(ROLE_LABEL[role]) : ''}</div>
           </div>
-        </div>
-        <NavLinks items={items} activeHref={activeHref} alerts={alerts} />
-        <div className="ml-auto flex items-center gap-3 rounded-full bg-void/70 py-1 pr-3 pl-1 text-sm text-muted backdrop-blur-sm md:ml-0">
+        </Link>
+        <div className="ml-auto flex items-center gap-4 text-[11px] font-semibold uppercase tracking-[0.12em]">
           <LangSwitch tone="sky" />
-          {session.clinics.length > 1 && <Link href="/login?switch=1" className="whitespace-nowrap hover:text-ink">{t('Switch clinic')}</Link>}
-          <Link href="/account" className="hover:text-ink">{t('Account')}</Link>
-          <button onClick={signOut} className="whitespace-nowrap hover:text-ink">{t('Sign out')}</button>
+          {session.clinics.length > 1 && <Link href="/login?switch=1" className="hidden whitespace-nowrap hover:underline sm:inline">{t('Switch clinic')}</Link>}
+          <Link href="/account" className="hidden hover:underline sm:inline">{t('Account')}</Link>
+          <button onClick={signOut} className="btn-primary btn-sm">
+            {t('Sign out')}
+            <svg aria-hidden viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3" /></svg>
+          </button>
         </div>
       </header>
+      <div className="relative z-10 mx-auto mt-5 max-w-7xl px-4 sm:px-6 print:hidden"><div className="rule-plus" /></div>
+      <NavLinks items={items} activeHref={activeHref} alerts={alerts} />
       <div className="relative z-10 mt-4"><PlanBanner /></div>
-      {hero && <div className="relative z-10 mx-auto max-w-7xl px-4 pt-8 sm:pt-12">{hero}</div>}
-      <main className={`relative z-10 mx-auto max-w-7xl px-4 pb-12 print:p-0 ${hero ? 'pt-8' : 'pt-6'}`}>{children}</main>
+      {hero && <div className="relative z-10 mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">{hero}</div>}
+      <main className={`relative z-10 mx-auto max-w-7xl px-4 pb-16 sm:px-6 print:p-0 ${hero ? 'pt-10' : 'pt-6'}`}>{children}</main>
     </div>
   );
 }
 
-/** The helix behind the top of the page. Taller on the Today screen, smaller and to the side elsewhere. */
-function InkBackdrop({ tall }: { tall: boolean }) {
-  return (
-    <div aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 z-0 [mask-image:linear-gradient(to_bottom,black_55%,transparent)] print:hidden ${tall ? 'h-[620px]' : 'h-[300px]'}`}>
-      <InkHelix className="absolute top-0 right-0 h-full w-full opacity-60 sm:opacity-100 lg:w-[65%]" x={tall ? 0.62 : 0.97} xSmall={0.95} top={tall ? -0.05 : 0.3} radius={tall ? 72 : 46} turns={tall ? 1.6 : 1} />
-    </div>
-  );
+/** The breathing dot field behind every page. */
+function Backdrop() {
+  return <DotField className="fixed inset-0 z-0 h-full w-full print:hidden" />;
 }
 
-/** The menu: plain links with a glowing green line that slides under the open page. Scrolls sideways on phones. */
+/** The menu: a full-width black bar of small uppercase links split by thin rules. Scrolls sideways on phones. */
 function NavLinks({ items, activeHref, alerts }: { items: typeof NAV; activeHref?: string; alerts: number }) {
   const t = useT();
-  const refs = useRef<Record<string, HTMLAnchorElement | null>>({});
-  const [mark, setMark] = useState<{ left: number; width: number } | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  // Keep the open page's link in view on phones.
   useLayoutEffect(() => {
-    const el = activeHref ? refs.current[activeHref] : null;
-    const place = () => setMark(el ? { left: el.offsetLeft, width: el.offsetWidth } : null);
-    place();
-    window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
-  }, [activeHref, t]);
+    const el = bar.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (el && bar.current) bar.current.scrollLeft = Math.max(0, el.offsetLeft - 16);
+  }, [activeHref]);
   return (
-    <nav className="order-last -mx-1 w-full overflow-x-auto md:order-none md:mx-0 md:w-auto md:flex-1">
-      <div className="relative inline-flex gap-1 pb-2">
-        {mark && (
-          <span aria-hidden className="absolute bottom-0.5 h-0.5 rounded-full bg-brand-500 shadow-[0_0_12px_rgb(62_240_143)] transition-all duration-300 ease-out"
-            style={{ left: mark.left + 10, width: mark.width - 20 }} />
-        )}
-        {items.map((n) => {
+    <nav className="relative z-10 mt-5 bg-ink text-void print:hidden">
+      <div ref={bar} className="mx-auto flex max-w-7xl overflow-x-auto px-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden">
+        {items.map((n, i) => {
           const active = n.href === activeHref;
           return (
-            <Link key={n.href} href={n.href} ref={(el) => { refs.current[n.href] = el; }}
-              aria-current={active ? 'page' : undefined}
-              className={`relative z-10 flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-1.5 text-sm transition-colors ${active ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}`}>
+            <Link key={n.href} href={n.href} aria-current={active ? 'page' : undefined}
+              className={`group relative flex shrink-0 items-center gap-2 whitespace-nowrap px-4 py-3.5 text-[11px] font-bold uppercase tracking-[0.14em] transition-colors md:flex-1 md:justify-center ${active ? 'text-pop' : 'text-void/80 hover:text-void'}`}>
+              {i > 0 && <span aria-hidden className="absolute top-1/2 left-0 h-3.5 w-px -translate-y-1/2 bg-void/25" />}
+              <span aria-hidden className={`h-1.5 w-1.5 transition ${active ? 'bg-pop' : 'bg-void/0 group-hover:bg-void/60'}`} />
               {t(n.label)}
               {n.href === '/inbox' && alerts > 0 && (
-                <span className="ml-1.5 rounded-full bg-lime-ink px-1.5 py-0.5 text-[10px] font-bold text-void">{alerts}</span>
+                <span className="rounded-sm bg-pop px-1.5 py-0.5 text-[10px] font-bold leading-none text-ink">{alerts}</span>
               )}
             </Link>
           );
@@ -137,7 +132,7 @@ function PlanBanner() {
     : t('Your plan has ended. Please pay to keep using the app.');
   return (
     <div className="mx-auto max-w-7xl px-4 print:hidden">
-      <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border px-4 py-2 text-sm backdrop-blur ${sub.status === 'TRIAL' ? 'border-brand-500/30 bg-brand-50/70 text-brand-700' : 'border-amber-200 bg-amber-50/80 text-amber-900'}`}>
+      <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-[0.8px] border-ink px-4 py-2 text-sm ${sub.status === 'TRIAL' ? 'bg-surface' : 'bg-pop'}`}>
         <span>{text}</span>
         <Link href="/settings/plan" className="font-medium underline">{t('Plan and billing')}</Link>
       </div>
@@ -152,21 +147,22 @@ export function PlainShell({ title, children }: { title: string; children: React
   if (!session) return null;
   return (
     <div className="relative min-h-screen overflow-x-clip">
-      <InkBackdrop tall={false} />
+      <Backdrop />
       <header className="relative z-10 mx-auto flex max-w-5xl items-center gap-3 px-4 pt-5 print:hidden">
         <Logo />
         <div className="min-w-0 leading-tight">
-          <div className="truncate text-[15px] font-semibold">{title}</div>
-          <div className="text-xs text-muted">{session.user.name ?? session.user.mobile.replace(/^91/, '')}</div>
+          <div className="truncate font-heavy text-lg leading-none">{title}</div>
+          <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{session.user.name ?? session.user.mobile.replace(/^91/, '')}</div>
         </div>
-        <div className="ml-auto flex items-center gap-3 rounded-full bg-void/70 py-1 pr-3 pl-1 text-sm text-muted backdrop-blur-sm">
+        <div className="ml-auto flex items-center gap-4 text-[11px] font-semibold uppercase tracking-[0.12em]">
           <LangSwitch tone="sky" />
           {(session.clinics.length > 0 || session.platformAdmin) && (
-            <Link href="/login?switch=1" className="whitespace-nowrap hover:text-ink">{t('Switch')}</Link>
+            <Link href="/login?switch=1" className="whitespace-nowrap hover:underline">{t('Switch')}</Link>
           )}
-          <button onClick={signOut} className="whitespace-nowrap hover:text-ink">{t('Sign out')}</button>
+          <button onClick={signOut} className="btn-primary btn-sm">{t('Sign out')}</button>
         </div>
       </header>
+      <div className="relative z-10 mx-auto mt-5 max-w-5xl px-4 print:hidden"><div className="rule-plus" /></div>
       <main className="relative z-10 mx-auto max-w-5xl px-4 pt-8 pb-12">{children}</main>
     </div>
   );
@@ -174,14 +170,14 @@ export function PlainShell({ title, children }: { title: string; children: React
 
 export function ErrorNote({ error }: { error: string | null }) {
   if (!error) return null;
-  return <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</div>;
+  return <div role="alert" className="rounded-sm border-[0.8px] border-red-700 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</div>;
 }
 
 export const STATUS_STYLE: Record<string, string> = {
-  BOOKED: 'bg-[#9aa7ff] text-void',
-  CHECKED_IN: 'bg-lime-ink text-void',
-  IN_CONSULTATION: 'bg-brand-500 text-void',
-  DONE: 'bg-slate-200 text-slate-600',
+  BOOKED: 'border border-ink/60 text-ink',
+  CHECKED_IN: 'bg-pop text-ink',
+  IN_CONSULTATION: 'bg-ink text-void',
+  DONE: 'bg-lime text-ink',
   NO_SHOW: 'bg-slate-100 text-slate-500',
   CANCELLED: 'bg-slate-100 text-slate-400 line-through',
 };
