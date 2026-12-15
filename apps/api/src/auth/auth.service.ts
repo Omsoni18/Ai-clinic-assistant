@@ -12,6 +12,7 @@ import { planOf, subscriptionStatus, trialDays } from '../plans/plans';
 import { RateLimitService } from '../security/rate-limit.service';
 import { maskMobile, SecurityEventsService } from '../security/security-events.service';
 import { hashRecovery, newRecoveryCodes } from '../security/mfa';
+import { createOtpSender, type OtpSender } from '../sms/otp-sender';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 /** Tries per code. */
@@ -34,16 +35,11 @@ const mobileKey = (mobile: string) => createHash('sha256').update(`m:${mobile}`)
 
 const WRONG_CODE = 'That code is wrong or has expired. Request a new one.';
 
-/** Sends the OTP SMS. Swap in an SMS provider (e.g. MSG91, Gupshup) before launch. */
-export interface OtpSender { send(mobile: string, code: string): Promise<void> }
-
 @Injectable()
 export class AuthService {
   private readonly log = new Logger(AuthService.name);
-  private sender: OtpSender = {
-    // Never log the code itself, in any mode.
-    send: async (mobile) => this.log.warn(`No SMS provider configured; OTP for ${maskMobile(mobile)} not sent`),
-  };
+  /** SMS sender for sign-in codes (src/sms). Replaceable in tests. */
+  sender: OtpSender = createOtpSender();
 
   constructor(
     private readonly db: PrismaService,
@@ -73,6 +69,8 @@ export class AuthService {
     await this.limits.enforce(`otp-req-ip:${meta.ip ?? 'unknown'}`, env.otpIpRequestsPer15Min, MIN15,
       'Too many codes requested from this network. Try again in 15 minutes.');
     await this.assertNotLocked(mobile);
+    // Without an SMS provider (outside dev mode) refuse before making a code nobody will receive.
+    if (!env.otpDevMode && !this.sender.configured) await this.sender.send(mobile, '');
     const { recent, last } = await this.db.system(async (tx) => ({
       recent: await tx.otpCode.count({ where: { mobile, purpose, createdAt: { gt: new Date(Date.now() - MIN15) } } }),
       last: await tx.otpCode.findFirst({ where: { mobile, purpose }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),

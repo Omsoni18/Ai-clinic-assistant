@@ -25,6 +25,14 @@ services:
       # AI replies, prescription drafting and voice dictation off.
       - key: GEMINI_API_KEY
         sync: false
+      # Sign-in codes by SMS. Set SMS_PROVIDER to msg91 with the key and a DLT-approved OTP
+      # template id; until then sign-in codes cannot be sent in production.
+      - key: SMS_PROVIDER
+        sync: false
+      - key: MSG91_AUTH_KEY
+        sync: false
+      - key: MSG91_OTP_TEMPLATE_ID
+        sync: false
       - key: APP_DB_PASSWORD
         generateValue: true
       - key: JWT_SECRET
