@@ -10,7 +10,7 @@ import { Logo } from './InkHelix';
 import { DotField } from './Paper';
 
 const NAV: { href: string; label: string; roles: Role[] }[] = [
-  { href: '/', label: tk('Today'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
+  { href: '/today', label: tk('Today'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
   { href: '/book', label: tk('Book'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
   { href: '/patients', label: tk('Patients'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
   { href: '/inbox', label: tk('WhatsApp'), roles: ['OWNER', 'RECEPTIONIST'] },
@@ -53,12 +53,12 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
     );
   }
   const items = NAV.filter((n) => role && n.roles.includes(role));
-  const activeHref = items.find((n) => (n.href === '/' ? path === '/' : path.startsWith(n.href)))?.href;
+  const activeHref = items.find((n) => path.startsWith(n.href))?.href;
   return (
     <div className="relative min-h-screen overflow-x-clip">
       <Backdrop />
       <header className="relative z-10 mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-3 px-4 pt-5 sm:px-6 print:hidden">
-        <Link href="/" className="flex min-w-0 items-center gap-3">
+        <Link href="/today" className="flex min-w-0 items-center gap-3">
           <Logo />
           <div className="min-w-0 leading-tight">
             <div className="truncate font-heavy text-lg leading-none sm:text-xl">{clinic?.name}</div>

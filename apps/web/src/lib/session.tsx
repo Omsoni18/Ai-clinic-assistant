@@ -19,6 +19,9 @@ interface Session {
 const Ctx = createContext<{ session: Session | null; refresh: () => Promise<void>; signOut: () => void } | null>(null);
 
 const PUBLIC = ['/login', '/verify'];
+/** The public website: homepage, directory, profiles and info pages. Never sent to /login. */
+const PUBLIC_SITE = ['/doctors', '/clinics', '/hospitals', '/companies', '/finance', '/nearby', '/search', '/listing', '/appointment', '/about', '/contact', '/list-your-organization'];
+export const isPublicPath = (path: string) => path === '/' || PUBLIC.some((p) => path.startsWith(p)) || PUBLIC_SITE.some((p) => path === p || path.startsWith(`${p}/`));
 /** Pages for a signed-in person who has no clinic picked: patients and platform admins. */
 const NO_CLINIC = ['/me', '/admin'];
 
@@ -27,7 +30,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const router = useRouter();
   const path = usePathname();
-  const isPublic = PUBLIC.some((p) => path.startsWith(p));
+  const isPublic = isPublicPath(path);
   const noClinic = NO_CLINIC.some((p) => path.startsWith(p));
 
   const refresh = useCallback(async () => {

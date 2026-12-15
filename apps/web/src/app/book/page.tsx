@@ -40,7 +40,7 @@ export default function BookPage() {
     try {
       const a = await fn();
       setDone(t('Booked token {token} with {doctor}', { token: a.token, doctor: a.doctor.name }));
-      setTimeout(() => router.push('/'), 1200);
+      setTimeout(() => router.push('/today'), 1200);
     } catch (e) { setError((e as Error).message); }
   };
 
@@ -49,7 +49,7 @@ export default function BookPage() {
     try {
       await api('/waitlist', { method: 'POST', json: { patientId: patient!.id, doctorId, date } });
       setDone(t('{name} is on the waitlist for {date}.', { name: patient!.name, date: dateLabel(date) }));
-      setTimeout(() => router.push('/'), 1500);
+      setTimeout(() => router.push('/today'), 1500);
     } catch (e) { setError((e as Error).message); }
   };
 

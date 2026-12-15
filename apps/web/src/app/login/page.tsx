@@ -36,7 +36,7 @@ function Login() {
       setClinics(session.clinics);
       setIsAdmin(!!session.platformAdmin);
       setStep('pick');
-    } else if (session?.clinicId) router.replace('/');
+    } else if (session?.clinicId) router.replace('/today');
   }, [params, session, router]);
 
   const run = async (fn: () => Promise<void>) => {
@@ -48,7 +48,7 @@ function Login() {
   const finish = async (token: string) => {
     setToken(token);
     await refresh();
-    router.replace('/');
+    router.replace('/today');
   };
 
   return (

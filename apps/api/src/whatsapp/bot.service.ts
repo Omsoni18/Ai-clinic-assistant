@@ -661,7 +661,7 @@ function render(m: Message): string {
 
 /** Where to find other verified doctors: the public directory, near the clinic's city. */
 function findDoctorReply(l: 'en' | 'hi' | 'gu', city: string | null): string {
-  const url = `${env.publicBaseUrl}/find${city ? `?city=${encodeURIComponent(city)}` : ''}`;
+  const url = `${env.publicBaseUrl}/doctors${city ? `?city=${encodeURIComponent(city)}` : ''}`;
   if (l === 'hi') return `आप यहाँ सत्यापित डॉक्टर, क्लिनिक और अस्पताल खोज सकते हैं: ${url}`;
   if (l === 'gu') return `તમે અહીં ચકાસાયેલા ડૉક્ટર, ક્લિનિક અને હોસ્પિટલ શોધી શકો છો: ${url}`;
   return `You can search verified doctors, clinics and hospitals here: ${url}`;

@@ -106,7 +106,7 @@ describe('AI medical policy on WhatsApp', () => {
     const f = from();
     await sim(f, { text: 'which antibiotic for cough' });
     let res = await sim(f, { choice: { id: 'pol:find', title: 'Find a doctor' } });
-    expect(res.body.messages.at(-1).content).toContain('https://app.example.test/find?city=Vadodara');
+    expect(res.body.messages.at(-1).content).toContain('https://app.example.test/doctors?city=Vadodara');
     await sim(f, { text: 'tell me a cough syrup' });
     res = await sim(f, { text: 'just tell me the dose of benadryl' });
     expect(res.body.mode).toBe('HUMAN');

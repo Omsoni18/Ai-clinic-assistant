@@ -1,0 +1,388 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { addDays, api, dateLabel, openPdf, timeIST, todayIST } from '@/lib/api';
+import { can, useBusiness, useSession } from '@/lib/session';
+import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
+import { useT } from '@/lib/i18n';
+import { WaitlistPanel } from '@/components/WaitlistPanel';
+import { ShaderGradient, Spotlight } from '@/components/Paper';
+
+interface Appt {
+  id: string; token: number; status: string; source: string; startsAt: string; confirmedAt: string | null;
+  patient: { id: string; name: string; mobile: string; ageYears: number | null; gender: string | null };
+  doctor: { id: string; name: string };
+  visit: { id: string; prescription: { id: string; status: string } | null } | null;
+}
+
+export default function TodayPage() {
+  const { session } = useSession();
+  const router = useRouter();
+  const [date, setDate] = useState(todayIST());
+  const [doctors, setDoctors] = useState<{ id: string; name: string }[]>([]);
+  const [doctorId, setDoctorId] = useState('');
+  const [rows, setRows] = useState<Appt[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const role = session?.role;
+  const t = useT();
+  // Clinics open the consultation screen (vitals, prescription). Other businesses just start and finish.
+  const { clinical } = useBusiness();
+
+  useEffect(() => {
+    if (role === 'ACCOUNTANT') { router.replace('/billing'); return; }
+    api('/doctors').then((d) => {
+      setDoctors(d);
+      // Doctors see their own queue by default
+      if (session?.doctorId && role === 'DOCTOR') setDoctorId(session.doctorId);
+    }).catch((e) => setError(e.message));
+  }, [session?.doctorId, role]);
+
+  const load = useCallback(() => {
+    const q = new URLSearchParams({ date, ...(doctorId ? { doctorId } : {}) });
+    api(`/appointments/queue?${q}`).then((r) => { setRows(r); setTick((x) => x + 1); }).catch((e) => setError(e.message));
+  }, [date, doctorId]);
+
+  useEffect(() => {
+    if (role === 'ACCOUNTANT') return;
+    load();
+    const timer = setInterval(load, 20000);
+    return () => clearInterval(timer);
+  }, [load, role]);
+
+  const setStatus = async (id: string, status: string) => {
+    setError(null);
+    try { await api(`/appointments/${id}/status`, { method: 'PATCH', json: { status } }); load(); }
+    catch (e) { setError((e as Error).message); }
+  };
+
+  const live = rows.filter((r) => r.status !== 'CANCELLED');
+  const counts = {
+    total: live.length,
+    waiting: live.filter((r) => r.status === 'CHECKED_IN').length,
+    done: live.filter((r) => r.status === 'DONE').length,
+    noShow: live.filter((r) => r.status === 'NO_SHOW').length,
+  };
+
+  if (role === 'ACCOUNTANT') return null; // sent to Billing above
+
+  const isToday = date === todayIST();
+  const inChair = live.filter((r) => r.status === 'IN_CONSULTATION').length;
+  const userName = session?.user.name ?? '';
+
+  const current = live.find((r) => r.status === 'IN_CONSULTATION');
+
+  const hero = (
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)] lg:items-start">
+      <div>
+        <div className="kicker">{dateLabel(date)}</div>
+        <h1 className="mt-5 font-display text-[3.4rem] leading-[0.95] sm:text-7xl lg:text-[5.6rem]">
+          {isToday && userName ? <Greeting name={firstName(userName)} /> : <span className="animate-blur-in inline-block">{dateLabel(date)}</span>}
+        </h1>
+        <p className="mt-6 max-w-md text-[15px] leading-relaxed text-steel sm:text-base">
+          {t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts)}
+        </p>
+        <div className="mt-7 flex flex-wrap items-center gap-3">
+          {can(role, 'RECEPTIONIST', 'DOCTOR') && (
+            <Link href="/book" className="btn-primary py-2.5 pr-2 pl-5">
+              {t('+ Book / walk-in')}
+              <span aria-hidden className="ml-1 grid h-6 w-6 place-items-center rounded-full bg-pop text-ink">
+                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 animate-nudge" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+              </span>
+            </Link>
+          )}
+          <div className="flex items-center rounded-full border border-ink/70 bg-surface/80 p-0.5">
+            <button className="grid h-8 w-8 place-items-center rounded-full text-lg hover:bg-ink hover:text-void" aria-label={t('Previous day')} onClick={() => setDate(addDays(date, -1))}>‹</button>
+            <input type="date" aria-label={t('Date')} className="bg-transparent px-2 py-1 text-xs font-semibold uppercase tracking-[0.08em] text-ink outline-none" value={date} onChange={(e) => setDate(e.target.value)} />
+            <button className="grid h-8 w-8 place-items-center rounded-full text-lg hover:bg-ink hover:text-void" aria-label={t('Next day')} onClick={() => setDate(addDays(date, 1))}>›</button>
+          </div>
+        </div>
+      </div>
+      {current ? (
+        clinical
+          ? <NowServing a={current} canOpen={can(role, 'DOCTOR') && current.doctor.id === session?.doctorId} onOpen={() => router.push(`/consult/${current.id}`)} />
+          : <NowServing a={current} canOpen openLabel={t('Mark done')} onOpen={() => setStatus(current.id, 'DONE')} />
+      ) : (
+        <Spotlight label={t('Progress')} no={`${String(counts.done).padStart(2, '0')}/${String(counts.total).padStart(2, '0')}`} className="animate-rise">
+          <ShaderGradient className="h-60 sm:h-72" />
+          <div className="absolute inset-0 flex items-end justify-between gap-4 p-5">
+            <div>
+              <div className="font-heavy text-7xl leading-[0.85] tabular-nums sm:text-8xl"><CountUp value={counts.done} /></div>
+              <div className="mt-2 text-[11px] font-semibold uppercase tracking-[0.14em]">{t('{done} of {total} patients done', { done: counts.done, total: counts.total })}</div>
+            </div>
+            <Ring value={counts.done} total={counts.total} />
+          </div>
+        </Spotlight>
+      )}
+    </div>
+  );
+
+  return (
+    <Shell hero={hero}>
+      <Rail>
+        <Stat no="01" label={t('Waiting')} value={counts.waiting} total={counts.total} color="#f6c343" live />
+        <Stat no="02" label={t('With doctor')} value={inChair} total={counts.total} color="#0a0a0a" />
+        <Stat no="03" label={t('Done')} value={counts.done} total={counts.total} color="#b1fc47" />
+        <Stat no="04" label={t('Patients today')} value={counts.total} total={counts.total} color="#374151" />
+        {current && (
+          <div className="glass flex w-56 shrink-0 snap-start items-center gap-4 rounded-sm p-4">
+            <Ring value={counts.done} total={counts.total} />
+            <div className="text-xs text-muted">{t('{done} of {total} patients done', { done: counts.done, total: counts.total })}</div>
+          </div>
+        )}
+        {isToday && doctors.map((d) => {
+          const mine = live.filter((r) => r.doctor.id === d.id);
+          const now = mine.find((r) => r.status === 'IN_CONSULTATION');
+          const next = mine.find((r) => r.status === 'CHECKED_IN') ?? mine.find((r) => r.status === 'BOOKED');
+          return (
+            <div key={d.id} className="glass flex w-60 shrink-0 snap-start flex-col justify-between gap-4 rounded-sm p-4">
+              <div className="flex items-center gap-3">
+                <Avatar name={d.name.replace(/^Dr\.?\s*/i, '')} />
+                <div className="min-w-0 leading-tight">
+                  <div className="truncate text-sm font-semibold">{d.name}</div>
+                  <div className="truncate text-xs text-muted">{t('Doctors on duty')}</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <span aria-hidden className={`h-2 w-2 shrink-0 ${now ? 'bg-ink' : 'bg-lime outline outline-1 outline-ink/40'}`} />
+                <span className="font-bold uppercase tracking-[0.1em]">{now ? t('Busy') : t('Free')}</span>
+                <span className="truncate text-muted">{now ? t('With {name}', { name: now.patient.name }) : next ? t('Next: {name}', { name: next.patient.name }) : ''}</span>
+              </div>
+            </div>
+          );
+        })}
+      </Rail>
+      <div className="mt-3"><ErrorNote error={error} /></div>
+      <section className="mt-12">
+        <div className="flex flex-wrap items-center gap-3 border-b-[0.8px] border-ink pb-3">
+          <h2 className="font-heavy text-3xl leading-none sm:text-4xl">{t('Queue')}</h2>
+          <span className="font-mono text-[11px] text-muted">[{String(live.length).padStart(2, '0')}]</span>
+          <div className="-mx-1 flex max-w-full gap-1 overflow-x-auto px-1 sm:ml-auto" role="group" aria-label={t('Doctor')}>
+            {[{ id: '', name: t('All doctors') }, ...doctors].map((d) => (
+              <button key={d.id} onClick={() => setDoctorId(d.id)} aria-pressed={doctorId === d.id}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] transition ${doctorId === d.id ? 'border-ink bg-ink text-void' : 'border-ink/30 text-ink/70 hover:border-ink hover:text-ink'}`}>
+                {d.name}
+              </button>
+            ))}
+          </div>
+        </div>
+        {rows.length === 0 ? (
+          <p className="border-b-[0.8px] border-ink/20 py-12 text-center text-sm text-muted">{t('No appointments for this day.')}</p>
+        ) : (
+          <ol>
+            {rows.map((a, i) => (
+              <li key={a.id} style={{ animationDelay: `${0.1 + i * 0.05}s` }}
+                className={`relative flex animate-ride items-start gap-3 border-b-[0.8px] border-ink/20 px-2 py-4 transition-colors sm:gap-5 sm:px-3 md:items-center ${
+                  a.status === 'IN_CONSULTATION' ? 'bg-pop/90' : 'hover:bg-surface/80'}`}>
+                <div className="w-12 shrink-0 pt-0.5 font-heavy text-3xl leading-none tabular-nums text-ink md:pt-0">{String(a.token).padStart(2, '0')}</div>
+                <div className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center md:gap-4">
+                  <div className="min-w-0 md:w-52 md:shrink-0">
+                    <Link href={`/patients/${a.patient.id}`} className="font-semibold underline-offset-4 hover:underline">{a.patient.name}</Link>
+                    <div className="text-xs text-muted">
+                      {[a.patient.ageYears != null ? `${a.patient.ageYears}y` : null, a.patient.gender ? t(a.patient.gender) : null, `+${a.patient.mobile}`].filter(Boolean).join(' · ')}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:contents">
+                    <div className="text-xs text-slate-600 md:w-48 md:shrink-0">
+                      <span className="tabular-nums">{a.source === 'WALK_IN' ? t('Walk-in') : timeIST(a.startsAt)}</span> · {a.doctor.name}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 md:w-36 md:shrink-0">
+                      <span className={`badge ${STATUS_STYLE[a.status]}`}>
+                        <span aria-hidden className={`h-1.5 w-1.5 rounded-full bg-current ${a.status === 'CHECKED_IN' ? 'animate-ping-lime' : ''}`} />
+                        {t(STATUS_LABEL[a.status])}
+                      </span>
+                      {a.source === 'WHATSAPP' && <span className="badge border border-ink/25 text-ink/70">{t('WhatsApp')}</span>}
+                      {a.confirmedAt && a.status === 'BOOKED' && <span className="badge border border-ink/25 text-ink/70" title={t('Patient confirmed on WhatsApp')}>✓ {t('Confirmed')}</span>}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 empty:hidden md:ml-auto md:justify-end">
+                    {a.status === 'BOOKED' && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (
+                      <>
+                        <button className="btn-dark btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Check in')}</button>
+                        <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'NO_SHOW')}>{t('No-show')}</button>
+                        <button className="btn-danger btn-sm" onClick={() => setStatus(a.id, 'CANCELLED')}>{t('Cancel')}</button>
+                      </>
+                    )}
+                    {a.status === 'NO_SHOW' && <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Arrived')}</button>}
+                    {!clinical && a.status === 'CHECKED_IN' && (
+                      <button className="btn-primary btn-sm" onClick={() => setStatus(a.id, 'IN_CONSULTATION')}>{t('Start')}</button>
+                    )}
+                    {!clinical && a.status === 'IN_CONSULTATION' && (
+                      <button className="btn-primary btn-sm" onClick={() => setStatus(a.id, 'DONE')}>{t('Mark done')}</button>
+                    )}
+                    {clinical && ['CHECKED_IN', 'IN_CONSULTATION', 'BOOKED'].includes(a.status) && role === 'NURSE' && (
+                      <button className="btn-secondary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>{t('Vitals')}</button>
+                    )}
+                    {clinical && ['CHECKED_IN', 'IN_CONSULTATION'].includes(a.status) && can(role, 'DOCTOR') && a.doctor.id === session?.doctorId && (
+                      <button className="btn-primary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>
+                        {a.status === 'IN_CONSULTATION' ? t('Continue') : t('Start consult')}
+                      </button>
+                    )}
+                    {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR') && (
+                      <button className="btn-secondary btn-sm" onClick={() => openPdf(`/prescriptions/${a.visit!.prescription!.id}/pdf`).catch((e) => setError(e.message))}>
+                        {t('Prescription PDF')}
+                      </button>
+                    )}
+                    {['CHECKED_IN', 'IN_CONSULTATION', 'DONE'].includes(a.status) && can(role, 'RECEPTIONIST') && (
+                      <Link className="btn-secondary btn-sm"
+                        href={`/billing/new?${new URLSearchParams({ appointmentId: a.id, patientId: a.patient.id, name: a.patient.name, mobile: a.patient.mobile, doctorId: a.doctor.id })}`}>
+                        {t('Bill')}
+                      </Link>
+                    )}
+                    {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && role === 'RECEPTIONIST' && (
+                      <ResendButton rxId={a.visit.prescription.id} onError={setError} />
+                    )}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+      <WaitlistPanel date={date} doctorId={doctorId} refresh={tick} onError={setError} />
+    </Shell>
+  );
+}
+
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const firstName = (name: string) => {
+  const w = name.split(/\s+/);
+  return /^dr\.?$/i.test(w[0]) && w[1] ? `${w[0]} ${w[1]}` : w[0];
+};
+
+/** "Good morning, Komal." by the clinic's clock (IST). The name sits on a yellow marker stripe; each part fades in. */
+function Greeting({ name }: { name: string }) {
+  const t = useT();
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Kolkata' }).format(new Date()));
+  const mark = '\u0000';
+  const text = hour < 12 ? t('Good morning, {name}', { name: mark }) : hour < 17 ? t('Good afternoon, {name}', { name: mark }) : t('Good evening, {name}', { name: mark });
+  const [before, after = ''] = text.split(mark);
+  return (
+    <>
+      <span className="inline-block animate-blur-in">{before.trim()}</span>{' '}
+      <em className="inline-block animate-blur-in bg-[linear-gradient(transparent_62%,#f6c343_62%,#f6c343_90%,transparent_90%)] font-semibold not-italic [animation-delay:0.2s]">{name}{after.trim() ? ` ${after.trim()}` : '.'}</em>
+    </>
+  );
+}
+
+/** The patient now with a doctor, in a spotlight frame with a huge token number over a moving grey field. */
+function NowServing({ a, canOpen, onOpen, openLabel }: { a: Appt; canOpen: boolean; onOpen: () => void; openLabel?: string }) {
+  const t = useT();
+  return (
+    <Spotlight label={<span className="inline-flex items-center gap-2"><span aria-hidden className="h-2 w-2 rounded-full bg-ink animate-ping-soft" />{t('With doctor')}</span>} no={`No. ${String(a.token).padStart(3, '0')}`} className="animate-rise">
+      <ShaderGradient className="h-60 sm:h-72" />
+      <div className="absolute inset-0 flex flex-col justify-between p-5">
+        <div className="halftone font-heavy text-[7rem] leading-[0.8] tabular-nums sm:text-[9rem]" data-text={String(a.token).padStart(2, '0')}>{String(a.token).padStart(2, '0')}</div>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="bg-void/85 px-3 py-2 backdrop-blur-sm">
+            <Link href={`/patients/${a.patient.id}`} className="block text-base font-semibold hover:underline">{a.patient.name}</Link>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">{a.doctor.name} · {a.source === 'WALK_IN' ? t('Walk-in') : timeIST(a.startsAt)}</div>
+          </div>
+          {canOpen && <button className="btn-primary" onClick={onOpen}>{openLabel ?? t('Continue')}</button>}
+        </div>
+      </div>
+    </Spotlight>
+  );
+}
+
+/** A row of cards that scrolls sideways. On a computer it also slides along as the page is scrolled. */
+function Rail({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !window.matchMedia('(pointer: fine)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const onScroll = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      if (max > 0) el.scrollLeft = Math.min(1, window.scrollY / 420) * max;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  return (
+    <div ref={ref} className="-mx-4 flex snap-x scroll-px-4 [mask-image:linear-gradient(90deg,black_88%,transparent)] gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {children}
+    </div>
+  );
+}
+
+function Avatar({ name }: { name: string }) {
+  return <div aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink text-xs font-bold text-void">{initials(name)}</div>;
+}
+
+/** A number that counts up to its value when it first shows or changes. */
+function CountUp({ value }: { value: number }) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(0);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(value); from.current = value; return; }
+    const start = from.current, t0 = performance.now();
+    let raf = 0;
+    const step = (now: number) => {
+      const p = Math.min(1, (now - t0) / 1100);
+      setShown(Math.round(start + (value - start) * (1 - (1 - p) ** 3)));
+      if (p < 1) raf = requestAnimationFrame(step); else from.current = value;
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{shown}</>;
+}
+
+function Stat({ no, label, value, total, color, live }: { no: string; label: string; value: number; total: number; color: string; live?: boolean }) {
+  return (
+    <div className="glass relative w-44 shrink-0 snap-start overflow-hidden rounded-sm p-4 sm:w-56">
+      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.14em]">
+        <span className="flex items-center gap-2">
+          {label}
+          {live && <span aria-hidden className="h-2 w-2 rounded-full animate-ping-lime" style={{ background: color }} />}
+        </span>
+        <span className="font-mono text-[10px] text-muted">{no}</span>
+      </div>
+      <div className="mt-5 font-heavy text-6xl leading-none tabular-nums"><CountUp value={value} /></div>
+      <div aria-hidden className="mt-4 h-1.5 border-[0.8px] border-ink/60">
+        <div className="h-full animate-grow transition-[width] duration-700" style={{ width: `${total ? Math.round((value / total) * 100) : 0}%`, background: color }} />
+      </div>
+    </div>
+  );
+}
+
+/** Progress ring for patients done out of today's total. */
+function Ring({ value, total }: { value: number; total: number }) {
+  const len = 2 * Math.PI * 36;
+  const off = len * (1 - (total ? value / total : 0));
+  return (
+    <svg aria-hidden width="76" height="76" viewBox="0 0 84 84" className="shrink-0">
+      <circle cx="42" cy="42" r="36" fill="rgb(235 233 228 / 0.85)" stroke="#0a0a0a" strokeWidth="0.8" />
+      <circle cx="42" cy="42" r="36" fill="none" stroke="#0a0a0a" strokeWidth="6"
+        strokeDasharray={len} strokeDashoffset={off} transform="rotate(-90 42 42)"
+        className="animate-ring transition-[stroke-dashoffset] duration-700" style={{ '--ring-len': `${len}` } as React.CSSProperties} />
+      <circle cx="42" cy="42" r="4" fill="#f6c343" stroke="#0a0a0a" strokeWidth="0.8" />
+    </svg>
+  );
+}
+
+/** Front desk re-sends a signed prescription to the patient's WhatsApp without opening it. */
+function ResendButton({ rxId, onError }: { rxId: string; onError: (m: string) => void }) {
+  const t = useT();
+  const [state, setState] = useState<'idle' | 'sending' | string>('idle');
+  if (state !== 'idle' && state !== 'sending') return <span className="text-xs text-emerald-700">{t('Sent to {to}', { to: state })}</span>;
+  return (
+    <button
+      className="btn-secondary btn-sm"
+      disabled={state === 'sending'}
+      onClick={async () => {
+        setState('sending');
+        try {
+          const r = await api<{ to: string }>(`/prescriptions/${rxId}/resend`, { method: 'POST' });
+          setState(r.to);
+        } catch (e) {
+          setState('idle');
+          onError((e as Error).message);
+        }
+      }}>
+      {state === 'sending' ? t('Sending…') : t('Resend prescription')}
+    </button>
+  );
+}

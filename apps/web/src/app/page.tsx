@@ -1,388 +1,255 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { addDays, api, dateLabel, openPdf, timeIST, todayIST } from '@/lib/api';
-import { can, useBusiness, useSession } from '@/lib/session';
-import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
-import { useT } from '@/lib/i18n';
-import { WaitlistPanel } from '@/components/WaitlistPanel';
-import { ShaderGradient, Spotlight } from '@/components/Paper';
+import { useEffect, useState } from 'react';
+import { CATEGORY_INFO, pub, type Featured } from '@/lib/directory';
+import { DoctorCardView, ProviderCardView, Skeleton } from '@/components/public/Cards';
+import { Icon } from '@/components/public/Icons';
+import { MapView } from '@/components/public/MapView';
+import { PublicShell } from '@/components/public/PublicShell';
+import { SearchBar, useLocateMe } from '@/components/public/SearchBar';
+import type { ProviderCard } from '@/lib/directory';
 
-interface Appt {
-  id: string; token: number; status: string; source: string; startsAt: string; confirmedAt: string | null;
-  patient: { id: string; name: string; mobile: string; ageYears: number | null; gender: string | null };
-  doctor: { id: string; name: string };
-  visit: { id: string; prescription: { id: string; status: string } | null } | null;
-}
+const CARDS = [
+  { key: 'doctor', icon: 'stethoscope' },
+  { key: 'hospital', icon: 'hospital' },
+  { key: 'clinic', icon: 'building' },
+  { key: 'company', icon: 'briefcase' },
+  { key: 'finance', icon: 'wallet' },
+  { key: 'nearby', icon: 'pin' },
+] as const;
 
-export default function TodayPage() {
-  const { session } = useSession();
-  const router = useRouter();
-  const [date, setDate] = useState(todayIST());
-  const [doctors, setDoctors] = useState<{ id: string; name: string }[]>([]);
-  const [doctorId, setDoctorId] = useState('');
-  const [rows, setRows] = useState<Appt[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const role = session?.role;
-  const t = useT();
-  // Clinics open the consultation screen (vitals, prescription). Other businesses just start and finish.
-  const { clinical } = useBusiness();
+const FAQ = [
+  ['Do I need an account to search?', 'No. Anyone can search, read profiles, call, message on WhatsApp and get directions without signing in. You sign in with your mobile number only when you confirm a booking.'],
+  ['Are the listings verified?', 'Every listing you see has been checked by the platform team. If an organisation changes its address, phone or other details, its listing is hidden until it is checked again. Doctors’ registration numbers are shown as the clinic provided them; the platform does not yet check them against the medical council register, and each profile says so.'],
+  ['Can the assistant tell me which medicine to take?', 'No. The assistant only helps you find and contact doctors, clinics, hospitals and other providers, and book appointments. It never diagnoses, recommends medicines, doses or treatments. Please speak to a qualified doctor. In an emergency call 108 or 112.'],
+  ['Is my location shared?', 'Only if you press “use my location”. Your browser asks you first, and we round it to about a kilometre before searching. It is never shown to anyone.'],
+  ['How does my organisation get listed?', 'Sign up, open Settings → Public listing, add your details and ask to be listed. The platform team verifies the details before the listing goes live.'],
+];
 
-  useEffect(() => {
-    if (role === 'ACCOUNTANT') { router.replace('/billing'); return; }
-    api('/doctors').then((d) => {
-      setDoctors(d);
-      // Doctors see their own queue by default
-      if (session?.doctorId && role === 'DOCTOR') setDoctorId(session.doctorId);
-    }).catch((e) => setError(e.message));
-  }, [session?.doctorId, role]);
+export default function Home() {
+  const [f, setF] = useState<Featured | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [near, setNear] = useState<{ at: { lat: number; lng: number }; list: ProviderCard[] } | null>(null);
+  const { locate, busy, error } = useLocateMe();
 
-  const load = useCallback(() => {
-    const q = new URLSearchParams({ date, ...(doctorId ? { doctorId } : {}) });
-    api(`/appointments/queue?${q}`).then((r) => { setRows(r); setTick((x) => x + 1); }).catch((e) => setError(e.message));
-  }, [date, doctorId]);
+  useEffect(() => { pub<Featured>('/directory/featured').then(setF).catch(() => setFailed(true)); }, []);
 
-  useEffect(() => {
-    if (role === 'ACCOUNTANT') return;
-    load();
-    const timer = setInterval(load, 20000);
-    return () => clearInterval(timer);
-  }, [load, role]);
-
-  const setStatus = async (id: string, status: string) => {
-    setError(null);
-    try { await api(`/appointments/${id}/status`, { method: 'PATCH', json: { status } }); load(); }
-    catch (e) { setError((e as Error).message); }
+  const findNearby = async () => {
+    const at = await locate();
+    if (!at) return;
+    const r = await pub<{ results: ProviderCard[] }>(`/directory/search?lat=${at.lat}&lng=${at.lng}&radiusKm=25&pageSize=12`).catch(() => ({ results: [] }));
+    setNear({ at, list: r.results });
   };
-
-  const live = rows.filter((r) => r.status !== 'CANCELLED');
-  const counts = {
-    total: live.length,
-    waiting: live.filter((r) => r.status === 'CHECKED_IN').length,
-    done: live.filter((r) => r.status === 'DONE').length,
-    noShow: live.filter((r) => r.status === 'NO_SHOW').length,
-  };
-
-  if (role === 'ACCOUNTANT') return null; // sent to Billing above
-
-  const isToday = date === todayIST();
-  const inChair = live.filter((r) => r.status === 'IN_CONSULTATION').length;
-  const userName = session?.user.name ?? '';
-
-  const current = live.find((r) => r.status === 'IN_CONSULTATION');
-
-  const hero = (
-    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)] lg:items-start">
-      <div>
-        <div className="kicker">{dateLabel(date)}</div>
-        <h1 className="mt-5 font-display text-[3.4rem] leading-[0.95] sm:text-7xl lg:text-[5.6rem]">
-          {isToday && userName ? <Greeting name={firstName(userName)} /> : <span className="animate-blur-in inline-block">{dateLabel(date)}</span>}
-        </h1>
-        <p className="mt-6 max-w-md text-[15px] leading-relaxed text-steel sm:text-base">
-          {t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts)}
-        </p>
-        <div className="mt-7 flex flex-wrap items-center gap-3">
-          {can(role, 'RECEPTIONIST', 'DOCTOR') && (
-            <Link href="/book" className="btn-primary py-2.5 pr-2 pl-5">
-              {t('+ Book / walk-in')}
-              <span aria-hidden className="ml-1 grid h-6 w-6 place-items-center rounded-full bg-pop text-ink">
-                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 animate-nudge" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-              </span>
-            </Link>
-          )}
-          <div className="flex items-center rounded-full border border-ink/70 bg-surface/80 p-0.5">
-            <button className="grid h-8 w-8 place-items-center rounded-full text-lg hover:bg-ink hover:text-void" aria-label={t('Previous day')} onClick={() => setDate(addDays(date, -1))}>‹</button>
-            <input type="date" aria-label={t('Date')} className="bg-transparent px-2 py-1 text-xs font-semibold uppercase tracking-[0.08em] text-ink outline-none" value={date} onChange={(e) => setDate(e.target.value)} />
-            <button className="grid h-8 w-8 place-items-center rounded-full text-lg hover:bg-ink hover:text-void" aria-label={t('Next day')} onClick={() => setDate(addDays(date, 1))}>›</button>
-          </div>
-        </div>
-      </div>
-      {current ? (
-        clinical
-          ? <NowServing a={current} canOpen={can(role, 'DOCTOR') && current.doctor.id === session?.doctorId} onOpen={() => router.push(`/consult/${current.id}`)} />
-          : <NowServing a={current} canOpen openLabel={t('Mark done')} onOpen={() => setStatus(current.id, 'DONE')} />
-      ) : (
-        <Spotlight label={t('Progress')} no={`${String(counts.done).padStart(2, '0')}/${String(counts.total).padStart(2, '0')}`} className="animate-rise">
-          <ShaderGradient className="h-60 sm:h-72" />
-          <div className="absolute inset-0 flex items-end justify-between gap-4 p-5">
-            <div>
-              <div className="font-heavy text-7xl leading-[0.85] tabular-nums sm:text-8xl"><CountUp value={counts.done} /></div>
-              <div className="mt-2 text-[11px] font-semibold uppercase tracking-[0.14em]">{t('{done} of {total} patients done', { done: counts.done, total: counts.total })}</div>
-            </div>
-            <Ring value={counts.done} total={counts.total} />
-          </div>
-        </Spotlight>
-      )}
-    </div>
-  );
 
   return (
-    <Shell hero={hero}>
-      <Rail>
-        <Stat no="01" label={t('Waiting')} value={counts.waiting} total={counts.total} color="#f6c343" live />
-        <Stat no="02" label={t('With doctor')} value={inChair} total={counts.total} color="#0a0a0a" />
-        <Stat no="03" label={t('Done')} value={counts.done} total={counts.total} color="#b1fc47" />
-        <Stat no="04" label={t('Patients today')} value={counts.total} total={counts.total} color="#374151" />
-        {current && (
-          <div className="glass flex w-56 shrink-0 snap-start items-center gap-4 rounded-sm p-4">
-            <Ring value={counts.done} total={counts.total} />
-            <div className="text-xs text-muted">{t('{done} of {total} patients done', { done: counts.done, total: counts.total })}</div>
-          </div>
-        )}
-        {isToday && doctors.map((d) => {
-          const mine = live.filter((r) => r.doctor.id === d.id);
-          const now = mine.find((r) => r.status === 'IN_CONSULTATION');
-          const next = mine.find((r) => r.status === 'CHECKED_IN') ?? mine.find((r) => r.status === 'BOOKED');
-          return (
-            <div key={d.id} className="glass flex w-60 shrink-0 snap-start flex-col justify-between gap-4 rounded-sm p-4">
-              <div className="flex items-center gap-3">
-                <Avatar name={d.name.replace(/^Dr\.?\s*/i, '')} />
-                <div className="min-w-0 leading-tight">
-                  <div className="truncate text-sm font-semibold">{d.name}</div>
-                  <div className="truncate text-xs text-muted">{t('Doctors on duty')}</div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span aria-hidden className={`h-2 w-2 shrink-0 ${now ? 'bg-ink' : 'bg-lime outline outline-1 outline-ink/40'}`} />
-                <span className="font-bold uppercase tracking-[0.1em]">{now ? t('Busy') : t('Free')}</span>
-                <span className="truncate text-muted">{now ? t('With {name}', { name: now.patient.name }) : next ? t('Next: {name}', { name: next.patient.name }) : ''}</span>
-              </div>
+    <PublicShell>
+      {/* Hero */}
+      <section className="relative overflow-hidden">
+        <div className="pointer-events-none absolute -right-40 -top-40 h-[34rem] w-[34rem] rounded-full bg-mint blur-3xl" aria-hidden />
+        <div className="pointer-events-none absolute -left-32 top-40 h-[22rem] w-[22rem] rounded-full bg-lavender-soft blur-3xl" aria-hidden />
+        <div className="relative mx-auto grid max-w-7xl gap-10 px-4 pb-10 pt-12 sm:px-6 lg:grid-cols-[1.25fr_0.75fr] lg:pt-20">
+          <div className="animate-rise">
+            <span className="pub-chip"><Icon name="shield" className="h-3.5 w-3.5" /> Verified providers · free to search</span>
+            <h1 className="mt-5 text-[2.7rem] font-black leading-[0.95] tracking-[-0.045em] sm:text-6xl lg:text-[5.2rem]">
+              Your Health.<br />Your Services.<br /><span className="text-teal">All Connected.</span>
+            </h1>
+            <p className="mt-6 max-w-2xl text-lg text-slate-600">Discover trusted doctors, hospitals, clinics, companies and finance professionals. Explore services, find nearby providers, book appointments and connect directly.</p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <a href="#services" className="pub-btn-ghost !py-2.5">Explore Services</a>
+              <Link href="/doctors" className="pub-btn-primary !py-2.5"><Icon name="stethoscope" /> Find a Doctor</Link>
             </div>
-          );
-        })}
-      </Rail>
-      <div className="mt-3"><ErrorNote error={error} /></div>
-      <section className="mt-12">
-        <div className="flex flex-wrap items-center gap-3 border-b-[0.8px] border-ink pb-3">
-          <h2 className="font-heavy text-3xl leading-none sm:text-4xl">{t('Queue')}</h2>
-          <span className="font-mono text-[11px] text-muted">[{String(live.length).padStart(2, '0')}]</span>
-          <div className="-mx-1 flex max-w-full gap-1 overflow-x-auto px-1 sm:ml-auto" role="group" aria-label={t('Doctor')}>
-            {[{ id: '', name: t('All doctors') }, ...doctors].map((d) => (
-              <button key={d.id} onClick={() => setDoctorId(d.id)} aria-pressed={doctorId === d.id}
-                className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] transition ${doctorId === d.id ? 'border-ink bg-ink text-void' : 'border-ink/30 text-ink/70 hover:border-ink hover:text-ink'}`}>
-                {d.name}
-              </button>
-            ))}
           </div>
+          <HeroArt />
         </div>
-        {rows.length === 0 ? (
-          <p className="border-b-[0.8px] border-ink/20 py-12 text-center text-sm text-muted">{t('No appointments for this day.')}</p>
-        ) : (
-          <ol>
-            {rows.map((a, i) => (
-              <li key={a.id} style={{ animationDelay: `${0.1 + i * 0.05}s` }}
-                className={`relative flex animate-ride items-start gap-3 border-b-[0.8px] border-ink/20 px-2 py-4 transition-colors sm:gap-5 sm:px-3 md:items-center ${
-                  a.status === 'IN_CONSULTATION' ? 'bg-pop/90' : 'hover:bg-surface/80'}`}>
-                <div className="w-12 shrink-0 pt-0.5 font-heavy text-3xl leading-none tabular-nums text-ink md:pt-0">{String(a.token).padStart(2, '0')}</div>
-                <div className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center md:gap-4">
-                  <div className="min-w-0 md:w-52 md:shrink-0">
-                    <Link href={`/patients/${a.patient.id}`} className="font-semibold underline-offset-4 hover:underline">{a.patient.name}</Link>
-                    <div className="text-xs text-muted">
-                      {[a.patient.ageYears != null ? `${a.patient.ageYears}y` : null, a.patient.gender ? t(a.patient.gender) : null, `+${a.patient.mobile}`].filter(Boolean).join(' · ')}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:contents">
-                    <div className="text-xs text-slate-600 md:w-48 md:shrink-0">
-                      <span className="tabular-nums">{a.source === 'WALK_IN' ? t('Walk-in') : timeIST(a.startsAt)}</span> · {a.doctor.name}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1 md:w-36 md:shrink-0">
-                      <span className={`badge ${STATUS_STYLE[a.status]}`}>
-                        <span aria-hidden className={`h-1.5 w-1.5 rounded-full bg-current ${a.status === 'CHECKED_IN' ? 'animate-ping-lime' : ''}`} />
-                        {t(STATUS_LABEL[a.status])}
-                      </span>
-                      {a.source === 'WHATSAPP' && <span className="badge border border-ink/25 text-ink/70">{t('WhatsApp')}</span>}
-                      {a.confirmedAt && a.status === 'BOOKED' && <span className="badge border border-ink/25 text-ink/70" title={t('Patient confirmed on WhatsApp')}>✓ {t('Confirmed')}</span>}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 empty:hidden md:ml-auto md:justify-end">
-                    {a.status === 'BOOKED' && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (
-                      <>
-                        <button className="btn-dark btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Check in')}</button>
-                        <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'NO_SHOW')}>{t('No-show')}</button>
-                        <button className="btn-danger btn-sm" onClick={() => setStatus(a.id, 'CANCELLED')}>{t('Cancel')}</button>
-                      </>
-                    )}
-                    {a.status === 'NO_SHOW' && <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Arrived')}</button>}
-                    {!clinical && a.status === 'CHECKED_IN' && (
-                      <button className="btn-primary btn-sm" onClick={() => setStatus(a.id, 'IN_CONSULTATION')}>{t('Start')}</button>
-                    )}
-                    {!clinical && a.status === 'IN_CONSULTATION' && (
-                      <button className="btn-primary btn-sm" onClick={() => setStatus(a.id, 'DONE')}>{t('Mark done')}</button>
-                    )}
-                    {clinical && ['CHECKED_IN', 'IN_CONSULTATION', 'BOOKED'].includes(a.status) && role === 'NURSE' && (
-                      <button className="btn-secondary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>{t('Vitals')}</button>
-                    )}
-                    {clinical && ['CHECKED_IN', 'IN_CONSULTATION'].includes(a.status) && can(role, 'DOCTOR') && a.doctor.id === session?.doctorId && (
-                      <button className="btn-primary btn-sm" onClick={() => router.push(`/consult/${a.id}`)}>
-                        {a.status === 'IN_CONSULTATION' ? t('Continue') : t('Start consult')}
-                      </button>
-                    )}
-                    {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && can(role, 'DOCTOR') && (
-                      <button className="btn-secondary btn-sm" onClick={() => openPdf(`/prescriptions/${a.visit!.prescription!.id}/pdf`).catch((e) => setError(e.message))}>
-                        {t('Prescription PDF')}
-                      </button>
-                    )}
-                    {['CHECKED_IN', 'IN_CONSULTATION', 'DONE'].includes(a.status) && can(role, 'RECEPTIONIST') && (
-                      <Link className="btn-secondary btn-sm"
-                        href={`/billing/new?${new URLSearchParams({ appointmentId: a.id, patientId: a.patient.id, name: a.patient.name, mobile: a.patient.mobile, doctorId: a.doctor.id })}`}>
-                        {t('Bill')}
-                      </Link>
-                    )}
-                    {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && role === 'RECEPTIONIST' && (
-                      <ResendButton rxId={a.visit.prescription.id} onError={setError} />
-                    )}
-                  </div>
-                </div>
-              </li>
+        <div className="relative mx-auto max-w-7xl px-4 sm:px-6">
+          <SearchBar big />
+        </div>
+      </section>
+
+      {/* Six cards */}
+      <section id="services" className="mx-auto max-w-7xl scroll-mt-24 px-4 pt-16 sm:px-6">
+        <SectionHead kicker="Explore" title="What are you looking for?" />
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {CARDS.map(({ key, icon }, i) => {
+            const c = CATEGORY_INFO[key];
+            const count = key === 'nearby' || key === 'doctor' ? null : f?.counts[key];
+            return (
+              <Link key={key} href={c.href} className="group pub-card relative flex flex-col gap-3 overflow-hidden p-6 transition duration-200 hover:-translate-y-1 hover:border-teal/40 animate-rise" style={{ animationDelay: `${i * 0.05}s` }}>
+                <span className="grid h-12 w-12 place-items-center rounded-xl bg-mint text-teal transition group-hover:bg-teal group-hover:text-white"><Icon name={icon} className="h-6 w-6" /></span>
+                <h3 className="text-xl font-extrabold tracking-tight">{c.title}</h3>
+                <p className="text-sm text-slate-600">{c.blurb}</p>
+                <span className="mt-auto inline-flex items-center gap-1 text-sm font-semibold text-teal">{c.cta} <Icon name="arrow" className="h-4 w-4 transition group-hover:translate-x-1" /></span>
+                {count != null && count > 0 && <span className="absolute right-5 top-5 text-xs text-slate-500">{count} verified</span>}
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Public access */}
+      <section className="mx-auto max-w-7xl px-4 pt-16 sm:px-6">
+        <div className="grid gap-6 rounded-3xl bg-teal-deep p-8 text-white sm:p-10 lg:grid-cols-[1fr_1.2fr] lg:items-center">
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] text-mint-strong"><span className="h-2 w-2 rounded-full bg-mint-strong" /> Public access</span>
+            <h2 className="mt-4 text-3xl font-extrabold tracking-tight sm:text-4xl">Explore Without Signing In</h2>
+            <p className="mt-3 text-white/75">Browse doctors, clinics, hospitals and professional service providers without creating an account.</p>
+          </div>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {['Search', 'Browse', 'View public profiles', 'View approved contact information', 'View provider locations', 'Call', 'Open WhatsApp', 'Get directions'].map((x) => (
+              <li key={x} className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-2 text-sm"><Icon name="check" className="h-4 w-4 text-mint-strong" /> {x}</li>
             ))}
-          </ol>
+          </ul>
+        </div>
+      </section>
+
+      {/* Featured, only from real verified records */}
+      {!f && !failed && <div className="mx-auto max-w-7xl px-4 pt-16 sm:px-6"><Skeleton /></div>}
+      {f && (
+        <>
+          <Featured title="Featured verified doctors" href="/doctors" show={f.doctors.length > 0}>{f.doctors.map((d) => <DoctorCardView key={d.id} d={d} />)}</Featured>
+          <Featured title="Featured hospitals" href="/hospitals" show={f.hospitals.length > 0}>{f.hospitals.map((p) => <ProviderCardView key={p.id} p={p} />)}</Featured>
+          <Featured title="Featured clinics" href="/clinics" show={f.clinics.length > 0}>{f.clinics.map((p) => <ProviderCardView key={p.id} p={p} />)}</Featured>
+          <Featured title="Featured companies" href="/companies" show={f.companies.length > 0}>{f.companies.map((p) => <ProviderCardView key={p.id} p={p} />)}</Featured>
+          <Featured title="Featured finance offices" href="/finance" show={f.finance.length > 0}>{f.finance.map((p) => <ProviderCardView key={p.id} p={p} />)}</Featured>
+          {[f.doctors, f.hospitals, f.clinics, f.companies, f.finance].every((x) => x.length === 0) && (
+            <section className="mx-auto max-w-7xl px-4 pt-16 sm:px-6">
+              <div className="pub-card p-8 text-center">
+                <h2 className="text-2xl font-extrabold">Verified listings are on their way</h2>
+                <p className="mx-auto mt-2 max-w-xl text-slate-600">No organisation has completed verification yet, so there is nothing to feature. We never show sample or made-up providers. Run a clinic, hospital, company or finance office? List it now.</p>
+                <Link href="/list-your-organization" className="pub-btn-primary mt-5">List Your Organization</Link>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      {/* Nearby with map */}
+      <section className="mx-auto max-w-7xl px-4 pt-16 sm:px-6">
+        <SectionHead kicker="Near you" title="Nearby services" action={<Link href="/nearby" className="pub-btn-ghost">Open nearby search</Link>} />
+        {!near ? (
+          <div className="pub-card mt-6 grid gap-4 p-6 sm:grid-cols-[1fr_auto] sm:items-center">
+            <p className="text-slate-600">See verified providers around you on a map. Your browser asks before sharing your location, and we use it rounded to about a kilometre.</p>
+            <button className="pub-btn-primary" onClick={findNearby} disabled={busy}><Icon name="locate" /> {busy ? 'Finding you…' : 'Show providers near me'}</button>
+            {error && <p className="text-sm text-red-700 sm:col-span-2">{error}</p>}
+          </div>
+        ) : near.list.length === 0 ? (
+          <div className="pub-card mt-6 p-6 text-slate-600">No verified providers within 25 km yet. Try <Link className="text-teal underline" href="/search">searching by city</Link>.</div>
+        ) : (
+          <div className="mt-6 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+            <MapView providers={near.list} center={near.at} />
+            <div className="grid max-h-[420px] gap-3 overflow-y-auto pr-1">{near.list.map((p) => <ProviderCardView key={p.id} p={p} />)}</div>
+          </div>
         )}
       </section>
-      <WaitlistPanel date={date} doctorId={doctorId} refresh={tick} onError={setError} />
-    </Shell>
-  );
-}
 
-const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-const firstName = (name: string) => {
-  const w = name.split(/\s+/);
-  return /^dr\.?$/i.test(w[0]) && w[1] ? `${w[0]} ${w[1]}` : w[0];
-};
+      {/* How it works */}
+      <section className="mx-auto max-w-7xl px-4 pt-20 sm:px-6">
+        <SectionHead kicker="How it works" title="Find, connect, book" />
+        <ol className="mt-6 grid gap-4 md:grid-cols-4">
+          {[
+            ['search', 'Search', 'By name, specialty, service, city, area or PIN code.'],
+            ['shield', 'Compare verified details', 'Addresses, timings, fees and services checked by our team.'],
+            ['phone', 'Connect directly', 'Call, WhatsApp or get directions in one tap.'],
+            ['calendar', 'Book a time', 'Pick an open slot and confirm with your mobile number.'],
+          ].map(([icon, t, d], i) => (
+            <li key={t} className="pub-card p-5">
+              <div className="flex items-center gap-3"><span className="text-3xl font-black text-mint-strong">0{i + 1}</span><Icon name={icon} className="h-6 w-6 text-teal" /></div>
+              <h3 className="mt-3 font-bold">{t}</h3>
+              <p className="mt-1 text-sm text-slate-600">{d}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
 
-/** "Good morning, Komal." by the clinic's clock (IST). The name sits on a yellow marker stripe; each part fades in. */
-function Greeting({ name }: { name: string }) {
-  const t = useT();
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Kolkata' }).format(new Date()));
-  const mark = '\u0000';
-  const text = hour < 12 ? t('Good morning, {name}', { name: mark }) : hour < 17 ? t('Good afternoon, {name}', { name: mark }) : t('Good evening, {name}', { name: mark });
-  const [before, after = ''] = text.split(mark);
-  return (
-    <>
-      <span className="inline-block animate-blur-in">{before.trim()}</span>{' '}
-      <em className="inline-block animate-blur-in bg-[linear-gradient(transparent_62%,#f6c343_62%,#f6c343_90%,transparent_90%)] font-semibold not-italic [animation-delay:0.2s]">{name}{after.trim() ? ` ${after.trim()}` : '.'}</em>
-    </>
-  );
-}
-
-/** The patient now with a doctor, in a spotlight frame with a huge token number over a moving grey field. */
-function NowServing({ a, canOpen, onOpen, openLabel }: { a: Appt; canOpen: boolean; onOpen: () => void; openLabel?: string }) {
-  const t = useT();
-  return (
-    <Spotlight label={<span className="inline-flex items-center gap-2"><span aria-hidden className="h-2 w-2 rounded-full bg-ink animate-ping-soft" />{t('With doctor')}</span>} no={`No. ${String(a.token).padStart(3, '0')}`} className="animate-rise">
-      <ShaderGradient className="h-60 sm:h-72" />
-      <div className="absolute inset-0 flex flex-col justify-between p-5">
-        <div className="halftone font-heavy text-[7rem] leading-[0.8] tabular-nums sm:text-[9rem]" data-text={String(a.token).padStart(2, '0')}>{String(a.token).padStart(2, '0')}</div>
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="bg-void/85 px-3 py-2 backdrop-blur-sm">
-            <Link href={`/patients/${a.patient.id}`} className="block text-base font-semibold hover:underline">{a.patient.name}</Link>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">{a.doctor.name} · {a.source === 'WALK_IN' ? t('Walk-in') : timeIST(a.startsAt)}</div>
+      {/* Register */}
+      <section className="mx-auto max-w-7xl px-4 pt-20 sm:px-6">
+        <div className="grid gap-8 rounded-3xl border border-teal/20 bg-mint p-8 sm:p-10 lg:grid-cols-[1.2fr_1fr] lg:items-center">
+          <div>
+            <div className="kicker !text-teal">For organisations</div>
+            <h2 className="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">Register your organization</h2>
+            <p className="mt-3 text-slate-700">Clinics, hospitals, diagnostic centres, companies and finance offices get a verified public profile, online bookings, a WhatsApp receptionist, reminders and billing in one workspace.</p>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <Link href="/list-your-organization" className="pub-btn-primary">List Your Organization</Link>
+              <Link href="/login?register=1" className="pub-btn-ghost">Create an account</Link>
+            </div>
           </div>
-          {canOpen && <button className="btn-primary" onClick={onOpen}>{openLabel ?? t('Continue')}</button>}
+          <ul className="grid gap-2 text-sm">
+            {['Sign up with your mobile number', 'Add your address, hours, services and team', 'Ask to be listed', 'Our team verifies your details', 'Your profile goes live; edits are re-checked'].map((x, i) => (
+              <li key={x} className="flex items-center gap-3 rounded-xl bg-white px-4 py-3"><span className="grid h-6 w-6 place-items-center rounded-full bg-teal text-xs font-bold text-white">{i + 1}</span>{x}</li>
+            ))}
+          </ul>
         </div>
-      </div>
-    </Spotlight>
+      </section>
+
+      {/* FAQ */}
+      <section className="mx-auto max-w-4xl px-4 pt-20 sm:px-6">
+        <SectionHead kicker="FAQ" title="Questions people ask" />
+        <div className="mt-6 divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-white">
+          {FAQ.map(([q, a]) => (
+            <details key={q} className="group p-5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-semibold">{q}<span className="text-teal transition group-open:rotate-45">+</span></summary>
+              <p className="mt-2 text-sm text-slate-600">{a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      {/* Contact */}
+      <section id="contact" className="mx-auto max-w-7xl px-4 pt-20 sm:px-6">
+        <div className="pub-card grid gap-6 p-8 md:grid-cols-[1fr_auto] md:items-center">
+          <div>
+            <h2 className="text-2xl font-extrabold tracking-tight">Contact us</h2>
+            <p className="mt-1 text-slate-600">Questions about listing your organisation, a listing that looks wrong, or your account.</p>
+          </div>
+          <Link href="/contact" className="pub-btn-primary">Contact Us</Link>
+        </div>
+      </section>
+    </PublicShell>
   );
 }
 
-/** A row of cards that scrolls sideways. On a computer it also slides along as the page is scrolled. */
-function Rail({ children }: { children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || !window.matchMedia('(pointer: fine)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const onScroll = () => {
-      const max = el.scrollWidth - el.clientWidth;
-      if (max > 0) el.scrollLeft = Math.min(1, window.scrollY / 420) * max;
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+function SectionHead({ kicker, title, action }: { kicker: string; title: string; action?: React.ReactNode }) {
   return (
-    <div ref={ref} className="-mx-4 flex snap-x scroll-px-4 [mask-image:linear-gradient(90deg,black_88%,transparent)] gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {children}
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <div className="kicker !text-teal">{kicker}</div>
+        <h2 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">{title}</h2>
+      </div>
+      {action}
     </div>
   );
 }
 
-function Avatar({ name }: { name: string }) {
-  return <div aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink text-xs font-bold text-void">{initials(name)}</div>;
-}
-
-/** A number that counts up to its value when it first shows or changes. */
-function CountUp({ value }: { value: number }) {
-  const [shown, setShown] = useState(value);
-  const from = useRef(0);
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(value); from.current = value; return; }
-    const start = from.current, t0 = performance.now();
-    let raf = 0;
-    const step = (now: number) => {
-      const p = Math.min(1, (now - t0) / 1100);
-      setShown(Math.round(start + (value - start) * (1 - (1 - p) ** 3)));
-      if (p < 1) raf = requestAnimationFrame(step); else from.current = value;
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [value]);
-  return <>{shown}</>;
-}
-
-function Stat({ no, label, value, total, color, live }: { no: string; label: string; value: number; total: number; color: string; live?: boolean }) {
+function Featured({ title, href, show, children }: { title: string; href: string; show: boolean; children: React.ReactNode }) {
+  if (!show) return null;
   return (
-    <div className="glass relative w-44 shrink-0 snap-start overflow-hidden rounded-sm p-4 sm:w-56">
-      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.14em]">
-        <span className="flex items-center gap-2">
-          {label}
-          {live && <span aria-hidden className="h-2 w-2 rounded-full animate-ping-lime" style={{ background: color }} />}
-        </span>
-        <span className="font-mono text-[10px] text-muted">{no}</span>
+    <section className="mx-auto max-w-7xl px-4 pt-16 sm:px-6">
+      <SectionHead kicker="Verified" title={title} action={<Link href={href} className="pub-btn-ghost">See all</Link>} />
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{children}</div>
+    </section>
+  );
+}
+
+/** Illustration: an example of the assistant at work. Labelled as an example; shows no real provider. */
+function HeroArt() {
+  return (
+    <div className="relative hidden lg:block" aria-hidden>
+      <div className="pub-card absolute right-0 top-2 w-[86%] rotate-[2deg] p-5">
+        <div className="flex items-center gap-3">
+          <span className="grid h-11 w-11 place-items-center rounded-full bg-teal text-white"><Icon name="stethoscope" className="h-5 w-5" /></span>
+          <div><div className="h-3 w-32 rounded bg-slate-200" /><div className="mt-2 h-2.5 w-20 rounded bg-slate-100" /></div>
+          <span className="pub-chip ml-auto">Verified</span>
+        </div>
+        <div className="mt-4 grid grid-cols-3 gap-2">{['10:00', '10:30', '11:00'].map((t) => <span key={t} className="rounded-lg border border-teal/30 py-1.5 text-center text-xs font-semibold text-teal">{t}</span>)}</div>
+        <div className="mt-4 flex gap-2"><span className="pub-btn-primary !px-3 !py-1.5 !text-xs">Book</span><span className="pub-action">Call</span><span className="pub-action">WhatsApp</span></div>
       </div>
-      <div className="mt-5 font-heavy text-6xl leading-none tabular-nums"><CountUp value={value} /></div>
-      <div aria-hidden className="mt-4 h-1.5 border-[0.8px] border-ink/60">
-        <div className="h-full animate-grow transition-[width] duration-700" style={{ width: `${total ? Math.round((value / total) * 100) : 0}%`, background: color }} />
+      <div className="absolute bottom-0 left-0 w-[78%] -rotate-[2deg] rounded-2xl border border-lavender/30 bg-white p-4 shadow-xl">
+        <div className="flex items-center gap-2 text-xs font-semibold text-lavender"><Icon name="spark" /> Assistant · example</div>
+        <div className="mt-3 ml-auto w-fit rounded-2xl bg-teal px-3 py-2 text-xs text-white">Dentist near me tomorrow?</div>
+        <div className="mt-2 w-fit max-w-[90%] rounded-2xl bg-lavender-soft px-3 py-2 text-xs">Here are verified dentists near you with open slots tomorrow. Tap one to book.</div>
       </div>
+      <div className="h-[23rem]" />
     </div>
-  );
-}
-
-/** Progress ring for patients done out of today's total. */
-function Ring({ value, total }: { value: number; total: number }) {
-  const len = 2 * Math.PI * 36;
-  const off = len * (1 - (total ? value / total : 0));
-  return (
-    <svg aria-hidden width="76" height="76" viewBox="0 0 84 84" className="shrink-0">
-      <circle cx="42" cy="42" r="36" fill="rgb(235 233 228 / 0.85)" stroke="#0a0a0a" strokeWidth="0.8" />
-      <circle cx="42" cy="42" r="36" fill="none" stroke="#0a0a0a" strokeWidth="6"
-        strokeDasharray={len} strokeDashoffset={off} transform="rotate(-90 42 42)"
-        className="animate-ring transition-[stroke-dashoffset] duration-700" style={{ '--ring-len': `${len}` } as React.CSSProperties} />
-      <circle cx="42" cy="42" r="4" fill="#f6c343" stroke="#0a0a0a" strokeWidth="0.8" />
-    </svg>
-  );
-}
-
-/** Front desk re-sends a signed prescription to the patient's WhatsApp without opening it. */
-function ResendButton({ rxId, onError }: { rxId: string; onError: (m: string) => void }) {
-  const t = useT();
-  const [state, setState] = useState<'idle' | 'sending' | string>('idle');
-  if (state !== 'idle' && state !== 'sending') return <span className="text-xs text-emerald-700">{t('Sent to {to}', { to: state })}</span>;
-  return (
-    <button
-      className="btn-secondary btn-sm"
-      disabled={state === 'sending'}
-      onClick={async () => {
-        setState('sending');
-        try {
-          const r = await api<{ to: string }>(`/prescriptions/${rxId}/resend`, { method: 'POST' });
-          setState(r.to);
-        } catch (e) {
-          setState('idle');
-          onError((e as Error).message);
-        }
-      }}>
-      {state === 'sending' ? t('Sending…') : t('Resend prescription')}
-    </button>
   );
 }

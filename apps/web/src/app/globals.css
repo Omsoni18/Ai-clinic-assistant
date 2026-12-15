@@ -16,6 +16,14 @@
   --color-pop-soft: #fbe8b0;
   --color-lime: #b1fc47;         /* tertiary: lime */
   --color-steel: #374151;        /* secondary: slate */
+  /* Public website: deep teal, soft mint, muted blue, lavender for AI. */
+  --color-teal: #0f5e5c;
+  --color-teal-deep: #0b3b3a;
+  --color-mint: #e3f4ee;
+  --color-mint-strong: #9fe3cf;
+  --color-dusk: #5b7fa6;
+  --color-lavender: #8b74d6;
+  --color-lavender-soft: #efeafc;
 
   --color-brand-50: #fbf3da;
   --color-brand-100: #f8e7b0;
@@ -227,3 +235,24 @@ select option { background: #f3f1ec; color: #0a0a0a; }
 :lang(hi) :is(.kicker, .h2, .label, .btn, [class*="btn-"], [class*="tracking-"]):not(input),
 :lang(gu) :is(.kicker, .h2, .label, .btn, [class*="btn-"], [class*="tracking-"]):not(input) { letter-spacing: 0; }
 :lang(hi) :is(.font-display, .font-heavy), :lang(gu) :is(.font-display, .font-heavy) { letter-spacing: 0; }
+
+/* ---------- public website ---------- */
+@utility pub-btn-primary {
+  @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-teal px-4 py-2 text-[13px] font-semibold text-white shadow-sm transition hover:bg-teal-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal disabled:opacity-50;
+}
+@utility pub-btn-ghost {
+  @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-teal/30 bg-white px-4 py-2 text-[13px] font-semibold text-teal transition hover:border-teal hover:bg-mint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal disabled:opacity-50;
+}
+@utility pub-action {
+  @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-ink/10 bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-teal hover:text-teal focus-visible:outline-2 focus-visible:outline-teal;
+}
+@utility pub-card {
+  @apply rounded-2xl border border-ink/10 bg-white shadow-[0_1px_2px_rgb(10_10_10/0.04),0_8px_24px_-12px_rgb(15_94_92/0.18)];
+}
+@utility pub-input {
+  @apply w-full rounded-xl border border-ink/15 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-teal focus:ring-2 focus:ring-mint-strong;
+}
+@utility pub-chip {
+  @apply inline-flex items-center gap-1 rounded-full bg-mint px-2.5 py-0.5 text-[11px] font-semibold text-teal;
+}
+.pub .rounded-sm { border-radius: 0.5rem; }

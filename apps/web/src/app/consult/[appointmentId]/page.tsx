@@ -33,7 +33,7 @@ export default function ConsultPage() {
   const isDoctor = session?.doctorId && visit?.doctorId === session.doctorId;
   // Only clinics write prescriptions; other businesses finish appointments from the Today screen.
   const { clinical } = useBusiness();
-  useEffect(() => { if (!clinical) router.replace('/'); }, [clinical, router]);
+  useEffect(() => { if (!clinical) router.replace('/today'); }, [clinical, router]);
 
   const load = useCallback(async () => {
     if (!clinical) return;
@@ -52,7 +52,7 @@ export default function ConsultPage() {
           <h1 className="h1">{p.name}</h1>
           <p className="text-sm text-slate-500">{[p.ageYears != null ? t('{n} years', { n: p.ageYears }) : null, p.gender ? t(p.gender) : null, `+${p.mobile}`].filter(Boolean).join(' · ')}</p>
         </div>
-        <button className="btn-secondary" onClick={() => router.push('/')}>{t('Back to queue')}</button>
+        <button className="btn-secondary" onClick={() => router.push('/today')}>{t('Back to queue')}</button>
       </div>
       <ErrorNote error={error} />
       <div className="mt-3 grid gap-4 lg:grid-cols-[1fr_1.6fr]">
