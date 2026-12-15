@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, openPdf, timeIST } from '@/lib/api';
-import { can, useBusiness, useSession } from '@/lib/session';
+import { useBusiness, useSession } from '@/lib/session';
 import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
 import { PatientPicker } from '@/components/PatientPicker';
 import { VisitCard } from '@/components/VisitCard';
@@ -11,6 +11,7 @@ import { PatientFiles } from '@/components/PatientFiles';
 import { PatientPrivacy } from '@/components/PatientPrivacy';
 import { PatientPackages } from '@/components/PatientPackages';
 import { tk, useT } from '@/lib/i18n';
+import { LockIcon } from '@/components/StepUp';
 
 export default function PatientPage() {
   const { id } = useParams<{ id: string }>();
@@ -21,7 +22,10 @@ export default function PatientPage() {
   const [linking, setLinking] = useState(false);
   const [form, setForm] = useState({ allergies: '', chronicConditions: '', notes: '' });
   const [error, setError] = useState<string | null>(null);
-  const clinicalRole = can(session?.role, 'DOCTOR', 'NURSE');
+  // What this person may see is decided by the server (treating doctor, nurse, emergency access);
+  // the screen only follows it.
+  const access: { level: 'full' | 'vitals' | 'contact'; basis: string; canRequestEmergency: boolean; emergencyUntil: string | null } | undefined = p?.clinicalAccess;
+  const clinicalRole = !!access && access.level !== 'contact';
   // Businesses that are not clinics keep no health history, allergies or prescriptions; just notes.
   const { clinical: isClinicBusiness } = useBusiness();
   const clinical = clinicalRole && isClinicBusiness;
@@ -51,6 +55,7 @@ export default function PatientPage() {
           {[p.ageYears != null ? t('{n} years', { n: p.ageYears }) : null, p.gender ? t(p.gender) : null, `+${p.mobile}`, p.abhaId ? `ABHA ${p.abhaId}` : null].filter(Boolean).join(' · ')}
         </p>
       </div>
+      {isClinicBusiness && access && <AccessBanner patientId={p.id} access={access} onGranted={load} onError={setError} />}
       <div className={`grid gap-4 ${isClinicBusiness ? 'lg:grid-cols-[1fr_2fr]' : 'lg:max-w-2xl'}`}>
         <div className="space-y-4">
           {clinical && (
@@ -115,7 +120,7 @@ export default function PatientPage() {
         </div>
         {isClinicBusiness && <section className="card">
           <h2 className="h2 mb-3">{t('Visit history')}</h2>
-          {!clinical && <p className="text-sm text-slate-500">{t('Clinical history is visible to doctors and nurses only.')}</p>}
+          {!clinical && <p className="text-sm text-slate-500">{t('Clinical history is visible only to the doctors treating this patient and to nurses.')}</p>}
           {clinical && p.visits.length === 0 && <p className="text-sm text-slate-500">{t('No visits yet.')}</p>}
           <div className="space-y-3">
             {p.visits.map((v: any) => <VisitCard key={v.id} v={v} onPdf={(rx) => openPdf(`/prescriptions/${rx}/pdf`).catch((e) => setError(e.message))} />)}
@@ -123,6 +128,60 @@ export default function PatientPage() {
         </section>}
       </div>
     </Shell>
+  );
+}
+
+const BASIS: Record<string, string> = {
+  treating_doctor: tk('You are treating this patient'),
+  nurse: tk('Nurse access: vitals and history'),
+  emergency: tk('Emergency access'),
+};
+
+/**
+ * Says why the records are or are not shown. A doctor who does not treat this patient can ask
+ * for emergency access with a reason; it lasts 30 minutes and the owner sees it.
+ */
+function AccessBanner({ patientId, access, onGranted, onError }: {
+  patientId: string;
+  access: { level: string; basis: string; canRequestEmergency: boolean; emergencyUntil: string | null };
+  onGranted: () => void;
+  onError: (m: string) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    try { await api(`/patients/${patientId}/emergency-access`, { method: 'POST', json: { reason } }); setOpen(false); setReason(''); onGranted(); }
+    catch (e) { onError((e as Error).message); } finally { setBusy(false); }
+  };
+  if (access.level !== 'contact') {
+    return (
+      <div className={`mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-[0.8px] border-ink px-4 py-2 text-sm ${access.basis === 'emergency' ? 'bg-pop' : 'bg-surface'}`}>
+        <LockIcon />
+        <span className="font-medium">{t(BASIS[access.basis] ?? access.basis)}</span>
+        {access.emergencyUntil && <span>{t('until {time}', { time: timeIST(access.emergencyUntil) })} · {t('The clinic owner can see this access.')}</span>}
+      </div>
+    );
+  }
+  return (
+    <div className="mb-4 space-y-2 border-[0.8px] border-ink bg-surface px-4 py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <LockIcon />
+        <span className="font-medium">{t('Contact details only')}</span>
+        <span className="text-slate-600">{t('Clinical records open for the doctor treating this patient.')}</span>
+        {access.canRequestEmergency && !open && <button className="btn-secondary btn-sm ml-auto" onClick={() => setOpen(true)}>{t('Emergency access')}</button>}
+      </div>
+      {open && (
+        <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (reason.trim().length >= 10) submit(); }}>
+          <input className="input min-w-0 flex-1" autoFocus aria-label={t('Reason')} placeholder={t('Why do you need this patient’s records now?')} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />
+          <button className="btn-danger" disabled={busy || reason.trim().length < 10}>{t('Open for 30 minutes')}</button>
+          <button type="button" className="btn" onClick={() => setOpen(false)}>{t('Cancel')}</button>
+          <p className="w-full text-xs text-slate-500">{t('This is recorded with your name and reason and shown to the clinic owner.')}</p>
+        </form>
+      )}
+    </div>
   );
 }
 

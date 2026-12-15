@@ -8,8 +8,10 @@ import { useSession } from '@/lib/session';
 import { LangSwitch, tk, useT } from '@/lib/i18n';
 import { Logo } from './InkHelix';
 import { DotField } from './Paper';
+import { LockIcon } from './StepUp';
 
 const NAV: { href: string; label: string; roles: Role[] }[] = [
+  { href: '/client', label: tk('Workspace'), roles: ['OWNER', 'ACCOUNTANT'] },
   { href: '/today', label: tk('Today'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
   { href: '/book', label: tk('Book'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
   { href: '/patients', label: tk('Patients'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
@@ -18,6 +20,7 @@ const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: '/billing', label: tk('Billing'), roles: ['OWNER', 'RECEPTIONIST', 'ACCOUNTANT'] },
   { href: '/simulator', label: tk('Simulator'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
   { href: '/settings', label: tk('Settings'), roles: ['OWNER'] },
+  { href: '/security', label: tk('Security'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'ACCOUNTANT'] },
 ];
 
 /**
@@ -68,7 +71,6 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
         <div className="ml-auto flex items-center gap-4 text-[11px] font-semibold uppercase tracking-[0.12em]">
           <LangSwitch tone="sky" />
           {session.clinics.length > 1 && <Link href="/login?switch=1" className="hidden whitespace-nowrap hover:underline sm:inline">{t('Switch clinic')}</Link>}
-          <Link href="/account" className="hidden hover:underline sm:inline">{t('Account')}</Link>
           <button onClick={signOut} className="btn-primary btn-sm">
             {t('Sign out')}
             <svg aria-hidden viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3" /></svg>
@@ -156,7 +158,8 @@ export function PlainShell({ title, children }: { title: string; children: React
         </div>
         <div className="ml-auto flex items-center gap-4 text-[11px] font-semibold uppercase tracking-[0.12em]">
           <LangSwitch tone="sky" />
-          {(session.clinics.length > 0 || session.platformAdmin) && (
+          <Link href="/security" className="inline-flex items-center gap-1.5 whitespace-nowrap hover:underline"><LockIcon className="h-3 w-3" />{t('Security')}</Link>
+          {session.workspaces.length > 1 && (
             <Link href="/login?switch=1" className="whitespace-nowrap hover:underline">{t('Switch')}</Link>
           )}
           <button onClick={signOut} className="btn-primary btn-sm">{t('Sign out')}</button>

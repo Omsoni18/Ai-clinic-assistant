@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ClinicIcon } from '@/components/InkHelix';
 import { DotField } from '@/components/Paper';
-import { useSession } from '@/lib/session';
+import { homeFor, useSession } from '@/lib/session';
 import { Assistant } from './Assistant';
 
 export const NAV = [
@@ -34,10 +34,9 @@ export function Brand({ light = false }: { light?: boolean }) {
 /** Where a signed-in person's workspace is. */
 function useWorkspaceHref() {
   const { session } = useSession();
-  if (!session) return null;
-  if (session.clinicId) return '/today';
-  if ((session as { platformAdmin?: boolean }).platformAdmin) return '/admin';
-  return '/me';
+  if (!session || session.mfa.required) return null;
+  if (!session.workspace && !session.clinicId) return '/login?switch=1';
+  return homeFor(session);
 }
 
 /** Frame for every public page: sticky header with a mobile menu, the page, footer and the assistant. */

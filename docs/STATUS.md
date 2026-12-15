@@ -2,7 +2,7 @@
 
 Living document, updated at the end of every development cycle. Statuses: NOT STARTED, IN PROGRESS, IMPLEMENTED, TESTING, VERIFIED, BLOCKED. VERIFIED means covered by passing automated tests and checked in a browser. IMPLEMENTED means code exists but is not yet fully tested.
 
-Last updated: cycle 14 (2026-12-13).
+Last updated: cycle 15 (2026-12-15). Cycle 15 added secure multi-role sign-in, the client workspace and the Security Center; see docs/SECURITY-GAP-REPORT.md.
 
 ## Summary
 

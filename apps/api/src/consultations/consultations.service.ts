@@ -7,6 +7,7 @@ import { env } from '../config/env';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { DrugsService, type MatchedMedicine } from '../drugs/drugs.service';
 import { MessagingService } from '../whatsapp/messaging.service';
+import { clinicalAccess, requireFullClinical, requireVisitAccess } from '../access/clinical-access';
 import { ConsultationsLinks } from '../whatsapp/consultations-links';
 import { StorageService } from '../storage/storage.service';
 import { AppointmentStatus, PrescriptionStatus, Role } from '../../generated/prisma/enums';
@@ -55,7 +56,9 @@ export class ConsultationsService {
       const appt = await tx.appointment.findFirst({ where: { id: appointmentId, clinicId: auth.clinicId } });
       if (!appt) throw new NotFoundException('Appointment not found');
       if (appt.status === AppointmentStatus.CANCELLED) throw new BadRequestException('Appointment is cancelled');
-      if (auth.role === Role.DOCTOR) await this.mustBeDoctor(tx, auth, appt.doctorId);
+      // Nurses open it to record vitals. Anyone else must be the doctor this appointment is with;
+      // an owner who is not that doctor cannot open the consultation.
+      if (auth.role !== Role.NURSE) await this.mustBeDoctor(tx, auth, appt.doctorId);
 
       const visit =
         (await tx.visit.findUnique({ where: { appointmentId } })) ??
@@ -72,13 +75,15 @@ export class ConsultationsService {
 
   getVisit(auth: AuthContext, id: string) {
     return this.db.tenant(auth.clinicId, async (tx) => {
-      await this.audit.log(tx, auth, 'read', 'visit', id);
+      const { access } = await requireVisitAccess(tx, auth, id, 'read');
+      await this.audit.log(tx, auth, 'read', 'visit', id, { access: access.level });
       return this.visitView(tx, auth, id);
     });
   }
 
   recordVitals(auth: AuthContext, visitId: string, vitals: z.infer<typeof vitalsSchema>) {
     return this.db.tenant(auth.clinicId, async (tx) => {
+      await requireVisitAccess(tx, auth, visitId, 'vitals');
       const visit = await this.mustVisit(tx, auth.clinicId, visitId);
       const merged = { ...((visit.vitals as object | null) ?? {}), ...vitals };
       await tx.visit.update({ where: { id: visitId }, data: { vitals: merged } });
@@ -270,6 +275,7 @@ export class ConsultationsService {
     const key = await this.db.tenant(auth.clinicId, async (tx) => {
       const rx = await tx.prescription.findFirst({ where: { id: rxId, clinicId: auth.clinicId } });
       if (!rx?.pdfPath) throw new NotFoundException('No signed PDF yet');
+      await requireFullClinical(tx, auth, rx.patientId);
       await this.audit.log(tx, auth, 'download', 'prescription', rxId);
       return rx.pdfPath;
     });
@@ -312,9 +318,12 @@ export class ConsultationsService {
       },
     });
     if (!visit) throw new NotFoundException('Visit not found');
+    const full = auth.role !== Role.NURSE && (await clinicalAccess(tx, auth, visit.patientId)).level === 'full';
+    if (!full && auth.role !== Role.NURSE) throw new ForbiddenException('You are not treating this patient');
+    if (!full) visit.prescription = null;
     const patient = await tx.patient.findUniqueOrThrow({ where: { id: visit.patientId } });
     const history =
-      auth.role === Role.NURSE
+      !full
         ? []
         : await tx.visit.findMany({
             where: { patientId: visit.patientId, id: { not: id } },

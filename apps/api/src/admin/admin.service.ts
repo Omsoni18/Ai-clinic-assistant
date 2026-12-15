@@ -1,6 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService, type Tx } from '../db/prisma.service';
-import { Role } from '../../generated/prisma/enums';
+import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
+import { enrolMfa } from '../security/mfa';
+import { maskMobile } from '../security/security-events.service';
 import { fromDbDate } from '../common/time';
 import { planOf, subscriptionStatus } from '../plans/plans';
 import { SubscriptionsService } from '../plans/subscriptions.service';
@@ -106,15 +108,164 @@ export class AdminService {
     return p;
   }
 
-  /** Grant or remove platform admin. Only the command line calls this. */
-  async setAdmin(mobile: string, on: boolean) {
+  /**
+   * Grant or remove platform admin, with a role. Only the command line calls this. A new admin
+   * gets an authenticator secret and recovery codes here, because admin MFA is never set up in the app.
+   * Removing access also signs the person out of every admin session.
+   */
+  async setAdmin(mobile: string, on: boolean, role: PlatformRole = PlatformRole.SUPER) {
     return this.db.system(async (tx) => {
       const user = on
-        ? await tx.user.upsert({ where: { mobile }, create: { mobile, platformAdmin: true }, update: { platformAdmin: true } })
-        : await tx.user.update({ where: { mobile }, data: { platformAdmin: false } }).catch(() => null);
+        ? await tx.user.upsert({ where: { mobile }, create: { mobile, platformAdmin: true, platformRole: role }, update: { platformAdmin: true, platformRole: role } })
+        : await tx.user.update({ where: { mobile }, data: { platformAdmin: false, platformRole: null } }).catch(() => null);
       if (!user) throw new NotFoundException('No user with that mobile');
-      await tx.platformAuditLog.create({ data: { userId: null, action: on ? 'grant_admin' : 'revoke_admin', meta: { targetUserId: user.id } } });
-      return user;
+      await tx.platformAuditLog.create({ data: { userId: null, action: on ? 'grant_admin' : 'revoke_admin', meta: { targetUserId: user.id, role: on ? role : null } } });
+      if (!on) {
+        await tx.session.updateMany({ where: { userId: user.id, workspace: Workspace.ADMIN, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'admin_revoked' } });
+        return { user, enrolment: null };
+      }
+      const enrolment = user.mfaEnabledAt ? null : await enrolMfa(tx, user.id, user.mobile);
+      return { user, enrolment };
+    });
+  }
+
+  /** New authenticator for someone who lost theirs (command line). Ends all their sessions. */
+  async resetMfa(mobile: string) {
+    return this.db.system(async (tx) => {
+      const user = await tx.user.findUnique({ where: { mobile } });
+      if (!user) throw new NotFoundException('No user with that mobile');
+      await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'mfa_reset' } });
+      await tx.platformAuditLog.create({ data: { userId: null, action: 'reset_mfa', meta: { targetUserId: user.id } } });
+      await tx.securityEvent.create({ data: { userId: user.id, type: 'mfa_reset', severity: 'warn', meta: { by: 'server' } } });
+      return enrolMfa(tx, user.id, user.mobile);
+    });
+  }
+
+  // ----- Security monitoring (SECURITY role) -----
+
+  /** Security events across the platform. Never includes codes, patient names or clinical data. */
+  async securityEvents(filter: { severity?: string; type?: string; limit?: number }) {
+    return this.db.system(async (tx) => {
+      const rows = await tx.securityEvent.findMany({
+        where: {
+          ...(filter.severity ? { severity: filter.severity } : {}),
+          ...(filter.type ? { type: filter.type } : {}),
+        },
+        orderBy: { at: 'desc' },
+        take: Math.min(filter.limit ?? 200, 500),
+      });
+      const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.userId ? [r.userId] : [])) } }, select: { id: true, name: true, mobile: true } });
+      const clinics = await tx.clinic.findMany({ where: { id: { in: rows.flatMap((r) => (r.clinicId ? [r.clinicId] : [])) } }, select: { id: true, name: true } });
+      const summary = await tx.securityEvent.groupBy({ by: ['type'], where: { at: { gt: new Date(Date.now() - DAY) } }, _count: true });
+      return {
+        last24h: Object.fromEntries(summary.map((s) => [s.type, s._count])),
+        events: rows.map((r) => {
+          const u = users.find((x) => x.id === r.userId);
+          return {
+            id: r.id, type: r.type, severity: r.severity, at: r.at, ip: r.ip, userAgent: r.userAgent, meta: r.meta,
+            user: u ? { id: u.id, name: u.name, mobile: maskMobile(u.mobile) } : r.mobileHint ? { mobile: r.mobileHint } : null,
+            clinic: clinics.find((c) => c.id === r.clinicId) ?? null,
+          };
+        }),
+      };
+    });
+  }
+
+  /** Who holds platform access, with MFA status and last sign-in, plus recent emergency-access use. */
+  async accessReview() {
+    return this.db.system(async (tx) => {
+      const admins = await tx.user.findMany({
+        where: { OR: [{ platformRole: { not: null } }, { platformAdmin: true }] },
+        select: { id: true, name: true, mobile: true, platformRole: true, platformAdmin: true, mfaEnabledAt: true, createdAt: true },
+      });
+      const out = [];
+      for (const a of admins) {
+        const last = await tx.securityEvent.findFirst({ where: { userId: a.id, type: 'login_success' }, orderBy: { at: 'desc' }, select: { at: true, ip: true } });
+        const live = await tx.session.count({ where: { userId: a.id, revokedAt: null, expiresAt: { gt: new Date() } } });
+        out.push({
+          id: a.id, name: a.name, mobile: maskMobile(a.mobile), role: a.platformRole ?? PlatformRole.SUPER,
+          mfaEnabled: !!a.mfaEnabledAt, lastLoginAt: last?.at ?? null, lastLoginIp: last?.ip ?? null, activeSessions: live,
+        });
+      }
+      const since = new Date(Date.now() - 30 * DAY);
+      const breakGlass = await tx.accessGrant.groupBy({ by: ['clinicId'], where: { createdAt: { gt: since } }, _count: true });
+      const clinics = await tx.clinic.findMany({ where: { id: { in: breakGlass.map((b) => b.clinicId) } }, select: { id: true, name: true } });
+      const supportGrants = await tx.supportAccessGrant.findMany({
+        where: { revokedAt: null, expiresAt: { gt: new Date() } },
+        select: { clinicId: true, expiresAt: true },
+      });
+      return {
+        admins: out,
+        emergencyAccess30d: breakGlass.map((b) => ({ clinic: clinics.find((c) => c.id === b.clinicId) ?? { id: b.clinicId, name: '' }, count: b._count })),
+        openSupportGrants: supportGrants,
+      };
+    });
+  }
+
+  /** Signs a person out everywhere (lost phone, suspected takeover). Audited on the platform log. */
+  async revokeUserSessions(actor: AdminActor, mobile: string, reason: string) {
+    return this.db.system(async (tx) => {
+      const user = await tx.user.findUnique({ where: { mobile } });
+      if (!user) throw new NotFoundException('No account with that mobile');
+      const { count } = await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'admin_revoked' } });
+      await tx.platformAuditLog.create({ data: { userId: actor.userId, action: 'revoke_sessions', ip: actor.ip, meta: { targetUserId: user.id, reason, count } } });
+      await tx.securityEvent.create({ data: { userId: user.id, type: 'session_revoked', severity: 'warn', ip: actor.ip, meta: { by: 'platform', reason, count } } });
+      return { signedOut: count };
+    });
+  }
+
+  // ----- Support (SUPPORT role) -----
+
+  async tickets(status?: string) {
+    return this.db.system(async (tx) => {
+      const rows = await tx.supportTicket.findMany({ where: status ? { status } : {}, orderBy: { createdAt: 'desc' }, take: 200 });
+      const clinics = await tx.clinic.findMany({ where: { id: { in: rows.map((r) => r.clinicId) } }, select: { id: true, name: true } });
+      return rows.map((r) => ({ ...r, clinic: clinics.find((c) => c.id === r.clinicId) ?? null }));
+    });
+  }
+
+  async replyTicket(actor: AdminActor, id: string, input: { reply: string; close?: boolean }) {
+    return this.db.system(async (tx) => {
+      const t = await tx.supportTicket.findUnique({ where: { id } });
+      if (!t) throw new NotFoundException('Ticket not found');
+      const updated = await tx.supportTicket.update({
+        where: { id },
+        data: { reply: input.reply, repliedById: actor.userId, status: input.close ? 'CLOSED' : 'ANSWERED' },
+      });
+      await tx.platformAuditLog.create({ data: { userId: actor.userId, action: 'reply_ticket', clinicId: t.clinicId, ip: actor.ip, meta: { ticketId: id } } });
+      return updated;
+    });
+  }
+
+  /**
+   * Controlled support access: a clinic's setup (staff, doctors, timings, integrations), only
+   * while its owner has granted support access. Never patients, bills or secrets.
+   */
+  async supportView(actor: AdminActor, clinicId: string) {
+    return this.db.system(async (tx) => {
+      const grant = await tx.supportAccessGrant.findFirst({ where: { clinicId, revokedAt: null, expiresAt: { gt: new Date() } }, orderBy: { expiresAt: 'desc' } });
+      if (!grant) throw new ForbiddenException('The clinic owner has not allowed support access right now.');
+      const clinic = await tx.clinic.findUniqueOrThrow({
+        where: { id: clinicId },
+        select: {
+          id: true, name: true, city: true, specialty: true, plan: true, whatsappNumber: true, whatsappPhoneNumberId: true,
+          razorpayKeyId: true, gstin: true, reminderSettings: true, suspendedAt: true,
+        },
+      });
+      const staff = await tx.membership.findMany({ where: { clinicId }, select: { role: true, active: true, user: { select: { name: true } } } });
+      const doctors = await tx.doctor.findMany({
+        where: { clinicId },
+        select: { name: true, specialty: true, active: true, slotMinutes: true, registrationVerifiedAt: true, schedules: { select: { weekday: true, startTime: true, endTime: true } } },
+      });
+      const branches = await tx.branch.findMany({ where: { clinicId }, select: { name: true, address: true } });
+      await tx.platformAuditLog.create({ data: { userId: actor.userId, action: 'support_view', clinicId, ip: actor.ip, meta: { grantId: grant.id } } });
+      await tx.auditLog.create({ data: { clinicId, userId: actor.userId, action: 'support_view', entity: 'clinic', entityId: clinicId, ip: actor.ip, meta: { by: 'platform', grantId: grant.id } } });
+      const { razorpayKeyId, whatsappPhoneNumberId, ...rest } = clinic;
+      return {
+        clinic: { ...rest, whatsappConnected: !!whatsappPhoneNumberId, razorpayConnected: !!razorpayKeyId },
+        staff: staff.map((m) => ({ name: m.user.name, role: m.role, active: m.active })),
+        doctors, branches, accessUntil: grant.expiresAt,
+      };
     });
   }
 

@@ -31,13 +31,21 @@ export class PatientsController {
   @Patch(':id')
   update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const input = parse(patientPatch, body);
-    // Only clinical staff may edit allergies and chronic conditions.
-    if (auth.role === Role.RECEPTIONIST) {
+    // Only clinical staff may edit allergies and chronic conditions (checked again in the service).
+    if (auth.role === Role.RECEPTIONIST || auth.role === Role.ACCOUNTANT) {
       delete input.allergies;
       delete input.chronicConditions;
       delete input.notes;
     }
     return this.patients.update(auth, id, input);
+  }
+
+  /** Break-glass access for a doctor who does not treat this patient. */
+  @Roles(Role.DOCTOR)
+  @Post(':id/emergency-access')
+  emergency(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { reason } = parse(z.object({ reason: z.string().trim().min(10, 'Write why you need the record (at least 10 characters)').max(500) }), body);
+    return this.patients.emergencyAccess(auth, id, reason);
   }
 
   /** Reminders on or off, offers opt-in. Recorded as consent changes. */

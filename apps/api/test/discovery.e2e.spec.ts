@@ -1,8 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
-import { AdminService } from '../src/admin/admin.service';
-import { PrismaService } from '../src/db/prisma.service';
 import { resetRateLimits } from '../src/common/rate-limit';
-import { bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, seedClinic } from './helpers';
+import { adminLogin, bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, seedClinic } from './helpers';
 
 /** Public directory: only verified listings, no patient data, booking only for your own number. */
 describe('healthcare and services directory', () => {
@@ -39,8 +37,7 @@ describe('healthcare and services directory', () => {
     await setClinic(dental.clinic.id, { whatsappNumber: '+919876500001' });
     await owner.doctor.update({ where: { id: hospital.doctor.id }, data: { name: 'Dr. Heart Patel', specialty: 'Cardiologist', qualification: 'MD, DM (Cardiology)' } });
     ({ app, gemini } = await bootApp());
-    await new AdminService(app.get(PrismaService)).setAdmin(`91${ADMIN}`, true);
-    adminTok = (await login(app, ADMIN)).token;
+    adminTok = (await adminLogin(app, ADMIN)).token;
     await listAndVerify(dental, { pincode: '390001', area: 'Alkapuri', latitude: 22.31, longitude: 73.17, openingHours: 'Mon 10 AM–12 PM', services: ['Root canal', 'Braces'], description: 'Family dental clinic' });
     await listAndVerify(hospital, { facilityType: 'hospital', pincode: '380054', latitude: 23.03, longitude: 72.51 });
     await listAndVerify(software, { services: ['Web apps', 'Clinic software'], publicEmail: 'hello@bright.example' });

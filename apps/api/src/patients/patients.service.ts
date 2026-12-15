@@ -1,4 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { clinicalAccess } from '../access/clinical-access';
+import { SecurityEventsService } from '../security/security-events.service';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
@@ -6,7 +8,6 @@ import type { AuthContext } from '../common/auth';
 import { dateSchema, mobileSchema } from '../common/validate';
 import { dbDate } from '../common/time';
 import { PrismaService, type Tx } from '../db/prisma.service';
-import { Role } from '../../generated/prisma/enums';
 
 export const patientInput = z.object({
   name: z.string().min(1),
@@ -45,14 +46,33 @@ export const preferencesInput = z.object({
   promoOptIn: z.boolean(),
 }).partial();
 
-/** Roles that may see clinical history (visits, prescriptions, notes). */
-const CLINICAL_ROLES: Role[] = [Role.OWNER, Role.DOCTOR];
-/** Roles that may see vitals and the basic clinical profile. */
-const VITALS_ROLES: Role[] = [Role.OWNER, Role.DOCTOR, Role.NURSE];
+const EMERGENCY_MINUTES = 30;
 
 @Injectable()
 export class PatientsService {
-  constructor(private readonly db: PrismaService, private readonly audit: AuditService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly audit: AuditService,
+    private readonly events: SecurityEventsService,
+  ) {}
+
+  /**
+   * Break-glass: a doctor who does not treat this patient opens the record for 30 minutes with a
+   * written reason. Logged in the clinic audit log and raised as a security alert for the owner.
+   */
+  emergencyAccess(auth: AuthContext, id: string, reason: string) {
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      await this.mustFind(tx, auth.clinicId, id);
+      const a = await clinicalAccess(tx, auth, id);
+      if (a.level === 'full') return { granted: true, until: a.emergencyUntil ?? null, alreadyTreating: a.basis === 'treating_doctor' };
+      if (!a.canRequestEmergency) throw new ForbiddenException('Only doctors can ask for emergency access');
+      const until = new Date(Date.now() + EMERGENCY_MINUTES * 60_000);
+      await tx.accessGrant.create({ data: { clinicId: auth.clinicId, userId: auth.userId, patientId: id, reason, expiresAt: until } });
+      await this.audit.log(tx, auth, 'emergency_access', 'patient', id, { reason, minutes: EMERGENCY_MINUTES });
+      await this.events.record({ type: 'break_glass', severity: 'warn', userId: auth.userId, clinicId: auth.clinicId, ip: auth.ip, userAgent: auth.userAgent, meta: { patientId: id, reason, minutes: EMERGENCY_MINUTES } }, tx);
+      return { granted: true, until, alreadyTreating: false };
+    });
+  }
 
   search(auth: AuthContext, q: string) {
     const digits = q.replace(/\D/g, '');
@@ -89,6 +109,12 @@ export class PatientsService {
   update(auth: AuthContext, id: string, input: PatientPatch) {
     return this.db.tenant(auth.clinicId, async (tx) => {
       await this.mustFind(tx, auth.clinicId, id);
+      // Clinical fields change only with clinical access to this patient (nurse, or treating doctor).
+      if ((await clinicalAccess(tx, auth, id)).level === 'contact') {
+        delete input.allergies;
+        delete input.chronicConditions;
+        delete input.notes;
+      }
       const { dob, ...rest } = input;
       const p = await tx.patient.update({ where: { id }, data: { ...rest, ...(dob ? { dob: dbDate(dob) } : {}) } });
       await this.audit.log(tx, auth, 'update', 'patient', id, { fields: Object.keys(input) });
@@ -139,8 +165,9 @@ export class PatientsService {
         select: { id: true, purpose: true, scope: true, givenAt: true, withdrawnAt: true },
       });
 
-      const canClinical = CLINICAL_ROLES.includes(auth.role);
-      const canVitals = VITALS_ROLES.includes(auth.role);
+      const access = await clinicalAccess(tx, auth, id);
+      const canClinical = access.level === 'full';
+      const canVitals = access.level !== 'contact';
       const visits = canVitals
         ? await tx.visit.findMany({
             where: { patientId: id },
@@ -152,11 +179,13 @@ export class PatientsService {
             },
           })
         : [];
-      await this.audit.log(tx, auth, 'read', 'patient', id);
+      await this.audit.log(tx, auth, 'read', 'patient', id, { access: access.level, basis: access.basis });
 
-      const base = { ...patient, family, appointments, consents };
+      const clinicalAccessInfo = { level: access.level, basis: access.basis, canRequestEmergency: access.canRequestEmergency, emergencyUntil: access.emergencyUntil ?? null };
+      const base = { ...patient, family, appointments, consents, clinicalAccess: clinicalAccessInfo };
       if (!canVitals) {
-        // Front desk and accountants see contact details only, not clinical data.
+        // Front desk, accountants, non-doctor owners and doctors who do not treat this patient
+        // see contact details only, not clinical data.
         const { allergies, chronicConditions, notes, ...contact } = base;
         void allergies; void chronicConditions; void notes;
         return { ...contact, visits: [] };

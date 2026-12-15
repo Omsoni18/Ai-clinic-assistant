@@ -1,55 +1,98 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { specialtySchema } from '../clinics/specialties';
 import { AuthService } from './auth.service';
-import { Public, type SessionMeta, UserOnly, type UserOnlyContext } from '../common/auth';
+import {
+  AllowPendingMfa, clearSessionCookies, deviceHashFor, hashDevice, Public, readCookie, DEVICE_COOKIE,
+  type SessionMeta, setSessionCookies, StepUp, UserOnly, type UserOnlyContext,
+} from '../common/auth';
+import { mobileSchema, parse } from '../common/validate';
+import { Workspace } from '../../generated/prisma/enums';
 
 type AuthedReq = Request & { auth: UserOnlyContext };
-const meta = (req: Request): SessionMeta => ({ ip: req.ip, userAgent: req.headers['user-agent'] });
-import { mobileSchema, parse } from '../common/validate';
+
+const meta = (req: Request): SessionMeta => {
+  const device = readCookie(req, DEVICE_COOKIE);
+  return { ip: req.ip, userAgent: req.headers['user-agent'], deviceHash: device ? hashDevice(device) : null };
+};
+const intentSchema = z.enum(['client', 'doctor', 'patient', 'admin']).optional();
+const codeSchema = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code');
+
+/**
+ * A browser gets its session as an HttpOnly cookie and never sees the token. API clients (and
+ * tests) that sign in with `tokenMode: "bearer"`, or already use a bearer token, get it in the body.
+ */
+function deliver<T extends { token: string; sessionId: string }>(res: Response, out: T, wantsToken: boolean) {
+  setSessionCookies(res, out.token, out.sessionId);
+  const { token, sessionId, ...rest } = out;
+  void sessionId;
+  return wantsToken ? { ...rest, token } : rest;
+}
 
 @Controller('auth')
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Public() @Post('otp/request') @HttpCode(200)
-  request(@Body() body: unknown) {
-    const { mobile } = parse(z.object({ mobile: mobileSchema }), body);
-    return this.auth.requestOtp(mobile);
+  request(@Req() req: Request, @Body() body: unknown) {
+    const { mobile } = parse(z.object({ mobile: mobileSchema, portal: intentSchema }), body);
+    return this.auth.requestOtp(mobile, meta(req));
   }
 
+  /** The portal picked on the login page is only a hint for which workspace to open; it grants nothing. */
   @Public() @Post('otp/verify') @HttpCode(200)
-  verify(@Req() req: Request, @Body() body: unknown) {
-    const { mobile, code } = parse(z.object({ mobile: mobileSchema, code: z.string().regex(/^\d{6}$/) }), body);
-    return this.auth.verifyOtp(mobile, code, meta(req));
+  async verify(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const { mobile, code, portal, tokenMode } = parse(
+      z.object({ mobile: mobileSchema, code: codeSchema, portal: intentSchema, tokenMode: z.enum(['cookie', 'bearer']).optional() }),
+      body,
+    );
+    const m = { ...meta(req), deviceHash: deviceHashFor(req, res) };
+    const out = await this.auth.verifyOtp(mobile, code, m, portal);
+    return deliver(res, out, tokenMode === 'bearer');
+  }
+
+  /** Portals this person may open, from the database. */
+  @UserOnly() @Get('workspaces')
+  workspaces(@Req() req: AuthedReq) {
+    return this.auth.workspaces(req.auth.userId);
+  }
+
+  @UserOnly() @Post('workspace') @HttpCode(200)
+  async workspace(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const input = parse(z.object({ kind: z.enum(Workspace), clinicId: z.uuid().optional() }), body);
+    const out = await this.auth.selectWorkspace(req.auth.userId, req.auth.sessionId, input, meta(req));
+    return deliver(res, out, !req.auth.viaCookie);
   }
 
   @UserOnly() @Post('switch') @HttpCode(200)
-  switch(@Req() req: AuthedReq, @Body() body: unknown) {
+  async switch(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
     const { clinicId } = parse(z.object({ clinicId: z.uuid() }), body);
-    return this.auth.switchClinic(req.auth.userId, req.auth.sessionId, clinicId, meta(req));
+    const out = await this.auth.switchClinic(req.auth.userId, req.auth.sessionId, clinicId, meta(req));
+    return deliver(res, out, !req.auth.viaCookie);
   }
 
   @UserOnly() @Post('clinics')
-  createClinic(@Req() req: AuthedReq, @Body() body: unknown) {
+  async createClinic(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
     const input = parse(
       z.object({
-        clinicName: z.string().min(2),
-        ownerName: z.string().min(2),
-        city: z.string().optional(),
-        address: z.string().optional(),
-        phone: z.string().optional(),
+        clinicName: z.string().trim().min(2).max(120),
+        ownerName: z.string().trim().min(2).max(120),
+        city: z.string().trim().max(80).optional(),
+        address: z.string().trim().max(300).optional(),
+        phone: z.string().trim().max(30).optional(),
         specialty: specialtySchema.optional(),
       }),
       body,
     );
-    return this.auth.createClinic(req.auth.userId, req.auth.sessionId, input, meta(req));
+    const out = await this.auth.createClinic(req.auth.userId, req.auth.sessionId, input, meta(req));
+    return deliver(res, out, !req.auth.viaCookie);
   }
 
-  @UserOnly() @Post('logout') @HttpCode(200)
-  logout(@Req() req: AuthedReq) {
-    return this.auth.logout(req.auth.sessionId);
+  @UserOnly() @AllowPendingMfa() @Post('logout') @HttpCode(200)
+  async logout(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response) {
+    clearSessionCookies(res);
+    return this.auth.logout(req.auth.userId, req.auth.sessionId, meta(req));
   }
 
   @UserOnly() @Get('sessions')
@@ -61,11 +104,56 @@ export class AuthController {
   @UserOnly() @Delete('sessions/:id')
   revoke(@Req() req: AuthedReq, @Param('id') id: string) {
     if (id !== 'others') parse(z.uuid(), id);
-    return this.auth.revoke(req.auth.userId, req.auth.sessionId, id);
+    return this.auth.revoke(req.auth.userId, req.auth.sessionId, id, meta(req));
   }
 
-  @UserOnly() @Get('me')
-  me(@Req() req: { auth: UserOnlyContext }) {
-    return this.auth.me(req.auth.userId, req.auth.clinicId, req.auth.role);
+  @UserOnly() @AllowPendingMfa() @Get('me')
+  me(@Req() req: AuthedReq) {
+    return this.auth.me(req.auth.userId, req.auth.sessionId, req.auth.clinicId, req.auth.role);
+  }
+
+  // ----- Authenticator app (MFA) -----
+
+  @UserOnly() @StepUp() @Post('mfa/setup') @HttpCode(200)
+  mfaSetup(@Req() req: AuthedReq) {
+    return this.auth.mfaSetup(req.auth.userId);
+  }
+
+  @UserOnly() @StepUp() @Post('mfa/enable') @HttpCode(200)
+  mfaEnable(@Req() req: AuthedReq, @Body() body: unknown) {
+    const { code } = parse(z.object({ code: codeSchema }), body);
+    return this.auth.mfaEnable(req.auth.userId, req.auth.sessionId, code, meta(req));
+  }
+
+  @UserOnly() @AllowPendingMfa() @Post('mfa/verify') @HttpCode(200)
+  mfaVerify(@Req() req: AuthedReq, @Body() body: unknown) {
+    const { code } = parse(z.object({ code: codeSchema }), body);
+    return this.auth.mfaVerify(req.auth.userId, req.auth.sessionId, code, meta(req));
+  }
+
+  /** Lost phone: sign in with one of the recovery codes shown at set-up. */
+  @UserOnly() @AllowPendingMfa() @Post('mfa/recover') @HttpCode(200)
+  mfaRecover(@Req() req: AuthedReq, @Body() body: unknown) {
+    const { recoveryCode } = parse(z.object({ recoveryCode: z.string().trim().min(8).max(40) }), body);
+    return this.auth.mfaRecover(req.auth.userId, req.auth.sessionId, recoveryCode, meta(req));
+  }
+
+  @UserOnly() @StepUp() @Post('mfa/disable') @HttpCode(200)
+  mfaDisable(@Req() req: AuthedReq, @Body() body: unknown) {
+    const { code } = parse(z.object({ code: codeSchema }), body);
+    return this.auth.mfaDisable(req.auth.userId, code, meta(req));
+  }
+
+  // ----- Step-up before sensitive actions -----
+
+  @UserOnly() @Post('step-up/request') @HttpCode(200)
+  stepUpRequest(@Req() req: AuthedReq) {
+    return this.auth.stepUpRequest(req.auth.userId, meta(req));
+  }
+
+  @UserOnly() @Post('step-up/verify') @HttpCode(200)
+  stepUpVerify(@Req() req: AuthedReq, @Body() body: unknown) {
+    const { code } = parse(z.object({ code: codeSchema }), body);
+    return this.auth.stepUpVerify(req.auth.userId, req.auth.sessionId, code, meta(req));
   }
 }

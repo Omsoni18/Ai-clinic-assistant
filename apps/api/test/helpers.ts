@@ -49,10 +49,19 @@ export async function bootApp() {
   return { app, gemini };
 }
 
-export async function login(app: INestApplication, mobile: string): Promise<{ token: string; body: any }> {
+export async function login(app: INestApplication, mobile: string, portal?: string): Promise<{ token: string; body: any }> {
   const r1 = await request(app.getHttpServer()).post('/auth/otp/request').send({ mobile }).expect(200);
-  const r2 = await request(app.getHttpServer()).post('/auth/otp/verify').send({ mobile, code: r1.body.devCode }).expect(200);
+  const r2 = await request(app.getHttpServer()).post('/auth/otp/verify').send({ mobile, code: r1.body.devCode, tokenMode: 'bearer', portal }).expect(200);
   return { token: r2.body.token, body: r2.body };
+}
+
+/** Signs in and opens one workspace (PATIENT, ADMIN or CLINIC) on the new session. */
+export async function loginTo(app: INestApplication, mobile: string, kind: 'PATIENT' | 'ADMIN' | 'CLINIC', clinicId?: string) {
+  const first = await login(app, mobile);
+  if (first.body.workspace === kind && (!clinicId || first.body.clinicId === clinicId)) return first;
+  const r = await request(app.getHttpServer()).post('/auth/workspace')
+    .set('Authorization', `Bearer ${first.token}`).send({ kind, clinicId }).expect(200);
+  return { token: r.body.token as string, body: { ...first.body, ...r.body } };
 }
 
 /** Next date (not today) that falls on a Monday, in IST */
@@ -114,3 +123,59 @@ export const http = (app: INestApplication, token?: string) => {
   };
   return { get: wrap('get'), post: wrap('post'), patch: wrap('patch'), put: wrap('put'), delete: wrap('delete') };
 };
+
+/** Re-confirms identity on a session (SMS code in dev mode) so sensitive actions are allowed for a few minutes. */
+export async function stepUp(app: INestApplication, token: string) {
+  const r = await request(app.getHttpServer()).post('/auth/step-up/request').set('Authorization', `Bearer ${token}`).expect(200);
+  await request(app.getHttpServer()).post('/auth/step-up/verify').set('Authorization', `Bearer ${token}`).send({ code: r.body.devCode }).expect(200);
+}
+
+/**
+ * Makes the seeded doctor a treating doctor of a patient (a past, finished appointment), so
+ * the care-relationship rule lets them see that patient's clinical record.
+ */
+export async function careLink(seed: { clinic: { id: string }; doctor: { id: string } }, patientId: string, daysAgo = 30) {
+  return owner.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+    const day = new Date(Date.now() - daysAgo * 86_400_000);
+    const date = new Date(`${day.toISOString().slice(0, 10)}T00:00:00Z`);
+    const last = await tx.appointment.findFirst({ where: { doctorId: seed.doctor.id, date }, orderBy: { token: 'desc' } });
+    return tx.appointment.create({
+      data: {
+        clinicId: seed.clinic.id, patientId, doctorId: seed.doctor.id, date,
+        startsAt: new Date(date.getTime() + 5 * 3600_000), endsAt: new Date(date.getTime() + 5.5 * 3600_000),
+        token: (last?.token ?? 0) + 1, source: 'DESK', status: 'DONE',
+      },
+    });
+  });
+}
+
+const usedSteps = new Set<string>();
+/** A fresh authenticator code for this secret (each code is accepted only once). */
+export async function totpCode(secret: string) {
+  const { totpAt, totpCounter } = await import('../src/common/totp');
+  for (;;) {
+    const c = totpCounter();
+    for (const step of [c, c - 1, c + 1]) {
+      if (!usedSteps.has(`${secret}:${step}`)) {
+        usedSteps.add(`${secret}:${step}`);
+        return totpAt(secret, step);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+/** Makes a platform admin with an authenticator, signs in to the admin workspace and passes MFA. */
+export async function adminLogin(app: INestApplication, mobile: string, role: 'SUPER' | 'SECURITY' | 'BILLING' | 'SUPPORT' = 'SUPER', existingSecret?: string) {
+  const { AdminService } = await import('../src/admin/admin.service');
+  const { PrismaService } = await import('../src/db/prisma.service');
+  let secret = existingSecret;
+  if (!secret) {
+    const { enrolment } = await new AdminService(app.get(PrismaService)).setAdmin(`91${mobile}`, true, role as never);
+    secret = enrolment?.secret ?? (await new AdminService(app.get(PrismaService)).resetMfa(`91${mobile}`)).secret;
+  }
+  const { token, body } = await loginTo(app, mobile, 'ADMIN');
+  await request(app.getHttpServer()).post('/auth/mfa/verify').set('Authorization', `Bearer ${token}`).send({ code: await totpCode(secret) }).expect(200);
+  return { token, body, secret };
+}

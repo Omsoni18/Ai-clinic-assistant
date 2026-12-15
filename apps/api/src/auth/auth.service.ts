@@ -1,18 +1,38 @@
-import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { createHash, randomInt, timingSafeEqual } from 'crypto';
-import { PrismaService } from '../db/prisma.service';
+import {
+  BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException,
+} from '@nestjs/common';
+import { createHash, createHmac, randomInt, timingSafeEqual } from 'crypto';
+import { PrismaService, type Tx } from '../db/prisma.service';
 import { type SessionMeta, startSession } from '../common/auth';
+import { decrypt, encrypt } from '../common/crypto';
+import { newTotpSecret, otpauthUri, verifyTotp } from '../common/totp';
 import { env } from '../config/env';
-import { Role } from '../../generated/prisma/enums';
+import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
 import { planOf, subscriptionStatus, trialDays } from '../plans/plans';
+import { RateLimitService } from '../security/rate-limit.service';
+import { maskMobile, SecurityEventsService } from '../security/security-events.service';
+import { hashRecovery, newRecoveryCodes } from '../security/mfa';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
+/** Tries per code. */
 const MAX_ATTEMPTS = 5;
-const MAX_CODES_PER_15_MIN = 5;
+const MIN15 = 15 * 60 * 1000;
 
-function hash(code: string, mobile: string): string {
-  return createHash('sha256').update(`${mobile}:${code}:${env.jwtSecret}`).digest('hex');
-}
+export type OtpPurpose = 'login' | 'step_up';
+/** Which portal the person tapped on the login page. Only a hint for which workspace to open: it grants nothing. */
+export type PortalIntent = 'client' | 'doctor' | 'patient' | 'admin';
+
+export type WorkspaceOption =
+  | { kind: 'CLINIC'; clinicId: string; name: string; role: Role; isDoctor: boolean; suspended: boolean; specialty: string }
+  | { kind: 'PATIENT'; clinics: number }
+  | { kind: 'ADMIN'; role: PlatformRole; mfaEnrolled: boolean };
+
+const hmac = (purpose: string, mobile: string, code: string) =>
+  createHmac('sha256', env.otpPepper).update(`${purpose}:${mobile}:${code}`).digest('hex');
+/** Rate-limit keys never hold a raw number. */
+const mobileKey = (mobile: string) => createHash('sha256').update(`m:${mobile}`).digest('hex').slice(0, 32);
+
+const WRONG_CODE = 'That code is wrong or has expired. Request a new one.';
 
 /** Sends the OTP SMS. Swap in an SMS provider (e.g. MSG91, Gupshup) before launch. */
 export interface OtpSender { send(mobile: string, code: string): Promise<void> }
@@ -21,83 +41,228 @@ export interface OtpSender { send(mobile: string, code: string): Promise<void> }
 export class AuthService {
   private readonly log = new Logger(AuthService.name);
   private sender: OtpSender = {
-    send: async (mobile) => this.log.warn(`No SMS provider configured; OTP for ${mobile.slice(0, 4)}****** not sent`),
+    // Never log the code itself, in any mode.
+    send: async (mobile) => this.log.warn(`No SMS provider configured; OTP for ${maskMobile(mobile)} not sent`),
   };
 
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly limits: RateLimitService,
+    private readonly events: SecurityEventsService,
+  ) {}
 
-  async requestOtp(mobile: string): Promise<{ sent: true; devCode?: string }> {
-    const recent = await this.db.system((tx) =>
-      tx.otpCode.count({ where: { mobile, createdAt: { gt: new Date(Date.now() - 15 * 60 * 1000) } } }),
-    );
-    if (recent >= MAX_CODES_PER_15_MIN) {
-      throw new HttpException('Too many codes requested. Try again in 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
+  // ---------------------------------------------------------------- OTP
+
+  private lockKey = (mobile: string) => `otp-fail:${mobileKey(mobile)}`;
+
+  private async assertNotLocked(mobile: string) {
+    const fails = await this.limits.peek(this.lockKey(mobile), env.otpLockMinutes * 60_000);
+    if (fails >= env.otpFailuresBeforeLock) {
+      throw new HttpException(
+        { message: 'Too many wrong codes for this number. Try again later.', code: 'LOCKED' },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
+  /**
+   * Sends a code. The answer is the same whether or not the number has an account, so the
+   * login page cannot be used to find out who is registered.
+   */
+  async requestOtp(mobile: string, meta: SessionMeta = {}, purpose: OtpPurpose = 'login') {
+    await this.limits.enforce(`otp-req-ip:${meta.ip ?? 'unknown'}`, env.otpIpRequestsPer15Min, MIN15,
+      'Too many codes requested from this network. Try again in 15 minutes.');
+    await this.assertNotLocked(mobile);
+    const { recent, last } = await this.db.system(async (tx) => ({
+      recent: await tx.otpCode.count({ where: { mobile, purpose, createdAt: { gt: new Date(Date.now() - MIN15) } } }),
+      last: await tx.otpCode.findFirst({ where: { mobile, purpose }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
+    }));
+    const wait = last ? Math.ceil((last.createdAt.getTime() + env.otpResendSeconds * 1000 - Date.now()) / 1000) : 0;
+    if (wait > 0) {
+      throw new HttpException(
+        { message: `Please wait ${wait} seconds before asking for another code.`, code: 'RESEND_COOLDOWN', retryAfter: wait },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (recent >= env.otpCodesPer15Min) {
+      throw new HttpException({ message: 'Too many codes requested. Try again in 15 minutes.', code: 'RATE_LIMITED' }, HttpStatus.TOO_MANY_REQUESTS);
     }
     const code = String(randomInt(100000, 1000000));
     await this.db.system((tx) =>
-      tx.otpCode.create({ data: { mobile, codeHash: hash(code, mobile), expiresAt: new Date(Date.now() + OTP_TTL_MS) } }),
+      tx.otpCode.create({
+        data: { mobile, purpose, ip: meta.ip?.slice(0, 64), codeHash: hmac(purpose, mobile, code), expiresAt: new Date(Date.now() + OTP_TTL_MS) },
+      }),
     );
-    if (env.otpDevMode) {
-      this.log.log(`[dev] OTP for ${mobile}: ${code}`);
-      return { sent: true, devCode: code };
-    }
+    const out = { sent: true as const, expiresInSeconds: OTP_TTL_MS / 1000, resendAfterSeconds: env.otpResendSeconds };
+    if (env.otpDevMode) return { ...out, devCode: code };
     await this.sender.send(mobile, code);
-    return { sent: true };
+    return out;
   }
 
-  async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}) {
+  /**
+   * Checks a code and consumes it. Each try is claimed with one conditional update before the
+   * comparison, so parallel guesses cannot get past the per-code limit. Wrong codes also count
+   * towards a lock on the number.
+   */
+  private async checkOtp(mobile: string, code: string, purpose: OtpPurpose, meta: SessionMeta, userId?: string | null) {
+    await this.limits.enforce(`otp-ver-ip:${meta.ip ?? 'unknown'}`, env.otpIpVerifiesPer15Min, MIN15,
+      'Too many tries from this network. Try again in 15 minutes.');
+    await this.assertNotLocked(mobile);
     const otp = await this.db.system((tx) =>
       tx.otpCode.findFirst({
-        where: { mobile, consumedAt: null, expiresAt: { gt: new Date() } },
+        where: { mobile, purpose, consumedAt: null, expiresAt: { gt: new Date() } },
         orderBy: { createdAt: 'desc' },
       }),
     );
-    if (!otp || otp.attempts >= MAX_ATTEMPTS) throw new BadRequestException('Code expired. Request a new one.');
-    if (!timingSafeEqual(Buffer.from(otp.codeHash), Buffer.from(hash(code, mobile)))) {
-      // Committed on its own so the failed attempt counts even though we throw.
-      await this.db.system((tx) => tx.otpCode.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } }));
-      throw new BadRequestException('Wrong code');
+    const claimed = otp
+      ? (await this.db.system((tx) => tx.otpCode.updateMany({
+          where: { id: otp.id, consumedAt: null, attempts: { lt: MAX_ATTEMPTS } },
+          data: { attempts: { increment: 1 } },
+        }))).count === 1
+      : false;
+    const ok = !!otp && claimed && timingSafeEqual(Buffer.from(otp.codeHash), Buffer.from(hmac(purpose, mobile, code)));
+    if (!ok) {
+      const fails = await this.limits.hit(this.lockKey(mobile), env.otpLockMinutes * 60_000);
+      const uid = userId ?? (await this.db.system((tx) => tx.user.findUnique({ where: { mobile }, select: { id: true } })))?.id;
+      await this.events.record({ type: purpose === 'login' ? 'login_failed' : 'step_up_failed', severity: 'info', userId: uid, mobile, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash, meta: { reason: otp ? 'wrong_code' : 'no_live_code' } });
+      if (fails === env.otpFailuresBeforeLock) {
+        await this.events.record({ type: 'otp_locked', severity: 'warn', userId: uid, mobile, ip: meta.ip, userAgent: meta.userAgent, meta: { minutes: env.otpLockMinutes } });
+      }
+      throw new BadRequestException({ message: WRONG_CODE, code: 'INVALID_OTP' });
     }
+    // Consume atomically so the same code cannot be used twice.
+    const consumed = await this.db.system((tx) => tx.otpCode.updateMany({ where: { id: otp.id, consumedAt: null }, data: { consumedAt: new Date() } }));
+    if (consumed.count !== 1) throw new BadRequestException({ message: WRONG_CODE, code: 'INVALID_OTP' });
+    await this.limits.reset(this.lockKey(mobile));
+  }
 
-    return this.db.system(async (tx) => {
-      // Consume atomically so the same code cannot sign in twice.
-      const consumed = await tx.otpCode.updateMany({ where: { id: otp.id, consumedAt: null }, data: { consumedAt: new Date() } });
-      if (consumed.count !== 1) throw new BadRequestException('Code expired. Request a new one.');
+  // ---------------------------------------------------------------- Workspaces
 
+  /** Every portal this person may open, read from the database. Nothing here comes from the request. */
+  async workspacesFor(tx: Tx, userId: string): Promise<WorkspaceOption[]> {
+    const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    const memberships = await tx.membership.findMany({
+      where: { userId, active: true },
+      include: { clinic: { select: { id: true, name: true, suspendedAt: true, specialty: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const doctorAt = new Set((await tx.doctor.findMany({ where: { userId, active: true }, select: { clinicId: true } })).map((d) => d.clinicId));
+    const out: WorkspaceOption[] = memberships.map((m) => ({
+      kind: 'CLINIC', clinicId: m.clinic.id, name: m.clinic.name, role: m.role,
+      isDoctor: doctorAt.has(m.clinicId), suspended: !!m.clinic.suspendedAt, specialty: m.clinic.specialty,
+    }));
+    const patientClinics = await tx.patient.groupBy({ by: ['clinicId'], where: { mobile: user.mobile, erasedAt: null } });
+    if (patientClinics.length) out.push({ kind: 'PATIENT', clinics: patientClinics.length });
+    const prole = user.platformRole ?? (user.platformAdmin ? PlatformRole.SUPER : null);
+    if (prole) out.push({ kind: 'ADMIN', role: prole, mfaEnrolled: !!user.mfaEnabledAt });
+    return out;
+  }
+
+  /** Which workspace to open straight after sign-in, if the choice is obvious. */
+  private autoPick(options: WorkspaceOption[], intent?: PortalIntent): WorkspaceOption | null {
+    const usable = options.filter((o) => !(o.kind === 'CLINIC' && o.suspended));
+    const matches = intent
+      ? usable.filter((o) =>
+          intent === 'patient' ? o.kind === 'PATIENT'
+            : intent === 'admin' ? o.kind === 'ADMIN'
+              : intent === 'doctor' ? o.kind === 'CLINIC' && (o.isDoctor || o.role === Role.DOCTOR)
+                : o.kind === 'CLINIC')
+      : usable;
+    if (matches.length === 1 && (intent || options.length === 1)) return matches[0];
+    return null;
+  }
+
+  async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}, intent?: PortalIntent) {
+    await this.checkOtp(mobile, code, 'login', meta);
+
+    const result = await this.db.system(async (tx) => {
       const user = await tx.user.upsert({ where: { mobile }, create: { mobile }, update: {} });
-      const memberships = await tx.membership.findMany({
-        where: { userId: user.id, active: true },
-        include: { clinic: { select: { id: true, name: true, suspendedAt: true, specialty: true } } },
-        orderBy: { createdAt: 'asc' },
-      });
-      const first = memberships[0];
-      // With one clinic (that is not paused), sign straight in. Otherwise the session has no clinic yet.
-      const direct = memberships.length === 1 && !first.clinic.suspendedAt && !user.platformAdmin;
-      const token = await startSession(tx, user.id, direct ? first.clinicId : null, meta);
-      return {
-        user: { id: user.id, mobile: user.mobile, name: user.name },
-        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt, specialty: m.clinic.specialty })),
-        platformAdmin: user.platformAdmin,
-        token,
-        clinicId: direct ? first.clinicId : null,
-        role: direct ? first.role : null,
-      };
+      const workspaces = await this.workspacesFor(tx, user.id);
+      const pick = this.autoPick(workspaces, intent);
+      const clinicId = pick?.kind === 'CLINIC' ? pick.clinicId : null;
+      const { token, sessionId } = await startSession(tx, user.id, clinicId, meta, { workspace: pick ? (pick.kind as Workspace) : null });
+      const assessment = await this.assessLogin(tx, user.id, meta);
+      await this.events.record({
+        type: 'login_success', userId: user.id, clinicId, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash,
+        meta: { workspace: pick?.kind ?? null, newDevice: assessment.newDevice },
+      }, tx);
+      if (assessment.suspicious) {
+        await this.events.record({ type: 'suspicious_login', severity: 'warn', userId: user.id, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash, meta: { reasons: assessment.reasons } }, tx);
+      } else if (assessment.newDevice) {
+        await this.events.record({ type: 'new_device', userId: user.id, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash }, tx);
+      }
+      return { user, workspaces, pick, token, sessionId };
     });
+    const { user, workspaces, pick, token, sessionId } = result;
+    const clinics = workspaces.flatMap((w) => (w.kind === 'CLINIC' ? [{ id: w.clinicId, name: w.name, role: w.role, suspended: w.suspended, specialty: w.specialty }] : []));
+    return {
+      user: { id: user.id, mobile: user.mobile, name: user.name },
+      workspaces,
+      workspace: pick?.kind ?? null,
+      clinics,
+      platformAdmin: workspaces.some((w) => w.kind === 'ADMIN'),
+      mfaRequired: !!user.mfaEnabledAt,
+      clinicId: pick?.kind === 'CLINIC' ? pick.clinicId : null,
+      role: pick?.kind === 'CLINIC' ? pick.role : null,
+      token,
+      sessionId,
+    };
   }
 
-  /** Moves this device to another clinic: the old session ends and a new one starts. */
-  async switchClinic(userId: string, sessionId: string, clinicId: string, meta: SessionMeta = {}) {
+  /** A sign-in from a device and network never seen for this person, or after several wrong codes, is flagged. */
+  private async assessLogin(tx: Tx, userId: string, meta: SessionMeta) {
+    const prior = await tx.securityEvent.count({ where: { userId, type: 'login_success' } });
+    if (prior === 0) return { newDevice: false, suspicious: false, reasons: [] as string[] };
+    const knownDevice = !!meta.deviceHash && (await tx.securityEvent.count({ where: { userId, type: 'login_success', deviceHash: meta.deviceHash } })) > 0;
+    const prefix = netPrefix(meta.ip);
+    const knownNet = !!prefix && (await tx.securityEvent.count({
+      where: { userId, type: 'login_success', ip: { startsWith: prefix }, at: { gt: new Date(Date.now() - 90 * 86_400_000) } },
+    })) > 0;
+    const recentFails = await tx.securityEvent.count({ where: { userId, type: 'login_failed', at: { gt: new Date(Date.now() - 3600_000) } } });
+    const reasons: string[] = [];
+    if (!knownDevice) reasons.push('new_device');
+    if (!knownNet) reasons.push('new_network');
+    if (recentFails >= 3) reasons.push('failed_codes_first');
+    return { newDevice: !knownDevice, suspicious: (!knownDevice && !knownNet) || recentFails >= 3, reasons };
+  }
+
+  async workspaces(userId: string) {
+    return this.db.system((tx) => this.workspacesFor(tx, userId));
+  }
+
+  /**
+   * Opens a workspace on this device: the old session ends and a new one starts, bound to the
+   * workspace. The choice is checked against what the database allows, never trusted.
+   */
+  async selectWorkspace(
+    userId: string, sessionId: string, input: { kind: Workspace; clinicId?: string }, meta: SessionMeta = {},
+  ) {
     return this.db.system(async (tx) => {
-      const m = await tx.membership.findUnique({ where: { userId_clinicId: { userId, clinicId } }, include: { clinic: { select: { suspendedAt: true } } } });
-      if (!m || !m.active) throw new ForbiddenException('You are not a member of this clinic');
-      if (m.clinic.suspendedAt) throw new ForbiddenException("This clinic's account is paused. Please contact support.");
-      await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date() } });
-      return { token: await startSession(tx, userId, clinicId, meta), clinicId, role: m.role };
+      const options = await this.workspacesFor(tx, userId);
+      const opt = options.find((o) => o.kind === input.kind && (o.kind !== 'CLINIC' || o.clinicId === input.clinicId));
+      if (!opt) {
+        await this.events.record({ type: 'workspace_denied', severity: 'warn', userId, clinicId: input.clinicId ?? null, ip: meta.ip, userAgent: meta.userAgent, meta: { kind: input.kind } }, tx);
+        throw new ForbiddenException(input.kind === 'CLINIC' ? 'You are not a member of this clinic' : 'You do not have access to this portal');
+      }
+      if (opt.kind === 'CLINIC' && opt.suspended) throw new ForbiddenException("This clinic's account is paused. Please contact support.");
+      const old = await tx.session.findUniqueOrThrow({ where: { id: sessionId } });
+      await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'switched' } });
+      const clinicId = opt.kind === 'CLINIC' ? opt.clinicId : null;
+      // The authenticator check already passed on this device carries over to the new session.
+      const started = await startSession(tx, userId, clinicId, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, { workspace: opt.kind as Workspace, mfaAt: old.mfaAt });
+      await this.events.record({ type: 'workspace_opened', userId, clinicId, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash ?? old.deviceHash, meta: { kind: opt.kind } }, tx);
+      return { ...started, workspace: opt.kind, clinicId, role: opt.kind === 'CLINIC' ? opt.role : null };
     });
   }
 
-  async logout(sessionId: string) {
-    await this.db.system((tx) => tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date() } }));
+  /** Moves this device to another clinic (kept for the existing clinic switcher). */
+  async switchClinic(userId: string, sessionId: string, clinicId: string, meta: SessionMeta = {}) {
+    return this.selectWorkspace(userId, sessionId, { kind: Workspace.CLINIC, clinicId }, meta);
+  }
+
+  async logout(userId: string, sessionId: string, meta: SessionMeta = {}) {
+    await this.db.system((tx) => tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'signed_out' } }));
+    await this.events.record({ type: 'logout', userId, ip: meta.ip, userAgent: meta.userAgent });
     return { ok: true };
   }
 
@@ -107,19 +272,20 @@ export class AuthService {
       tx.session.findMany({
         where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
         orderBy: { lastSeenAt: 'desc' },
-        select: { id: true, clinicId: true, ip: true, userAgent: true, createdAt: true, lastSeenAt: true },
+        select: { id: true, clinicId: true, workspace: true, ip: true, userAgent: true, createdAt: true, lastSeenAt: true, mfaAt: true },
       }),
     );
     return rows.map((r) => ({ ...r, current: r.id === currentId }));
   }
 
   /** Sign out one of your own devices, or all others when id is 'others'. */
-  async revoke(userId: string, currentId: string, id: string) {
+  async revoke(userId: string, currentId: string, id: string, meta: SessionMeta = {}) {
     const where = id === 'others'
       ? { userId, revokedAt: null, id: { not: currentId } }
       : { userId, revokedAt: null, id };
-    const { count } = await this.db.system((tx) => tx.session.updateMany({ where, data: { revokedAt: new Date() } }));
+    const { count } = await this.db.system((tx) => tx.session.updateMany({ where, data: { revokedAt: new Date(), revokedReason: 'revoked_by_user' } }));
     if (id !== 'others' && count === 0) throw new NotFoundException('Session not found');
+    await this.events.record({ type: 'session_revoked', userId, ip: meta.ip, userAgent: meta.userAgent, meta: { target: id === 'others' ? 'others' : 'one', count } });
     return { signedOut: count };
   }
 
@@ -135,35 +301,159 @@ export class AuthService {
       });
       await tx.user.update({ where: { id: userId }, data: { name: input.ownerName } });
       await tx.membership.create({ data: { userId, clinicId: clinic.id, role: Role.OWNER } });
-      await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date() } });
-      return { clinic, token: await startSession(tx, userId, clinic.id, meta), role: Role.OWNER };
+      const old = await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'switched' } });
+      const started = await startSession(tx, userId, clinic.id, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, { workspace: Workspace.CLINIC, mfaAt: old.mfaAt });
+      return { clinic, ...started, role: Role.OWNER };
     });
   }
 
-  /** Who is signed in, and the clinic and role of this session (always from the database). */
-  async me(userId: string, clinicId?: string, role?: Role) {
+  // ---------------------------------------------------------------- MFA (authenticator app)
+
+  /** Step 1 of turning on an authenticator: a new secret to scan. Not active until a code is confirmed. */
+  async mfaSetup(userId: string) {
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
+    if (user.mfaEnabledAt) throw new BadRequestException('An authenticator is already set up. Turn it off first to replace it.');
+    if (user.platformRole || user.platformAdmin) {
+      throw new ForbiddenException('Platform admin authenticators are set up from the server only (platform-admin mfa-reset).');
+    }
+    const secret = newTotpSecret();
+    await this.db.system((tx) => tx.user.update({ where: { id: userId }, data: { mfaPendingEnc: encrypt(secret) } }));
+    return { secret, otpauthUri: otpauthUri(secret, maskMobile(user.mobile)) };
+  }
+
+  /** Step 2: the first correct code turns it on and returns one-time recovery codes (shown once). */
+  async mfaEnable(userId: string, sessionId: string, code: string, meta: SessionMeta = {}) {
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
+    if (!user.mfaPendingEnc) throw new BadRequestException('Start the set-up again.');
+    const secret = decrypt(user.mfaPendingEnc);
+    if (verifyTotp(secret, code) === null) throw new BadRequestException({ message: 'That code did not match. Check the time on your phone and try again.', code: 'INVALID_MFA' });
+    const codes = await this.db.system(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { mfaSecretEnc: user.mfaPendingEnc, mfaPendingEnc: null, mfaEnabledAt: new Date() } });
+      await tx.session.update({ where: { id: sessionId }, data: { mfaAt: new Date() } });
+      return newRecoveryCodes(tx, userId);
+    });
+    await this.events.record({ type: 'mfa_enabled', severity: 'info', userId, ip: meta.ip, userAgent: meta.userAgent });
+    return { enabled: true, recoveryCodes: codes };
+  }
+
+  /** The authenticator check after sign-in. Each code works once; five misses lock it for 15 minutes. */
+  async mfaVerify(userId: string, sessionId: string, code: string, meta: SessionMeta = {}) {
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
+    if (!user.mfaSecretEnc) throw new BadRequestException('No authenticator is set up for this account.');
+    await this.assertTotp(user.id, decrypt(user.mfaSecretEnc), code, meta);
+    await this.db.system((tx) => tx.session.update({ where: { id: sessionId }, data: { mfaAt: new Date() } }));
+    await this.events.record({ type: 'mfa_verified', userId, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash });
+    return { ok: true };
+  }
+
+  private async assertTotp(userId: string, secret: string, code: string, meta: SessionMeta) {
+    const tries = await this.limits.hit(`mfa:${userId}`, MIN15);
+    if (tries > 5) {
+      throw new HttpException({ message: 'Too many wrong codes. Try again in 15 minutes, or use a recovery code.', code: 'LOCKED' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const step = verifyTotp(secret, code);
+    // A code seen once is refused afterwards, so one read over a shoulder cannot be replayed.
+    const replay = step !== null && (await this.limits.hit(`totp-used:${userId}:${step}`, 120_000)) > 1;
+    if (step === null || replay) {
+      await this.events.record({ type: 'mfa_failed', severity: 'warn', userId, ip: meta.ip, userAgent: meta.userAgent, meta: { replay } });
+      throw new BadRequestException({ message: 'That authenticator code is wrong or was already used.', code: 'INVALID_MFA' });
+    }
+    await this.limits.reset(`mfa:${userId}`);
+  }
+
+  /** Account recovery when the phone with the authenticator is lost: one recovery code, once. */
+  async mfaRecover(userId: string, sessionId: string, recoveryCode: string, meta: SessionMeta = {}) {
+    const tries = await this.limits.hit(`mfa-recover:${userId}`, 3600_000);
+    if (tries > 5) throw new HttpException({ message: 'Too many tries. Try again in an hour.', code: 'LOCKED' }, HttpStatus.TOO_MANY_REQUESTS);
+    const used = await this.db.system(async (tx) => {
+      const r = await tx.mfaRecoveryCode.updateMany({
+        where: { userId, codeHash: hashRecovery(recoveryCode), usedAt: null },
+        data: { usedAt: new Date() },
+      });
+      if (r.count !== 1) return false;
+      await tx.session.update({ where: { id: sessionId }, data: { mfaAt: new Date() } });
+      return true;
+    });
+    if (!used) {
+      await this.events.record({ type: 'mfa_recovery_failed', severity: 'warn', userId, ip: meta.ip, userAgent: meta.userAgent });
+      throw new BadRequestException({ message: 'That recovery code is wrong or was already used.', code: 'INVALID_RECOVERY' });
+    }
+    const left = await this.db.system((tx) => tx.mfaRecoveryCode.count({ where: { userId, usedAt: null } }));
+    await this.events.record({ type: 'mfa_recovery_used', severity: 'warn', userId, ip: meta.ip, userAgent: meta.userAgent, meta: { left } });
+    return { ok: true, recoveryCodesLeft: left };
+  }
+
+  /** Turns the authenticator off. Needs a fresh step-up and a current code (or recovery code). */
+  async mfaDisable(userId: string, code: string, meta: SessionMeta = {}) {
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
+    if (!user.mfaSecretEnc) throw new BadRequestException('No authenticator is set up.');
+    if (user.platformRole || user.platformAdmin) throw new ForbiddenException('Platform admins must keep their authenticator.');
+    await this.assertTotp(userId, decrypt(user.mfaSecretEnc), code, meta);
+    await this.db.system(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { mfaSecretEnc: null, mfaPendingEnc: null, mfaEnabledAt: null } });
+      await tx.mfaRecoveryCode.deleteMany({ where: { userId } });
+    });
+    await this.events.record({ type: 'mfa_disabled', severity: 'warn', userId, ip: meta.ip, userAgent: meta.userAgent });
+    return { enabled: false };
+  }
+
+  // ---------------------------------------------------------------- Step-up for sensitive actions
+
+  async stepUpRequest(userId: string, meta: SessionMeta = {}) {
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
+    if (user.mfaEnabledAt) return { method: 'authenticator' as const };
+    return { method: 'otp' as const, ...(await this.requestOtp(user.mobile, meta, 'step_up')) };
+  }
+
+  /** Re-checks the person (authenticator code if they have one, else a fresh SMS code) before a sensitive action. */
+  async stepUpVerify(userId: string, sessionId: string, code: string, meta: SessionMeta = {}) {
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
+    if (user.mfaSecretEnc) await this.assertTotp(userId, decrypt(user.mfaSecretEnc), code, meta);
+    else await this.checkOtp(user.mobile, code, 'step_up', meta, userId);
+    await this.db.system((tx) => tx.session.update({ where: { id: sessionId }, data: { stepUpAt: new Date() } }));
+    await this.events.record({ type: 'step_up', userId, ip: meta.ip, userAgent: meta.userAgent, meta: { method: user.mfaSecretEnc ? 'authenticator' : 'otp' } });
+    return { ok: true, validMinutes: Number(process.env.STEP_UP_MINUTES ?? 10) };
+  }
+
+  // ---------------------------------------------------------------- Who am I
+
+  /** Who is signed in, and the clinic, role and workspace of this session (always from the database). */
+  async me(userId: string, sessionId: string, clinicId?: string, role?: Role) {
     return this.db.system(async (tx) => {
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-      const memberships = await tx.membership.findMany({
-        where: { userId, active: true },
-        include: { clinic: { select: { id: true, name: true, suspendedAt: true, specialty: true } } },
-      });
+      const session = await tx.session.findUniqueOrThrow({ where: { id: sessionId } });
+      const workspaces = await this.workspacesFor(tx, userId);
       const clinic = clinicId && role === Role.OWNER
         ? await tx.clinic.findUnique({ where: { id: clinicId }, select: { plan: true, trialEndsAt: true, paidUntil: true } })
         : null;
       const doctor = clinicId
-        ? await tx.doctor.findFirst({ where: { clinicId, userId }, select: { id: true } })
+        ? await tx.doctor.findFirst({ where: { clinicId, userId, active: true }, select: { id: true } })
         : null;
+      const workspace = session.workspace ?? (session.clinicId ? Workspace.CLINIC : null);
+      const prole = user.platformRole ?? (user.platformAdmin ? PlatformRole.SUPER : null);
       return {
         user: { id: user.id, mobile: user.mobile, name: user.name },
-        clinics: memberships.map((m) => ({ id: m.clinic.id, name: m.clinic.name, role: m.role, suspended: !!m.clinic.suspendedAt, specialty: m.clinic.specialty })),
-        platformAdmin: user.platformAdmin,
+        workspaces,
+        workspace,
+        clinics: workspaces.flatMap((w) => (w.kind === 'CLINIC' ? [{ id: w.clinicId, name: w.name, role: w.role, suspended: w.suspended, specialty: w.specialty }] : [])),
+        platformAdmin: !!prole,
+        platformRole: prole,
+        mfa: { enabled: !!user.mfaEnabledAt, verified: !!session.mfaAt, required: !!user.mfaEnabledAt && !session.mfaAt },
         // Owners see a warning when the trial or paid period is ending or over.
         subscription: clinic ? { plan: planOf(clinic.plan).name, ...subscriptionStatus(clinic) } : null,
         doctorId: doctor?.id ?? null,
-        clinicId: clinicId ?? null,
-        role: role ?? null,
+        clinicId: workspace === Workspace.CLINIC ? (clinicId ?? null) : null,
+        role: workspace === Workspace.CLINIC ? (role ?? null) : null,
       };
     });
   }
+}
+
+/** First three parts of an IPv4 address or first four of IPv6: "the same network". */
+function netPrefix(ip?: string): string | null {
+  if (!ip) return null;
+  const v4 = ip.replace(/^::ffff:/, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) return v4.split('.').slice(0, 3).join('.') + '.';
+  const parts = ip.split(':');
+  return parts.length >= 4 ? parts.slice(0, 4).join(':') : ip;
 }

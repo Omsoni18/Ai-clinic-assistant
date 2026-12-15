@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
-import { api, ApiError, setToken } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { dateNice, pub, time12, type ProviderPage } from '@/lib/directory';
 import { Empty, Skeleton } from '@/components/public/Cards';
@@ -70,14 +70,14 @@ function Booking() {
   };
   const sendCode = async () => {
     setBusy(true); setError(null);
-    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { mobile } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
+    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { mobile, portal: 'patient' } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const verifyAndBook = async () => {
     setBusy(true); setError(null);
     try {
-      const r = await api<{ token?: string }>('/auth/otp/verify', { method: 'POST', json: { mobile, code } });
-      if (r.token) setToken(r.token);
+      // Signs in with the browser cookie; the patient workspace only lets this person book for themselves.
+      await api('/auth/otp/verify', { method: 'POST', json: { mobile, code, portal: 'patient' } });
       await refresh();
       await book();
     } catch (e) { setError((e as Error).message); setBusy(false); }

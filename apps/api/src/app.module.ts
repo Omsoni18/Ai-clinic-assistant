@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AiModule } from './ai/ai.module';
 import { AdminController } from './admin/admin.controller';
+import { ClientController } from './client/client.controller';
+import { SecurityController } from './security/security.controller';
 import { AdminService } from './admin/admin.service';
 import { PackagesController } from './packages/packages.controller';
 import { PackagesService } from './packages/packages.service';
@@ -66,6 +68,8 @@ import { AssistantService } from './discovery/assistant.service';
     PortalController,
     PackagesController,
     DiscoveryController,
+    ClientController,
+    SecurityController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
