@@ -18,6 +18,8 @@ export function configureApp(app: NestExpressApplication) {
   app.enableCors({ origin: env.webOrigin.split(','), credentials: false });
   // The user's real address (device list, audit log) comes from trusted proxies only.
   app.set('trust proxy', env.trustProxy);
+  // JSON bodies up to 2 MB (simulator voice notes, base64). Files use multipart uploads instead.
+  app.useBodyParser('json', { limit: '2mb' });
   app.enableShutdownHooks();
 }
 

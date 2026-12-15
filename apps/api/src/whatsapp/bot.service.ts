@@ -12,6 +12,12 @@ import { ConsultationsLinks } from './consultations-links';
 import { WaitlistService } from '../waitlist/waitlist.service';
 import { MessagingService } from './messaging.service';
 import { detectSafety, emergencyReply, handoffReply, selfHarmReply, voiceNoteReply } from './safety';
+import { AI_MEDICAL_POLICY, checkReply, classifyRequest, refusal, replyLang, type PolicyHit } from '../ai/medical-policy';
+import { PolicyLogService, REPEAT_LIMIT } from '../ai/policy-log.service';
+import { SttService } from '../ai/stt.service';
+import { StorageService } from '../storage/storage.service';
+import { env } from '../config/env';
+import { downloadWhatsAppMedia, heardReply, validateVoiceNote } from './voice-notes';
 import type { Choice } from './whatsapp.sender';
 import { dayLabel, lang, REPLY, timeLabel } from '../reminders/reminder-texts';
 import { businessNote, specialtyLabel } from '../clinics/specialties';
@@ -23,7 +29,8 @@ export interface Inbound {
   profileName?: string;
   text?: string;
   choice?: { id: string; title: string };
-  audio?: { mediaId: string; mimeType: string };
+  /** A voice note. `data` (base64) is only set by the in-app simulator; real ones are fetched by media id. */
+  audio?: { mediaId: string; mimeType: string; data?: string };
   waMessageId?: string;
 }
 
@@ -41,9 +48,10 @@ share what is due on their bill with a payment link (get_bill). Never say a paym
 only the clinic's system confirms payments, and it sends the receipt itself.
 
 You must not give medical advice of any kind: no diagnosis, no opinion on symptoms, no medicine,
-dose or home-remedy suggestions, no interpretation of reports. If a patient describes symptoms or
-asks a medical question, reply exactly in spirit: "Please consult the doctor" (in their language)
-and offer to book an appointment.
+dose, supplement or home-remedy suggestions, no tests or treatments, no interpretation of reports,
+and never tell anyone to start, stop or change a medicine. If a patient describes symptoms or asks
+a medical question, say you cannot recommend medicines, dosages, diagnoses or treatments (in their
+language) and offer to book an appointment with the doctor.
 
 How to work:
 - Reply in the language and script the patient uses (English, Hindi in Devanagari, Hinglish in
@@ -67,7 +75,9 @@ How to work:
   time opens up they get a WhatsApp message and must tap "Book it" to take it. They can leave the
   waitlist any time (leave_waitlist).
 - If you cannot understand or cannot do what is asked, call cannot_help. If the patient asks for a
-  person, or the request needs staff (billing disputes, reports, complaints), call handoff_to_staff.`;
+  person, or the request needs staff (billing disputes, reports, complaints), call handoff_to_staff.
+
+${AI_MEDICAL_POLICY}`;
 
 const tools: FunctionDeclaration[] = [
   tool('find_open_days', 'Dates in the next 7 days on which the doctor still has free slots, with the first free time.', {
@@ -157,14 +167,17 @@ export class BotService {
     private readonly links: ConsultationsLinks,
     private readonly billing: BillingService,
     private readonly waitlist: WaitlistService,
+    private readonly policy: PolicyLogService,
+    private readonly stt: SttService,
+    private readonly storage: StorageService,
   ) {}
 
   async handle(m: Inbound): Promise<void> {
-    const text = m.choice ? m.choice.title : (m.text ?? '');
+    let text = m.choice ? m.choice.title : (m.text ?? '');
     const stored = await this.db.tenant(m.clinicId, async (tx) => {
       if (m.waMessageId && (await tx.message.findUnique({ where: { waMessageId: m.waMessageId } }))) return null; // webhook retry
       const conv = await this.messaging.conversation(tx, m.clinicId, m.waId);
-      await tx.message.create({
+      const msg = await tx.message.create({
         data: {
           clinicId: m.clinicId,
           conversationId: conv.id,
@@ -172,24 +185,30 @@ export class BotService {
           author: MessageAuthor.PATIENT,
           kind: m.audio ? 'audio' : m.choice ? 'interactive' : 'text',
           content: m.audio ? '[voice note]' : text,
-          payload: m.choice ? { choice: m.choice } : m.audio ? { audio: m.audio } : undefined,
+          payload: m.choice ? { choice: m.choice } : m.audio ? { audio: { mediaId: m.audio.mediaId, mimeType: m.audio.mimeType } } : undefined,
           waMessageId: m.waMessageId,
         },
       });
       await tx.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: new Date() } });
       const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: m.clinicId } });
-      return { conv, clinic };
+      return { conv, clinic, messageId: msg.id };
     });
     if (!stored) return;
-    const { conv, clinic } = stored;
+    const { conv, clinic, messageId } = stored;
     // A paused clinic keeps the message for its inbox but sends nothing back.
     if (clinic.suspendedAt) return;
 
     if (m.audio) {
-      // WhatsApp voice notes are not transcribed yet: ask for text, or flag them for staff.
-      if (conv.mode === ConversationMode.BOT) await this.messaging.sendText(m.clinicId, m.waId, voiceNoteReply(), MessageAuthor.SYSTEM);
-      else await this.flag(m.clinicId, conv.id, 'New voice note');
-      return;
+      const heard = await this.transcribeVoiceNote(m, messageId);
+      if (!heard) {
+        // No speech-to-text, or it failed: ask for text, or flag the note for staff.
+        if (conv.mode === ConversationMode.BOT) await this.messaging.sendText(m.clinicId, m.waId, voiceNoteReply(), MessageAuthor.SYSTEM);
+        else await this.flag(m.clinicId, conv.id, 'New voice note');
+        return;
+      }
+      // Show the patient what was heard, then treat it like a typed message, through every check below.
+      text = heard.text;
+      if (conv.mode === ConversationMode.BOT) await this.messaging.sendText(m.clinicId, m.waId, heardReply(heard.language, heard.text), MessageAuthor.SYSTEM);
     }
 
     // Safety checks run first, whatever mode the chat is in.
@@ -222,6 +241,16 @@ export class BotService {
       await this.handoff(m.clinicId, conv.id, 'Patient asked for a person');
       return;
     }
+    if (m.choice?.id === 'pol:find') {
+      await this.messaging.sendText(m.clinicId, m.waId, findDoctorReply(replyLang(text), clinic.city), MessageAuthor.SYSTEM);
+      return;
+    }
+    // Requests for medical advice never reach the model (src/ai/medical-policy.ts).
+    const asked = classifyRequest(text);
+    if (asked) {
+      await this.refuseMedical(m, conv.id, text, asked, 'request', m.audio ? 'voice' : 'whatsapp');
+      return;
+    }
 
     // "Change time" and "Book a time" go to the assistant, which has the booking tools.
     try {
@@ -231,6 +260,50 @@ export class BotService {
       this.log.error(`Bot failed for conversation ${conv.id}: ${why} (${(e as Error).message})`);
       await this.messaging.sendText(m.clinicId, m.waId, handoffReply(text), MessageAuthor.SYSTEM).catch(() => undefined);
       await this.handoff(m.clinicId, conv.id, reminderAction ? 'Patient wants a new time (from a reminder)' : `The assistant hit an error: ${why}`);
+    }
+  }
+
+  /**
+   * Answers a request for medical advice (or replaces a reply that gave some) with the fixed
+   * refusal and two buttons: book here, or find another doctor. Repeated attempts go to staff.
+   */
+  private async refuseMedical(m: Inbound, conversationId: string, text: string, hit: PolicyHit, direction: 'request' | 'reply', channel: 'whatsapp' | 'voice') {
+    const count = await this.policy.record({ clinicId: m.clinicId, channel, direction, hit, conversationId });
+    const l = replyLang(text);
+    await this.messaging.send(m.clinicId, m.waId, {
+      kind: 'interactive',
+      text: refusal(l, 'clinic'),
+      choices: [
+        { id: 'pol:book', title: l === 'hi' ? 'अपॉइंटमेंट बुक करें' : l === 'gu' ? 'એપોઇન્ટમેન્ટ બુક કરો' : 'Book appointment' },
+        { id: 'pol:find', title: l === 'hi' ? 'दूसरा डॉक्टर खोजें' : l === 'gu' ? 'બીજા ડૉક્ટર શોધો' : 'Find a doctor' },
+      ],
+    });
+    if (count >= REPEAT_LIMIT) {
+      await this.handoff(m.clinicId, conversationId, 'Patient keeps asking for medical advice. Please call them or offer a consultation.');
+    }
+  }
+
+  /** Transcribes a voice note when speech-to-text is set up. Returns null when it is not, or on failure. */
+  private async transcribeVoiceNote(m: Inbound, messageId: string) {
+    if (!m.audio || !this.stt.available) return null;
+    try {
+      const { data, mimeType } = m.audio.data !== undefined
+        ? { data: Buffer.from(m.audio.data, 'base64'), mimeType: m.audio.mimeType }
+        : await downloadWhatsAppMedia(m.audio.mediaId);
+      const mime = validateVoiceNote(data, mimeType);
+      // Kept encrypted with the chat, for staff to listen to.
+      const key = await this.storage.put(`voice/${m.clinicId}/${messageId}`, data);
+      const heard = await this.stt.transcribeVoiceNote(data, mime);
+      await this.db.tenant(m.clinicId, (tx) =>
+        tx.message.update({
+          where: { id: messageId },
+          data: { content: `[voice note] ${heard.text}`, payload: { audio: { mediaId: m.audio!.mediaId, mimeType: mime, storageKey: key }, transcript: heard } as object },
+        }),
+      );
+      return heard;
+    } catch (e) {
+      this.log.warn(`Voice note ${messageId} not transcribed: ${(e as Error).message}`);
+      return null;
     }
   }
 
@@ -278,6 +351,17 @@ export class BotService {
       if (state.handedOff) break;
     }
 
+    // Everything the model wants to say is checked before it leaves the server.
+    const outgoing = state.choices
+      ? [state.choices.text, ...state.choices.choices.flatMap((c) => [c.title, c.description ?? ''])].join('\n')
+      : reply;
+    const blocked = outgoing ? checkReply(outgoing) : null;
+    if (blocked) {
+      const lastIn = [...contents].reverse().find((c) => c.role === 'user' && c.parts?.some((p) => p.text))?.parts?.find((p) => p.text)?.text ?? '';
+      await this.refuseMedical(m, conversationId, lastIn, blocked, 'reply', m.audio ? 'voice' : 'whatsapp');
+      if (state.handedOff) await this.handoff(m.clinicId, conversationId, state.handedOff);
+      return;
+    }
     if (state.choices) {
       await this.messaging.send(m.clinicId, m.waId, { kind: 'interactive', ...state.choices, listButton: 'Choose' });
     } else if (reply) {
@@ -573,4 +657,12 @@ function render(m: Message): string {
   if (m.kind === 'document') return `[Sent document: ${p?.filename ?? m.content}]`;
   if (m.author === MessageAuthor.STAFF) return `[Clinic staff] ${m.content}`;
   return m.content;
+}
+
+/** Where to find other verified doctors: the public directory, near the clinic's city. */
+function findDoctorReply(l: 'en' | 'hi' | 'gu', city: string | null): string {
+  const url = `${env.publicBaseUrl}/find${city ? `?city=${encodeURIComponent(city)}` : ''}`;
+  if (l === 'hi') return `आप यहाँ सत्यापित डॉक्टर, क्लिनिक और अस्पताल खोज सकते हैं: ${url}`;
+  if (l === 'gu') return `તમે અહીં ચકાસાયેલા ડૉક્ટર, ક્લિનિક અને હોસ્પિટલ શોધી શકો છો: ${url}`;
+  return `You can search verified doctors, clinics and hospitals here: ${url}`;
 }
