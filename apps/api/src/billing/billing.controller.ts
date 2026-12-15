@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { Auth, type AuthContext, Public, Roles } from '../common/auth';
+import { Auth, type AuthContext, Public, Roles, StepUp } from '../common/auth';
 import { dateSchema, parse } from '../common/validate';
 import { istDate } from '../common/time';
 import { env } from '../config/env';
@@ -52,7 +52,7 @@ export class BillingController {
     return this.billing.get(auth, id);
   }
 
-  @Roles(Role.ACCOUNTANT) @Post('invoices/:id/cancel') @HttpCode(200)
+  @Roles(Role.ACCOUNTANT) @StepUp() @Post('invoices/:id/cancel') @HttpCode(200)
   cancel(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { reason } = parse(z.object({ reason: z.string().trim().min(3).max(300) }), body);
     return this.billing.cancel(auth, id, reason);
@@ -74,7 +74,7 @@ export class BillingController {
     return this.billing.cancelLink(auth, id);
   }
 
-  @Roles(Role.ACCOUNTANT) @Post('payments/:id/refund')
+  @Roles(Role.ACCOUNTANT) @StepUp() @Post('payments/:id/refund')
   refund(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.billing.refund(auth, id, body);
   }
@@ -100,12 +100,12 @@ export class BillingController {
     return this.billing.getSettings(auth.clinicId, env.apiPublicUrl);
   }
 
-  @Roles() @Put('settings')
+  @Roles() @StepUp() @Put('settings')
   saveSettings(@Auth() auth: AuthContext, @Body() body: unknown) {
     return this.billing.saveSettings(auth, body);
   }
 
-  @Roles() @Delete('settings')
+  @Roles() @StepUp() @Delete('settings')
   clearSettings(@Auth() auth: AuthContext) {
     return this.billing.clearSettings(auth);
   }

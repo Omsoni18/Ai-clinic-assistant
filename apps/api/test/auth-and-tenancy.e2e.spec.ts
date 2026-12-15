@@ -1,5 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
-import { bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
+import { bootApp, http, login, owner, resetDb, seedClinic, careLink } from './helpers';
 
 describe('auth, roles and clinic isolation', () => {
   let app: INestApplication;
@@ -98,7 +98,8 @@ describe('auth, roles and clinic isolation', () => {
     expect(res.body.visits).toEqual([]);
   });
 
-  it('shows allergies to the doctor and writes every read to the audit log', async () => {
+  it('shows allergies to the treating doctor and writes every read to the audit log', async () => {
+    await careLink(a, a.patients[0].id);
     const { token } = await login(app, a.users.doctor.mobile);
     const res = await http(app, token).get(`/patients/${a.patients[0].id}`).expect(200);
     expect(res.body.allergies).toEqual(['Amoxicillin']);

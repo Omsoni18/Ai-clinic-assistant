@@ -16,3 +16,9 @@ process.env.REMINDERS_ENABLED = 'false';
 process.env.GEMINI_API_KEY = '';
 process.env.STT_PROVIDER = '';
 process.env.DATA_ENCRYPTION_KEY = '0'.repeat(63) + '1';
+// Tests sign in many times from one address within seconds; the dedicated security tests lower these.
+process.env.OTP_RESEND_SECONDS = '0';
+process.env.OTP_IP_REQUESTS_PER_15_MIN = '100000';
+process.env.OTP_IP_VERIFIES_PER_15_MIN = '100000';
+process.env.OTP_FAILURES_BEFORE_LOCK = '10';
+process.env.OTP_CODES_PER_15_MIN = '1000';

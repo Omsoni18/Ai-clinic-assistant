@@ -21,7 +21,7 @@ describe('user address behind proxies', () => {
       return xff ? r.set('X-Forwarded-For', xff) : r;
     };
     const { body } = await req('/auth/otp/request').send({ mobile: c.users.receptionist.mobile }).expect(200);
-    const v = await req('/auth/otp/verify').send({ mobile: c.users.receptionist.mobile, code: body.devCode }).expect(200);
+    const v = await req('/auth/otp/verify').send({ mobile: c.users.receptionist.mobile, code: body.devCode, tokenMode: 'bearer' }).expect(200);
     const s = await http(app, v.body.token).get('/auth/sessions').expect(200);
     return s.body.find((x: any) => x.current).ip as string;
   };

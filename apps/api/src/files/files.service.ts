@@ -3,7 +3,8 @@ import { BadRequestException, Injectable, NotFoundException, PayloadTooLargeExce
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth';
-import { PrismaService } from '../db/prisma.service';
+import { PrismaService, type Tx } from '../db/prisma.service';
+import { clinicalAccess, requireFullClinical } from '../access/clinical-access';
 import { StorageService } from '../storage/storage.service';
 import { FileKind } from '../../generated/prisma/enums';
 
@@ -43,6 +44,7 @@ export class FilesService {
     await this.db.tenant(auth.clinicId, async (tx) => {
       const p = await tx.patient.findFirst({ where: { id: patientId, clinicId: auth.clinicId }, select: { id: true } });
       if (!p) throw new NotFoundException('Patient not found');
+      await this.mustAccess(tx, auth, patientId);
       if (input.visitId) {
         const v = await tx.visit.findFirst({ where: { id: input.visitId, clinicId: auth.clinicId, patientId } });
         if (!v) throw new BadRequestException('That visit is not this patient’s');
@@ -74,6 +76,7 @@ export class FilesService {
     return this.db.tenant(auth.clinicId, async (tx) => {
       const p = await tx.patient.findFirst({ where: { id: patientId, clinicId: auth.clinicId }, select: { id: true } });
       if (!p) throw new NotFoundException('Patient not found');
+      await this.mustAccess(tx, auth, patientId);
       const files = await tx.patientFile.findMany({
         where: { clinicId: auth.clinicId, patientId, deletedAt: null },
         orderBy: { createdAt: 'desc' },
@@ -88,6 +91,7 @@ export class FilesService {
     const f = await this.db.tenant(auth.clinicId, async (tx) => {
       const f = await tx.patientFile.findFirst({ where: { id, clinicId: auth.clinicId, deletedAt: null } });
       if (!f) throw new NotFoundException('File not found');
+      await this.mustAccess(tx, auth, f.patientId);
       await this.audit.log(tx, auth, 'read', 'patient_file', f.id, { patientId: f.patientId });
       return f;
     });
@@ -99,10 +103,18 @@ export class FilesService {
     return this.db.tenant(auth.clinicId, async (tx) => {
       const f = await tx.patientFile.findFirst({ where: { id, clinicId: auth.clinicId, deletedAt: null } });
       if (!f) throw new NotFoundException('File not found');
+      await requireFullClinical(tx, auth, f.patientId);
       await tx.patientFile.update({ where: { id }, data: { deletedAt: new Date(), deletedById: auth.userId } });
       await this.audit.log(tx, auth, 'delete', 'patient_file', id, { patientId: f.patientId, title: f.title });
       return { removed: true };
     });
+  }
+
+  /** Nurses (preparing the patient) or a doctor who treats this patient; never a non-doctor owner. */
+  private async mustAccess(tx: Tx, auth: AuthContext, patientId: string) {
+    if ((await clinicalAccess(tx, auth, patientId)).level === 'contact') {
+      await requireFullClinical(tx, auth, patientId); // throws with the reason
+    }
   }
 
   private shape(f: { id: string; patientId: string; visitId: string | null; kind: FileKind; title: string; mimeType: string; sizeBytes: number; createdAt: Date }) {

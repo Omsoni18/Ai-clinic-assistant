@@ -40,6 +40,23 @@ enum PrescriptionStatus {
   SIGNED
 }
 
+enum PlatformRole {
+  /// Reads clinic accounts and answers support tickets. Sees a clinic's setup only while the owner allows it.
+  SUPPORT
+  /// Plans, subscription payments and invoices.
+  BILLING
+  /// Security events, access review, session revocation, pausing clinics.
+  SECURITY
+  /// Everything above.
+  SUPER
+}
+
+enum Workspace {
+  CLINIC
+  PATIENT
+  ADMIN
+}
+
 enum ConversationMode {
   BOT
   HUMAN
@@ -66,10 +83,18 @@ model User {
   /// Platform staff who can list clinics and pause or resume them. Granted only from the
   /// command line (pnpm platform-admin grant <mobile>). Gives no access to patient data.
   platformAdmin Boolean      @default(false) @map("platform_admin")
+  /// What a platform admin may do. Null for everyone else. Set from the command line only.
+  platformRole  PlatformRole? @map("platform_role")
+  /// TOTP authenticator secret, encrypted with DATA_ENCRYPTION_KEY. Set once MFA is turned on.
+  mfaSecretEnc  String?      @map("mfa_secret_enc")
+  /// Secret waiting for the first correct code during enrolment.
+  mfaPendingEnc String?      @map("mfa_pending_enc")
+  mfaEnabledAt  DateTime?    @map("mfa_enabled_at")
   createdAt     DateTime     @default(now()) @map("created_at")
   memberships   Membership[]
   doctor        Doctor[]
   sessions      Session[]
+  recoveryCodes MfaRecoveryCode[]
 
   @@map("users")
 }
@@ -77,6 +102,9 @@ model User {
 model OtpCode {
   id         String    @id @default(uuid()) @db.Uuid
   mobile     String
+  /// login | step_up
+  purpose    String    @default("login")
+  ip         String?
   codeHash   String    @map("code_hash")
   expiresAt  DateTime  @map("expires_at")
   attempts   Int       @default(0)
@@ -202,6 +230,9 @@ model Doctor {
   qualification       String
   registrationNumber  String           @map("registration_number")
   registrationCouncil String           @map("registration_council")
+  /// When the clinic owner checked the registration details against the council register.
+  registrationVerifiedAt DateTime?     @map("registration_verified_at")
+  registrationVerifiedById String?     @map("registration_verified_by_id") @db.Uuid
   specialty           String
   /// Consultation fee in paise
   feePaise            Int              @map("fee_paise")
@@ -470,6 +501,15 @@ model Session {
   lastSeenAt DateTime  @default(now()) @map("last_seen_at")
   expiresAt  DateTime  @map("expires_at")
   revokedAt  DateTime? @map("revoked_at")
+  /// Which portal this session is bound to. Chosen from the list the server allows after OTP.
+  workspace  Workspace?
+  /// When this session passed the authenticator (MFA) check.
+  mfaAt      DateTime? @map("mfa_at")
+  /// When this session last re-verified for a sensitive action (refund, gateway keys...).
+  stepUpAt   DateTime? @map("step_up_at")
+  /// SHA-256 of the device cookie, to recognise a returning device.
+  deviceHash String?   @map("device_hash")
+  revokedReason String? @map("revoked_reason")
 
   @@index([userId])
   @@index([clinicId])
@@ -839,4 +879,122 @@ model PackageSitting {
   @@unique([patientPackageId, appointmentId])
   @@index([clinicId])
   @@map("package_sittings")
+}
+
+// ---------- Security ----------
+
+/// One-time recovery codes for when the authenticator app is lost. Stored hashed.
+model MfaRecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("mfa_recovery_codes")
+}
+
+/// Sign-ins, failures, lockouts, new devices, MFA changes, emergency access. Never holds an OTP.
+model SecurityEvent {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String?   @map("user_id") @db.Uuid
+  /// Masked number (last 4 digits) when no account matched, e.g. failed codes.
+  mobileHint String?   @map("mobile_hint")
+  clinicId   String?   @map("clinic_id") @db.Uuid
+  /// login_success | login_failed | otp_locked | new_device | suspicious_login | mfa_* | step_up | break_glass | session_revoked ...
+  type       String
+  /// info | warn | critical
+  severity   String    @default("info")
+  ip         String?
+  userAgent  String?   @map("user_agent")
+  deviceHash String?   @map("device_hash")
+  meta       Json?
+  acknowledgedAt DateTime? @map("acknowledged_at")
+  at         DateTime  @default(now())
+
+  @@index([userId, at])
+  @@index([clinicId, at])
+  @@index([type, at])
+  @@map("security_events")
+}
+
+/// Fixed-window counters for rate limits and lockouts, shared by every API instance.
+model RateLimit {
+  key         String   @id
+  windowStart DateTime @map("window_start")
+  count       Int
+
+  @@map("rate_limits")
+}
+
+/// A patient's verified link between their account (mobile) and one record at one clinic,
+/// made with their consent. The portal shows only linked records.
+model PatientLink {
+  id         String    @id @default(uuid()) @db.Uuid
+  clinicId   String    @map("clinic_id") @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  patientId  String    @map("patient_id") @db.Uuid
+  /// Mobile at link time; the link stops working if the clinic changes the patient's number.
+  mobile     String
+  /// otp | otp+dob
+  method     String
+  consentId  String?   @map("consent_id") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at")
+  revokedAt  DateTime? @map("revoked_at")
+
+  @@unique([userId, patientId])
+  @@index([clinicId])
+  @@map("patient_links")
+}
+
+/// Time-limited emergency ("break-glass") access by a doctor to a patient they do not treat.
+model AccessGrant {
+  id        String   @id @default(uuid()) @db.Uuid
+  clinicId  String   @map("clinic_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  patientId String   @map("patient_id") @db.Uuid
+  reason    String
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([clinicId, userId, patientId])
+  @@map("access_grants")
+}
+
+/// Help requests and plan-change requests from a clinic to the platform team.
+model SupportTicket {
+  id          String    @id @default(uuid()) @db.Uuid
+  clinicId    String    @map("clinic_id") @db.Uuid
+  createdById String    @map("created_by_id") @db.Uuid
+  /// support | plan_change | integration | billing
+  kind        String
+  subject     String
+  body        String
+  /// For plan_change: the plan asked for.
+  requestedPlan String? @map("requested_plan")
+  /// OPEN | ANSWERED | CLOSED
+  status      String    @default("OPEN")
+  reply       String?
+  repliedById String?   @map("replied_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([clinicId, createdAt])
+  @@index([status, createdAt])
+  @@map("support_tickets")
+}
+
+/// The owner lets platform support look at the clinic's setup (never patient data) for a while.
+model SupportAccessGrant {
+  id          String    @id @default(uuid()) @db.Uuid
+  clinicId    String    @map("clinic_id") @db.Uuid
+  grantedById String    @map("granted_by_id") @db.Uuid
+  expiresAt   DateTime  @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([clinicId])
+  @@map("support_access_grants")
 }

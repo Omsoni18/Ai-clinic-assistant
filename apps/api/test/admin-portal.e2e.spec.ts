@@ -4,7 +4,7 @@ import { WhatsAppSender } from '../src/whatsapp/whatsapp.sender';
 import { MessagingService } from '../src/whatsapp/messaging.service';
 import { AdminService } from '../src/admin/admin.service';
 import { PrismaService } from '../src/db/prisma.service';
-import { bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
+import { bootApp, http, login, owner, resetDb, seedClinic, adminLogin, loginTo } from './helpers';
 
 const HOUR = 3600_000;
 const PDF = Buffer.from('%PDF-1.4\n% rx\n%%EOF');
@@ -27,8 +27,7 @@ describe('platform admin and patient access', () => {
     a = await seedClinic('Alpha Dental', '96000');
     b = await seedClinic('Beta Dental', '96100');
     ({ app } = await bootApp());
-    await new AdminService(app.get(PrismaService)).setAdmin(`91${ADMIN}`, true);
-    adminTok = (await login(app, ADMIN)).token;
+    adminTok = (await adminLogin(app, ADMIN)).token;
   });
   afterAll(async () => app.close());
 
@@ -133,8 +132,19 @@ describe('platform admin and patient access', () => {
     });
 
     it('shows the family\'s records at every clinic, and nothing else', async () => {
-      const { token, body } = await login(app, MOBILE);
+      const { token, body } = await login(app, MOBILE, 'patient');
       expect(body.clinicId).toBeNull();
+      expect(body.workspace).toBe('PATIENT');
+      // Nothing shows until each clinic is linked with consent; before that, no names either.
+      const before = await http(app, token).get('/portal').expect(200);
+      expect(before.body.clinics).toEqual([]);
+      const links = await http(app, token).get('/portal/links').expect(200);
+      expect(links.body.available.map((c: any) => c.name).sort()).toEqual(['Alpha Dental', 'Beta Dental']);
+      expect(JSON.stringify(links.body)).not.toContain('Joshi');
+      for (const c of links.body.available) {
+        await http(app, token).post(`/portal/links/${c.clinicId}`).send({}).expect(400); // consent is required
+        await http(app, token).post(`/portal/links/${c.clinicId}`).send({ consent: true }).expect(200);
+      }
       const r = await http(app, token).get('/portal').expect(200);
       const names = r.body.clinics.map((c: any) => c.clinic.name).sort();
       expect(names).toEqual(['Alpha Dental', 'Beta Dental']);
@@ -149,14 +159,15 @@ describe('platform admin and patient access', () => {
       expect(audits).toBe(2);
     });
 
-    it('a number with no records sees an empty list', async () => {
-      const { token } = await login(app, '9555500077');
-      const r = await http(app, token).get('/portal').expect(200);
-      expect(r.body.clinics).toEqual([]);
+    it('a number with no records gets no patient portal at all', async () => {
+      const { token, body } = await login(app, '9555500077', 'patient');
+      expect(body.workspaces).toEqual([]);
+      await http(app, token).get('/portal').expect(403);
+      await http(app, token).post('/auth/workspace').send({ kind: 'PATIENT' }).expect(403);
     });
 
     it('downloads only its own prescription PDFs', async () => {
-      const { token } = await login(app, MOBILE);
+      const { token } = await login(app, MOBILE, 'patient');
       const r = await http(app, token).get(`/portal/prescriptions/${rxA}/pdf`).buffer(true).parse((res, cb) => {
         const c: Buffer[] = []; res.on('data', (d: Buffer) => c.push(d)); res.on('end', () => cb(null, Buffer.concat(c)));
       }).expect(200);
@@ -166,7 +177,7 @@ describe('platform admin and patient access', () => {
     });
 
     it('cancels its own upcoming appointment, not someone else\'s, and frees the slot', async () => {
-      const { token } = await login(app, MOBILE);
+      const { token } = await login(app, MOBILE, 'patient');
       await http(app, token).post(`/portal/appointments/${apptOther}/cancel`).expect(404);
       const r = await http(app, token).post(`/portal/appointments/${apptFuture}/cancel`).expect(200);
       expect(r.body.status).toBe('CANCELLED');
@@ -178,7 +189,7 @@ describe('platform admin and patient access', () => {
     });
 
     it('patients cannot reach staff endpoints', async () => {
-      const { token } = await login(app, MOBILE);
+      const { token } = await login(app, MOBILE, 'patient');
       await http(app, token).get('/patients').expect(403);
       await http(app, token).get('/admin/clinics').expect(403);
     });
