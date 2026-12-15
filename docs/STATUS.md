@@ -2,15 +2,15 @@
 
 Living document, updated at the end of every development cycle. Statuses: NOT STARTED, IN PROGRESS, IMPLEMENTED, TESTING, VERIFIED, BLOCKED. VERIFIED means covered by passing automated tests and checked in a browser. IMPLEMENTED means code exists but is not yet fully tested.
 
-Last updated: cycle 15 (2026-12-15). Cycle 15 added secure multi-role sign-in, the client workspace and the Security Center; see docs/SECURITY-GAP-REPORT.md.
+Last updated: cycle 16 (2026-12-15). Cycle 15 added secure multi-role sign-in, the client workspace and the Security Center; see docs/SECURITY-GAP-REPORT.md. Cycle 16 added the public directory and homepage, the AI medical-advice rule, WhatsApp voice notes, SMS sign-in through MSG91 and the calendar; see docs/COMPLETE_PRODUCT_AUDIT.md.
 
 ## Summary
 
 | Module | Status | Notes |
 |---|---|---|
 | 1. Clinic setup and administration | IN PROGRESS | Profile, branches, doctors, timings, holidays, fees, staff and roles are done. Missing: staff invitation messages, branch selection in the UI. Plans and subscriptions added in cycle 11. |
-| 2. Appointments and queue | IN PROGRESS | Slots, booking, walk-ins, tokens, statuses, reschedule, cancel, no-show and live refresh are done. Missing: waitlist, week calendar view. |
-| 3. WhatsApp AI receptionist | IN PROGRESS | Booking, cancel, reschedule, queue position, FAQ, prescription resend, safety and handoff, opt-out and templates, and sharing unpaid bills with a payment link are done. Missing: voice notes (needs STT). |
+| 2. Appointments and queue | IN PROGRESS | Slots, booking, walk-ins, tokens, statuses, reschedule, cancel, no-show and live refresh are done. Waitlist (cycle 6) and day/week/month calendar (cycle 16) done. Public booking from the directory (cycle 16). |
+| 3. WhatsApp AI receptionist | IN PROGRESS | Booking, cancel, reschedule, queue position, FAQ, prescription resend, safety and handoff, opt-out and templates, and sharing unpaid bills with a payment link are done. Voice notes are transcribed and answered (cycle 16). Medical-advice requests are refused by fixed rules before and after the AI (cycle 16). |
 | 4. Patient records | IN PROGRESS | Profiles, family, visits, vitals, allergies, conditions, prescriptions, search, audit are done. Missing: report and image uploads, consent screen for staff, data export. |
 | 5. AI voice prescriptions | IN PROGRESS | Draft from dictation, drug matching, warnings, edit, sign, PDF, QR, WhatsApp delivery are done. Missing: speech-to-text provider, Hindi and Gujarati fonts in the PDF, licensed drug database. |
 | 6. Reminders and follow-ups | IN PROGRESS | Appointment reminders (day before, 2 hours before), one-tap confirm, change time and cancel, follow-up and missed follow-up reminders, STOP/START, per-patient preferences with consent records, per-clinic settings, reminders log: VERIFIED in simulator mode. Real WhatsApp needs approved templates (BLOCKED on Meta account). Chronic-care and vaccination reminders: NOT STARTED (optional; not relevant to dental launch). |
@@ -56,7 +56,7 @@ Last updated: cycle 15 (2026-12-15). Cycle 15 added secure multi-role sign-in, t
 | M5 | Backup and restore procedure: not documented or tested. | VERIFIED (cycle 9) |
 | M6 | Subscription and plan management. | VERIFIED (cycle 11). Online checkout for plans not built (needs the platform's own payment gateway account). |
 | M7 | Live queue refresh. | VERIFIED: already refreshes every 20 seconds (cycle 1 report was wrong). |
-| M8 | Today's queue is not available offline. | NOT STARTED |
+| M8 | Today's queue is not available offline. | VERIFIED (cycle 16) read-only: the last queue stays visible in the open tab with an offline banner. No installable offline app. |
 | M9 | Security headers on the API (HSTS, no sniffing, no framing). | VERIFIED (cycle 1) |
 | M11 | Payment link and receipt messages are free-form WhatsApp text, so in Cloud mode they only reach patients who wrote in the last 24 hours. Needs a Utility template. | VERIFIED (cycle 12) in tests and simulator. Real delivery needs the two templates approved in Meta's WhatsApp Manager. |
 | M12 | Treatment packages (multi-sitting plans billed together) and a GST summary export for the accountant. | VERIFIED (cycle 14) |
@@ -78,9 +78,9 @@ Last updated: cycle 15 (2026-12-15). Cycle 15 added secure multi-role sign-in, t
 |---|---|---|
 | Google Gemini API key | Prescription drafting, voice dictation, WhatsApp bot | Code ready. Set `GEMINI_API_KEY` (free tier for demos; paid for real patients). Not tested live yet. |
 | Meta WhatsApp Business (Cloud API) | Real patient messages, reminders | Code ready for messages. Needs phone number ID, token, app secret, and approved templates for reminders. |
-| Speech-to-text | Dictation, voice notes | Doctor dictation uses Gemini. WhatsApp voice notes are not transcribed yet. |
+| Speech-to-text | Dictation, voice notes | Doctor dictation and WhatsApp voice notes use Gemini. Not tested live. |
 | Razorpay | Payment links, QR, refunds, webhooks | Code ready and tested against a stand-in. Needs the clinic's key id, key secret and webhook secret (Settings → Online payments), and `DATA_ENCRYPTION_KEY` on the server. Not tested live. |
-| SMS provider with DLT registration | Sending OTPs by SMS | Not set up. OTP shows on screen in dev mode only. |
+| SMS provider with DLT registration | Sending OTPs by SMS | MSG91 code ready and tested with a stand-in (cycle 16). BLOCKED: needs `MSG91_AUTH_KEY`, a DLT-approved `MSG91_OTP_TEMPLATE_ID` and `SMS_PROVIDER=msg91`. |
 | S3-compatible storage in India | Encrypted file storage, backups | Not set up. |
 
 ## Cycle log
@@ -198,3 +198,12 @@ Last updated: cycle 15 (2026-12-15). Cycle 15 added secure multi-role sign-in, t
 - Docker check: both images built; with the stack running, migrations applied, health answered through Caddy, the sign-in page loaded, a sign-in with a forged `X-Forwarded-For` was recorded with the real address, and a backup was written and passed the restore check inside the container.
 - Not checked: a real HTTPS certificate and real webhooks (need a public domain).
 - Needs from you: an SMS provider with DLT registration (without it nobody can sign in on a production server), a server in an Indian region and a domain.
+
+### Cycle 16: public directory, medical-advice rule, voice notes, SMS, calendar
+
+- Built: public homepage at `/` and directory pages, verified listings with admin verification, public booking, website assistant, AI medical-advice rule on every channel, WhatsApp voice notes, MSG91 SMS sender, calendar views, offline Today. Staff Today moved to `/today`.
+- Tests: 325 of 325 API tests pass (25 files). Web type check, translation check and build pass. Browser checks at phone and desktop width; screenshots in the project files (public-site-check). Details in docs/TEST_REPORT.md.
+- Found and fixed: assistant crash after its first reply in current Chrome.
+- Not checked live: SMS, WhatsApp, Gemini, Razorpay, map tiles.
+- Open: voice-note files on erasure, public pages in Hindi and Gujarati, logos, teleconsultation, licensed drug database. See docs/MISSING_REQUIREMENTS.md.
+

@@ -126,7 +126,7 @@ export default function HealthArea() {
                 {Object.entries(d.today.byStatus).map(([s, n]) => <li key={s} className="flex justify-between"><span>{t(STATUS_LABEL[s] ?? s)}</span><span className="tabular-nums">{n}</span></li>)}
                 {Object.keys(d.today.byStatus).length === 0 && <li className="text-slate-500">{t('None booked.')}</li>}
               </ul>
-              <Link href="/" className="text-sm underline">{t('Open today’s queue')}</Link>
+              <Link href="/today" className="text-sm underline">{t('Open today’s queue')}</Link>
             </section>
           </div>
         </div>

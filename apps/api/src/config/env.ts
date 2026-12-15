@@ -40,6 +40,11 @@ export const env = {
   /** Wrong codes for one number within the lock window before the number is locked. */
   get otpFailuresBeforeLock() { return Number(process.env.OTP_FAILURES_BEFORE_LOCK ?? 10); },
   get otpLockMinutes() { return Number(process.env.OTP_LOCK_MINUTES ?? 60); },
+  /** SMS provider for sign-in codes: 'msg91' or 'none'. */
+  get smsProvider() { return (process.env.SMS_PROVIDER ?? 'none').trim().toLowerCase(); },
+  get msg91AuthKey() { return (process.env.MSG91_AUTH_KEY ?? '').trim(); },
+  /** DLT-approved MSG91 OTP template id (the template text must contain ##OTP##). */
+  get msg91OtpTemplateId() { return (process.env.MSG91_OTP_TEMPLATE_ID ?? '').trim(); },
   get otpDevMode() { return process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production'; },
   /** Google Gemini key for the AI features. Free from aistudio.google.com. Empty turns AI off. */
   get geminiApiKey() { return (process.env.GEMINI_API_KEY ?? '').trim(); },

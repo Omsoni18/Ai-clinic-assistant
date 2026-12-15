@@ -75,10 +75,15 @@ export class InboxController {
         name: z.string().optional(),
         text: z.string().max(4000).optional(),
         choice: z.object({ id: z.string(), title: z.string() }).optional(),
-      }).refine((x) => x.text || x.choice, 'Send text or a choice'),
+        /** A recorded voice note, base64. Same checks and transcription as a real WhatsApp voice note. */
+        audio: z.object({ data: z.string().max(1_500_000), mimeType: z.string().max(60) }).optional(),
+      }).refine((x) => x.text || x.choice || x.audio, 'Send text, a choice or a voice note'),
       body,
     );
-    await this.bot.handle({ clinicId: auth.clinicId, waId: input.from, profileName: input.name, text: input.text, choice: input.choice });
+    await this.bot.handle({
+      clinicId: auth.clinicId, waId: input.from, profileName: input.name, text: input.text, choice: input.choice,
+      audio: input.audio ? { mediaId: `sim-${Date.now()}`, mimeType: input.audio.mimeType, data: input.audio.data } : undefined,
+    });
     return this.db.tenant(auth.clinicId, (tx) =>
       tx.conversation.findUniqueOrThrow({
         where: { clinicId_waId: { clinicId: auth.clinicId, waId: input.from } },

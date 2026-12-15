@@ -1,0 +1,82 @@
+# Environment variables
+
+Every setting the API and web app read, what it does, and whether production needs it.
+Values never go in git. Examples live in `apps/api/.env.example` and `apps/web/.env.example`;
+the Render blueprint (`render.yaml`) declares the ones the free deployment uses.
+
+Legend: **Req** = production refuses to work properly without it. **Rec** = recommended. **Opt** = optional.
+
+## API (`apps/api`)
+
+### Core
+
+| Variable | Need | What it does |
+|---|---|---|
+| `DATABASE_URL` | Req | Postgres URL for the app role (`clinic_app`, no owner rights, row-level security applies). |
+| `MIGRATION_DATABASE_URL` | Req | Postgres URL for the owner role, used only by migrations and backups. |
+| `JWT_SECRET` | Req | Signs session tokens. Long random value. |
+| `DATA_ENCRYPTION_KEY` | Req | AES-256-GCM key for files, prescription PDFs, voice notes, gateway secrets and MFA secrets. 64 hex characters (32 bytes). Losing it makes those unreadable. |
+| `PORT` | Opt | API port (default 4000). |
+| `PUBLIC_BASE_URL` | Req | Public web address. Used in WhatsApp links (for example `…/doctors?city=` when the bot refuses medical advice). |
+| `API_PUBLIC_URL` | Req | Public API address (webhooks, QR links). |
+| `WEB_ORIGIN` | Req | Allowed browser origin for CORS. |
+| `TRUST_PROXY` | Rec | Which proxies' `X-Forwarded-For` to believe. Default: local and private networks. |
+| `STORAGE_DIR` | Rec | Where encrypted files are written. Must be a persistent disk. |
+| `NODE_ENV` | Req | `production` on servers. Turns off dev OTP codes and forces secure cookies. |
+| `REDIS_URL` | Opt | Listed in the example; not used by the current code. |
+
+### Sign-in and sessions
+
+| Variable | Need | What it does |
+|---|---|---|
+| `OTP_DEV_MODE` | Opt | `true` shows the code in the API response. Ignored when `NODE_ENV=production`. Never logs codes. |
+| `OTP_PEPPER` | Rec | HMAC key for stored code hashes. Falls back to `JWT_SECRET`. |
+| `SMS_PROVIDER` | **Req** | `msg91` to send sign-in codes by SMS. Anything else: production answers 503 "not set up" instead of pretending a code was sent. |
+| `MSG91_AUTH_KEY` | **Req** with msg91 | MSG91 account auth key. |
+| `MSG91_OTP_TEMPLATE_ID` | **Req** with msg91 | DLT-approved MSG91 OTP template; its text must contain `##OTP##`. |
+| `OTP_RESEND_SECONDS`, `OTP_CODES_PER_15_MIN`, `OTP_IP_REQUESTS_PER_15_MIN`, `OTP_IP_VERIFIES_PER_15_MIN`, `OTP_FAILURES_BEFORE_LOCK`, `OTP_LOCK_MINUTES` | Opt | Code limits and lockouts (defaults 30 s, 5, 30, 60, 10, 60 min). |
+| `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Opt | Session expiry (defaults 240 min idle, 12 h). |
+| `STEP_UP_MINUTES` | Opt | How long a second check counts for refunds, exports and similar (default 10). |
+| `COOKIE_SECURE` | Opt | Force `Secure` cookies on or off outside production. |
+
+### AI and speech
+
+| Variable | Need | What it does |
+|---|---|---|
+| `GEMINI_API_KEY` | Opt | Turns on the WhatsApp AI receptionist, prescription drafting, dictation and voice-note transcription. Empty = AI off; the medical-advice rules still apply because they run before and after the AI. |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Opt | Model names (`none` turns the fallback off). |
+| `STT_PROVIDER` | Opt | `gemini`, `none` or `auto` (Gemini when a key is set). Without it, voice notes get a polite "please type" reply. |
+
+### WhatsApp
+
+| Variable | Need | What it does |
+|---|---|---|
+| `WHATSAPP_MODE` | Req | `simulator` (no real messages) or `cloud`. |
+| `WHATSAPP_ACCESS_TOKEN` | Req in cloud | Meta Cloud API token. Also used to download voice notes. |
+| `WHATSAPP_VERIFY_TOKEN` | Req in cloud | Webhook verification token. |
+| `WHATSAPP_APP_SECRET` | Req in cloud | Webhook signature check. Unsigned webhooks are refused. |
+| `WHATSAPP_GRAPH_VERSION` | Opt | Graph API version. |
+| `REMINDERS_ENABLED` | Opt | `false` stops the reminder scheduler. |
+
+### Payments, plans, backups
+
+| Variable | Need | What it does |
+|---|---|---|
+| `RAZORPAY_API_BASE` | Opt | Override for tests only. Each clinic's Razorpay keys are entered in Settings and stored encrypted. |
+| `TRIAL_DAYS`, `PLATFORM_LEGAL_NAME`, `PLATFORM_GSTIN`, `PLATFORM_ADDRESS` | Rec | Plan trial length and the platform's details on subscription invoices. |
+| `BACKUP_ENCRYPTION_KEY` | Rec | 64 hex characters. Key for backup files (falls back to `DATA_ENCRYPTION_KEY`; keep a copy off the server). |
+| `BACKUP_DIR`, `BACKUP_KEEP` | Opt | Where backups go and how many to keep (default 14). |
+
+## Web (`apps/web`)
+
+| Variable | Need | What it does |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | Opt | API address for the browser. Default `/api` (proxied by the web server). |
+| `API_INTERNAL_URL` | Opt | Where the web server forwards `/api` (default the API on the same machine). |
+| `WEB_TRUST_FORWARDED_FOR` | Opt | `true` only behind a proxy that sets `X-Forwarded-For`. |
+| `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_SUPPORT_PHONE` | Rec | Shown on the public Contact Us page. Empty hides them; nothing is made up. |
+
+## Never commit
+
+`.env` files, API keys, passwords, the encryption keys above, patient data, production
+database URLs and certificates. `.gitignore` already excludes `.env`.

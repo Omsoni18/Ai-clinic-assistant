@@ -1,6 +1,6 @@
-# AI clinic assistant
+# AI Clinic Assistant
 
-WhatsApp-first assistant for small Indian clinics: booking, a token queue, patient records, AI-drafted prescriptions the doctor reviews and signs, and a WhatsApp booking bot. This is milestone 1 of the product spec.
+A public directory where anyone can find verified doctors, clinics, hospitals, companies and finance offices, contact them and book, plus a WhatsApp-first workspace for small Indian clinics and businesses: booking, a token queue, patient records, AI-drafted prescriptions the doctor reviews and signs, and a WhatsApp booking bot. This is milestone 1 of the product spec.
 
 ## What's in milestone 1
 
@@ -13,6 +13,31 @@ WhatsApp-first assistant for small Indian clinics: booking, a token queue, patie
 - **WhatsApp bot.** Patients book, cancel, reschedule, check their queue position and fetch their latest prescription. Emergency and self-harm phrases (English, Hindi, Gujarati) get an immediate safety reply with helpline numbers and are handed to staff. Staff can take over a chat from the inbox. A simulator page lets you try the bot without a WhatsApp account.
 
 Milestone 2: reminders, Razorpay UPI billing, day-end summary, Hindi and Gujarati screens and PDFs.
+
+## Public website and directory
+
+The root address `/` is a public homepage; no sign-in is needed to browse. Staff open their workspace at `/today` after signing in.
+
+- **Find:** `/doctors`, `/hospitals`, `/clinics`, `/companies`, `/finance`, `/nearby`, `/search` with filters (specialty, availability, fee, distance), list and map views, and profiles at `/listing/<id>` and `/doctors/<id>`.
+- **Contact:** Call Now (`tel:`), WhatsApp (opens wa.me with an editable message; nothing is sent automatically), Get Directions (only from the address or map point the clinic gave).
+- **Book:** `/appointment/<id>` picks doctor, branch, date and time; the person confirms their mobile with a code only at the last step and can only book for records on their own number.
+- **Verified only:** owners fill **Settings → Public listing**; a platform admin verifies it at `/admin/listings`. Any later change to the public details hides the listing until it is verified again. Nothing is shown before that: there are no sample providers.
+- **Assistant:** the floating "Ask the assistant" widget finds providers, gives contact details and directions, and helps book. It never recommends medicines, dosages, diagnoses, treatments, home remedies, supplements, tests or medication changes, on the website, WhatsApp text or WhatsApp voice notes. Those requests get: "I cannot recommend medicines, dosages, diagnoses or treatments. I can help you find a qualified doctor, clinic or hospital. Would you like to search for a healthcare professional near your selected location?" Emergencies are told to call 108 or 112 first.
+- **Calendar:** staff have day, week and month views at `/calendar`. Today keeps showing the last queue when the connection drops.
+
+## Documentation
+
+| Topic | File |
+|---|---|
+| Product audit | [docs/COMPLETE_PRODUCT_AUDIT.md](docs/COMPLETE_PRODUCT_AUDIT.md) |
+| What is missing | [docs/MISSING_REQUIREMENTS.md](docs/MISSING_REQUIREMENTS.md) |
+| Next steps | [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) |
+| Security | [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md), [docs/SECURITY-GAP-REPORT.md](docs/SECURITY-GAP-REPORT.md) |
+| Deploying | [docs/PRODUCTION_DEPLOYMENT.md](docs/PRODUCTION_DEPLOYMENT.md), [docs/DEPLOY.md](docs/DEPLOY.md), [docs/RENDER.md](docs/RENDER.md) |
+| Backups | [docs/BACKUP_RECOVERY.md](docs/BACKUP_RECOVERY.md), [docs/BACKUP.md](docs/BACKUP.md) |
+| Settings | [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) |
+| Tests | [docs/TEST_REPORT.md](docs/TEST_REPORT.md) |
+| Changes | [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) |
 
 ## Layout
 
@@ -97,6 +122,7 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `OTP_DEV_MODE` | Shows OTP in the response (never in logs). Ignored when `NODE_ENV=production` |
 | `OTP_PEPPER` | Secret for HMAC of stored sign-in codes (falls back to `JWT_SECRET`; set its own in production) |
 | `OTP_RESEND_SECONDS`, `OTP_CODES_PER_15_MIN`, `OTP_IP_REQUESTS_PER_15_MIN`, `OTP_IP_VERIFIES_PER_15_MIN`, `OTP_FAILURES_BEFORE_LOCK`, `OTP_LOCK_MINUTES` | Sign-in code limits (defaults 30 s, 5, 30, 60, 10, 60 min) |
+| `SMS_PROVIDER`, `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID` | Sign-in codes by SMS through MSG91 (`SMS_PROVIDER=msg91` and a DLT-approved OTP template). Without them production answers "not set up" instead of pretending to send |
 | `COOKIE_SECURE` | Session cookies are `Secure` in production; `true` forces it elsewhere |
 | `STEP_UP_MINUTES` | How long a "confirm it is you" check lasts before sensitive actions ask again (default 10) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Google Gemini key and model (default `gemini-3.8-flash`) |
@@ -209,9 +235,9 @@ What is done, what is missing and what each next cycle covers is tracked in [doc
 
 ## Known gaps
 
-- Speech-to-text provider not chosen yet.
 - The drug list is a small sample; production needs a licensed drug database.
-- PDFs use Latin fonts only; Indic fonts come with milestone 2.
-- OTP is not sent by SMS yet (needs an SMS provider with DLT registration). This blocks signing in on a production server.
+- SMS sign-in needs an MSG91 account with DLT registration and an approved template. Until it is set, nobody can sign in on a production server.
+- Public pages are English only; listings have no logos or photos yet; no teleconsultation.
+- WhatsApp voice-note files are not yet removed when a patient is erased.
 - Files are stored on local disk; production should use object storage in an India region.
 - Prisma logs a harmless pg deprecation warning ("client.query while executing").

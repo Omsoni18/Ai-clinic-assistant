@@ -65,4 +65,24 @@ describe('appointments and queue', () => {
     expect(res.body.source).toBe('WALK_IN');
     expect(res.body.token).toBe(1);
   });
+  it('shows a calendar range with appointments, holidays and only this clinic', async () => {
+    const other = await seedClinic('Other Clinic', '91100');
+    const week = await http(app, token).get(`/appointments/calendar?from=${monday}&to=${addDaysIso(monday, 6)}`).expect(200);
+    expect(week.body.appointments.length).toBeGreaterThan(0);
+    for (const a of week.body.appointments) {
+      expect(a.date >= monday && a.date <= addDaysIso(monday, 6)).toBe(true);
+      expect(Object.keys(a.patient).sort()).toEqual(['id', 'name']);
+      expect(a.doctor.id).toBe(c.doctor.id);
+    }
+    expect(week.body.appointments.some((a: { patient: { id: string } }) => other.patients.some((p) => p.id === a.patient.id))).toBe(false);
+    await http(app, token).get(`/appointments/calendar?from=${monday}&to=${addDaysIso(monday, 60)}`).expect(400);
+    await http(app, token).get(`/appointments/calendar?from=${addDaysIso(monday, 1)}&to=${monday}`).expect(400);
+    await http(app).get(`/appointments/calendar?from=${monday}&to=${monday}`).expect(401);
+  });
 });
+
+function addDaysIso(date: string, days: number) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}

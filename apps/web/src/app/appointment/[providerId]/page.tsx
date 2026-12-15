@@ -1,0 +1,193 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { api, ApiError } from '@/lib/api';
+import { useSession } from '@/lib/session';
+import { dateNice, pub, time12, type ProviderPage } from '@/lib/directory';
+import { Empty, Skeleton } from '@/components/public/Cards';
+import { Icon } from '@/components/public/Icons';
+import { PublicShell } from '@/components/public/PublicShell';
+
+interface Booked { appointmentId: string; token: number; startsAt: string; patientName: string; doctorName: string; clinicName: string; address: string | null; directionsUrl: string | null }
+
+export default function AppointmentPage() {
+  return <PublicShell><Suspense fallback={<div className="mx-auto max-w-3xl px-4 py-10"><Skeleton n={1} /></div>}><Booking /></Suspense></PublicShell>;
+}
+
+/**
+ * Public booking: choose who, when and how without an account, then prove the mobile number with
+ * a one-time code only at the last step. The server books only for patients on that number and
+ * refuses a slot someone else just took.
+ */
+function Booking() {
+  const { providerId } = useParams<{ providerId: string }>();
+  const params = useSearchParams();
+  const { session, refresh } = useSession();
+  const [p, setP] = useState<ProviderPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [doctorId, setDoctorId] = useState(params.get('doctor') ?? '');
+  const [date, setDate] = useState('');
+  const [startsAt, setStartsAt] = useState(params.get('at') ?? '');
+  const [name, setName] = useState('');
+  const [age, setAge] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [code, setCode] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+  const [devCode, setDevCode] = useState<string | null>(null);
+  const [family, setFamily] = useState<{ id: string; name: string }[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<Booked | null>(null);
+
+  useEffect(() => { pub<ProviderPage>(`/directory/providers/${providerId}`).then((x) => {
+    setP(x);
+    const d = params.get('doctor') && x.doctors.some((y) => y.id === params.get('doctor')) ? params.get('doctor')! : x.doctors.find((y) => (x.slots[y.id] ?? []).length)?.id ?? '';
+    setDoctorId(d);
+    const at = params.get('at');
+    const day = (x.slots[d] ?? []).find((s) => s.slots.some((t) => t.startsAt === at)) ?? (x.slots[d] ?? [])[0];
+    if (day) setDate(day.date);
+  }).catch((e) => setError(e.message)); }, [providerId, params]);
+
+  if (error && !p) return <div className="mx-auto max-w-3xl px-4 py-10"><Empty title="Provider not found">This provider is not listed or is waiting for verification.</Empty></div>;
+  if (!p) return <div className="mx-auto max-w-3xl px-4 py-10"><Skeleton n={1} /></div>;
+  const days = p.slots[doctorId] ?? [];
+  const slots = days.find((d) => d.date === date)?.slots ?? [];
+  const doctor = p.doctors.find((d) => d.id === doctorId);
+  const signedIn = !!session;
+
+  const book = async (patientId?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<Booked>('/directory/book', { method: 'POST', json: { clinicId: p.id, doctorId, startsAt, ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}) } });
+      setDone(r);
+    } catch (e) {
+      const body = (e as ApiError).body as { patients?: { id: string; name: string }[] } | undefined;
+      if (body?.patients) setFamily(body.patients);
+      else setError((e as Error).message);
+    } finally { setBusy(false); }
+  };
+  const sendCode = async () => {
+    setBusy(true); setError(null);
+    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { mobile, portal: 'patient' } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  const verifyAndBook = async () => {
+    setBusy(true); setError(null);
+    try {
+      // Signs in with the browser cookie; the patient workspace only lets this person book for themselves.
+      await api('/auth/otp/verify', { method: 'POST', json: { mobile, code, portal: 'patient' } });
+      await refresh();
+      await book();
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+
+  if (done) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
+        <div className="pub-card p-8 text-center" role="status">
+          <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-mint text-teal"><Icon name="check" className="h-7 w-7" /></span>
+          <h1 className="mt-4 text-3xl font-black tracking-tight">Appointment booked</h1>
+          <p className="mt-2 text-slate-600">{done.patientName} with {done.doctorName} at {done.clinicName}</p>
+          <p className="mt-1 text-lg font-bold">{new Intl.DateTimeFormat('en-IN', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(done.startsAt))}</p>
+          <dl className="mx-auto mt-5 grid max-w-sm grid-cols-2 gap-3 text-left text-sm">
+            <div className="rounded-xl bg-mint p-3"><dt className="text-xs text-slate-500">Token</dt><dd className="text-xl font-black">{done.token}</dd></div>
+            <div className="rounded-xl bg-mint p-3"><dt className="text-xs text-slate-500">Reference</dt><dd className="font-mono text-sm font-bold">{done.appointmentId.slice(0, 8).toUpperCase()}</dd></div>
+          </dl>
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            {done.directionsUrl && <a href={done.directionsUrl} target="_blank" rel="noopener noreferrer" className="pub-btn-ghost"><Icon name="directions" /> Directions</a>}
+            <Link href="/me" className="pub-btn-primary">My appointments</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl px-4 pb-10 pt-8 sm:px-6">
+      <Link href={`/listing/${p.id}`} className="text-xs text-slate-500 hover:text-teal">← {p.name}</Link>
+      <h1 className="mt-2 text-4xl font-black tracking-tight">Book an appointment</h1>
+      <p className="mt-1 text-slate-600">{p.name}{p.city ? `, ${p.city}` : ''}</p>
+
+      <ol className="mt-8 space-y-6">
+        <Step n={1} title={p.category === 'clinic' || p.category === 'hospital' ? 'Doctor' : 'Who you will meet'}>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {p.doctors.map((d) => {
+              const open = (p.slots[d.id] ?? []).length > 0;
+              return (
+                <button key={d.id} type="button" disabled={!open} onClick={() => { setDoctorId(d.id); setDate((p.slots[d.id] ?? [])[0]?.date ?? ''); setStartsAt(''); }}
+                  className={`rounded-xl border p-3 text-left text-sm transition ${doctorId === d.id ? 'border-teal bg-mint' : 'border-ink/10 bg-white hover:border-teal/50'} disabled:opacity-50`}>
+                  <div className="font-bold">{d.name}</div><div className="text-xs text-slate-500">{d.specialty}{d.feeRupees ? ` · ₹${d.feeRupees}` : ''}{!open ? ' · no open slots this week' : ''}</div>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-xs text-slate-500">Branch: {[p.address, p.area, p.city].filter(Boolean).join(', ') || p.name}</p>
+        </Step>
+
+        {doctor && (
+          <Step n={2} title="Date and time">
+            {days.length === 0 ? <p className="text-sm text-slate-600">No open slots in the next 7 days.</p> : (
+              <>
+                <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Date">
+                  {days.map((d) => <button key={d.date} type="button" role="radio" aria-checked={date === d.date} onClick={() => { setDate(d.date); setStartsAt(''); }} className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${date === d.date ? 'border-teal bg-teal text-white' : 'border-ink/10 bg-white'}`}>{dateNice(d.date)}</button>)}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="Time">
+                  {slots.map((s) => <button key={s.startsAt} type="button" role="radio" aria-checked={startsAt === s.startsAt} onClick={() => setStartsAt(s.startsAt)} className={`rounded-lg border px-3 py-1.5 text-sm ${startsAt === s.startsAt ? 'border-teal bg-mint font-bold text-teal' : 'border-ink/10 bg-white hover:border-teal/50'}`}>{time12(s.time)}</button>)}
+                </div>
+                <label className="mt-4 block text-sm"><span className="text-xs font-semibold text-slate-500">Consultation type</span>
+                  <select className="pub-input mt-1 !w-auto" defaultValue="in_person"><option value="in_person">In-person visit</option></select>
+                  <span className="ml-2 text-xs text-slate-500">Video consultations are not offered yet.</span>
+                </label>
+              </>
+            )}
+          </Step>
+        )}
+
+        {startsAt && (
+          <Step n={3} title="Your details">
+            {family ? (
+              <div>
+                <p className="text-sm">Several people are registered on your number here. Who is this appointment for?</p>
+                <div className="mt-2 flex flex-wrap gap-2">{family.map((f) => <button key={f.id} className="pub-btn-ghost" disabled={busy} onClick={() => book(f.id)}>{f.name}</button>)}</div>
+                <p className="mt-2 text-xs text-slate-500">Or type a new name below and confirm.</p>
+              </div>
+            ) : null}
+            <div className="mt-2 grid gap-3 sm:grid-cols-[1fr_120px]">
+              <label className="text-sm"><span className="text-xs font-semibold text-slate-500">Patient name {signedIn ? '(leave empty to use your saved record)' : ''}</span><input className="pub-input mt-1" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" /></label>
+              <label className="text-sm"><span className="text-xs font-semibold text-slate-500">Age</span><input className="pub-input mt-1" inputMode="numeric" value={age} onChange={(e) => setAge(e.target.value.replace(/\D/g, '').slice(0, 3))} /></label>
+            </div>
+            {!signedIn && (
+              <div className="mt-4 rounded-xl border border-teal/20 bg-mint/50 p-4">
+                <p className="text-sm">To confirm, we send a one-time code to your mobile. Your number is shared only with {p.name} for this booking.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <label className="flex-1"><span className="sr-only">Mobile number</span><input className="pub-input" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} disabled={codeSent} autoComplete="tel" /></label>
+                  {!codeSent && <button className="pub-btn-primary" disabled={busy || mobile.replace(/\D/g, '').length < 10 || !name.trim()} onClick={sendCode}>Send code</button>}
+                </div>
+                {codeSent && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <label className="flex-1"><span className="sr-only">Code</span><input className="pub-input" inputMode="numeric" autoComplete="one-time-code" placeholder="6-digit code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} /></label>
+                    <button className="pub-btn-primary" disabled={busy || code.length !== 6} onClick={verifyAndBook}>Confirm booking</button>
+                  </div>
+                )}
+                {devCode && <p className="mt-2 text-xs text-slate-500">Demo mode code: {devCode}</p>}
+              </div>
+            )}
+            {signedIn && <button className="pub-btn-primary mt-4" disabled={busy} onClick={() => book()}>{busy ? 'Booking…' : 'Confirm booking'}</button>}
+            {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
+          </Step>
+        )}
+      </ol>
+    </div>
+  );
+}
+
+function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  return (
+    <li className="pub-card p-5">
+      <h2 className="flex items-center gap-2 font-bold"><span className="grid h-6 w-6 place-items-center rounded-full bg-teal text-xs text-white">{n}</span>{title}</h2>
+      <div className="mt-3">{children}</div>
+    </li>
+  );
+}

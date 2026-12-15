@@ -33,6 +33,8 @@ enum AppointmentSource {
   WHATSAPP
   DESK
   WALK_IN
+  /// Booked by the patient on the website (healthcare directory or patient portal)
+  PORTAL
 }
 
 enum PrescriptionStatus {
@@ -164,6 +166,28 @@ model Clinic {
   razorpayKeyId            String?               @map("razorpay_key_id")
   razorpaySecretEnc        String?               @map("razorpay_secret_enc")
   razorpayWebhookSecretEnc String?               @map("razorpay_webhook_secret_enc")
+  /// Public healthcare directory. The owner opts in and fills the listing; it is shown only after
+  /// platform admin verifies it, and any later change to the listing needs verifying again.
+  directoryListed          Boolean               @default(false) @map("directory_listed")
+  /// clinic | hospital | diagnostic_centre | healthcare_company
+  facilityType             String                @default("clinic") @map("facility_type")
+  area                     String?
+  pincode                  String?
+  latitude                 Float?
+  longitude                Float?
+  /// Plain text, e.g. "Mon–Sat 9 AM–1 PM, 5–8 PM"
+  openingHours             String?               @map("opening_hours")
+  website                  String?
+  /// Public profile text and contact details for the directory
+  description              String?
+  services                 String[]              @default([])
+  publicEmail              String?               @map("public_email")
+  directoryVerifiedAt      DateTime?             @map("directory_verified_at")
+  directoryVerifiedBy      String?               @map("directory_verified_by") @db.Uuid
+  /// Fingerprint of the listing (name, address, phone, location, hours...) as verified. When the
+  /// clinic changes any of it, the fingerprint no longer matches and the listing is hidden until
+  /// it is verified again.
+  directoryVerifiedHash    String?               @map("directory_verified_hash")
   createdAt                DateTime              @default(now()) @map("created_at")
   branches                 Branch[]
   subscriptionPayments     SubscriptionPayment[]
@@ -190,6 +214,7 @@ model Clinic {
   waitlistOffers           WaitlistOffer[]
   patientFiles             PatientFile[]
 
+  @@index([directoryListed, city])
   @@map("clinics")
 }
 
@@ -879,6 +904,31 @@ model PackageSitting {
   @@unique([patientPackageId, appointmentId])
   @@index([clinicId])
   @@map("package_sittings")
+}
+
+/**
+ * Every time a patient-facing AI feature refused a request for medical advice, or blocked a reply
+ * that broke the medical policy (src/ai/medical-policy.ts). Holds the rule that matched, never
+ * the user's words. Website assistant rows have no clinic.
+ */
+model AiPolicyEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  clinicId       String?  @map("clinic_id") @db.Uuid
+  /// whatsapp | website | voice
+  channel        String
+  /// request (what the user asked) | reply (what the AI tried to say)
+  direction      String
+  category       String
+  rule           String
+  conversationId String?  @map("conversation_id") @db.Uuid
+  /// Hashed website visitor key (IP + user agent), for counting repeated attempts
+  visitorKey     String?  @map("visitor_key")
+  at             DateTime @default(now())
+
+  @@index([clinicId, at])
+  @@index([conversationId, at])
+  @@index([visitorKey, at])
+  @@map("ai_policy_events")
 }
 
 // ---------- Security ----------

@@ -30,6 +30,9 @@ export interface Session {
 const Ctx = createContext<{ session: Session | null; refresh: () => Promise<Session | null>; signOut: () => void } | null>(null);
 
 const PUBLIC = ['/login', '/verify'];
+/** The public website: homepage, directory, profiles and info pages. Never sent to /login. */
+const PUBLIC_SITE = ['/doctors', '/clinics', '/hospitals', '/companies', '/finance', '/nearby', '/search', '/listing', '/appointment', '/about', '/contact', '/list-your-organization'];
+export const isPublicPath = (path: string) => path === '/' || PUBLIC.some((p) => path.startsWith(p)) || PUBLIC_SITE.some((p) => path === p || path.startsWith(`${p}/`));
 /** Pages that need a signed-in person but no clinic: patients, platform admins, the Security Center. */
 const NO_CLINIC: { prefix: string; workspace: Session['workspace'] | 'ANY' }[] = [
   { prefix: '/me', workspace: 'PATIENT' },
@@ -43,7 +46,7 @@ export function homeFor(s: Pick<Session, 'workspace' | 'role' | 'doctorId'>): st
   if (s.workspace === 'ADMIN') return '/admin';
   if (s.role === 'OWNER' && !s.doctorId) return '/client';
   if (s.role === 'ACCOUNTANT') return '/client';
-  return '/';
+  return '/today';
 }
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
@@ -51,7 +54,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const router = useRouter();
   const path = usePathname();
-  const isPublic = PUBLIC.some((p) => path.startsWith(p));
+  const isPublic = isPublicPath(path);
   const page = NO_CLINIC.find((p) => path.startsWith(p.prefix));
 
   // Who is signed in comes from the server (the cookie cannot be read here).

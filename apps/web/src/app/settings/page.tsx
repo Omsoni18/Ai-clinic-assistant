@@ -23,7 +23,10 @@ export default function SettingsPage() {
     <Shell>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h1 className="h1">{t('Clinic settings')}</h1>
-        <Link href="/settings/plan" className="btn-secondary">{t('Plan and billing')}</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/settings/listing" className="btn-secondary">{t('Public listing')}</Link>
+          <Link href="/settings/plan" className="btn-secondary">{t('Plan and billing')}</Link>
+        </div>
       </div>
       <ErrorNote error={error} />
       <div className="mt-3 grid gap-4 lg:grid-cols-2">
