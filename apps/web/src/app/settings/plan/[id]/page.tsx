@@ -44,7 +44,7 @@ export default function SubscriptionInvoicePage() {
           )}
           <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
             <div>
-              <div className="text-lg font-semibold">{inv.seller.name ?? 'Clinic Assistant'}</div>
+              <div className="text-lg font-semibold">{inv.seller.name ?? 'AI Client Assistance'}</div>
               {inv.seller.address && <div className="text-xs text-slate-600">{inv.seller.address}</div>}
               {inv.seller.gstin && <div className="text-xs text-slate-600">GSTIN {inv.seller.gstin}</div>}
             </div>
@@ -67,7 +67,7 @@ export default function SubscriptionInvoicePage() {
             <tbody>
               <tr className="border-b border-slate-100">
                 <td className="py-2 pr-2">
-                  {t('Clinic Assistant {plan} plan, {cycle}', { plan: t(inv.planName), cycle: t(CYCLE_LABEL[inv.cycle]).toLowerCase() })}
+                  {t('AI Client Assistance {plan} plan, {cycle}', { plan: t(inv.planName), cycle: t(CYCLE_LABEL[inv.cycle]).toLowerCase() })}
                   <div className="text-xs text-slate-500">{dateLabel(inv.periodStart)} – {dateLabel(inv.periodEnd)}</div>
                 </td>
                 <td className="py-2 pl-3">{inv.sacCode}</td>

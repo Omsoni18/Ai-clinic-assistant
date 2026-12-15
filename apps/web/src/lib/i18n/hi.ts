@@ -188,7 +188,6 @@ export const hi: Record<string, string> = {
   'Hand back to AI': 'AI को वापस सौंपें',
   'Reply as clinic staff (the AI pauses for this chat)': 'क्लिनिक स्टाफ़ के रूप में जवाब दें (इस चैट में AI रुक जाएगा)',
   'Send': 'भेजें',
-  'Clinic Assistant': 'क्लिनिक असिस्टेंट',
   'Bookings, prescriptions and WhatsApp in one place': 'बुकिंग, पर्चे और WhatsApp एक ही जगह',
   'Mobile number': 'मोबाइल नंबर',
   'Send OTP': 'OTP भेजें',
@@ -486,7 +485,7 @@ export const hi: Record<string, string> = {
   'Plan and billing': 'प्लान और बिलिंग',
   'Seller details are not set up on the server yet, so this is a payment receipt, not a valid tax invoice.': 'सर्वर पर विक्रेता का विवरण अभी सेट नहीं है, इसलिए यह भुगतान रसीद है, मान्य टैक्स इनवॉइस नहीं।',
   'Receipt': 'रसीद',
-  'Clinic Assistant {plan} plan, {cycle}': 'क्लिनिक असिस्टेंट {plan} प्लान, {cycle}',
+  'AI Client Assistance {plan} plan, {cycle}': 'AI Client Assistance {plan} प्लान, {cycle}',
   'One-time set-up fee': 'एक बार का सेट-अप शुल्क',
   'Paid by {method}': '{method} से भुगतान',
   'Ref.': 'संदर्भ',
@@ -631,4 +630,6 @@ export const hi: Record<string, string> = {
   "Keeps visits and bills without name or number, as tax law requires": "टैक्स क़ानून के अनुसार विज़िट और बिल बिना नाम या नंबर के रखता है",
   "Start a chat": "चैट शुरू करें",
   "Pick a message to try, or type your own below.": "आज़माने के लिए कोई संदेश चुनें, या नीचे अपना संदेश लिखें।",
+  'How patients book on WhatsApp': 'मरीज़ WhatsApp पर ऐसे बुक करते हैं',
+  'The AI receptionist answers patients on your WhatsApp number, books them in and sends their token, reminders and prescriptions.': 'AI रिसेप्शनिस्ट आपके WhatsApp नंबर पर मरीज़ों को जवाब देता है, उनकी बुकिंग करता है और टोकन, रिमाइंडर और प्रिस्क्रिप्शन भेजता है।',
 };
