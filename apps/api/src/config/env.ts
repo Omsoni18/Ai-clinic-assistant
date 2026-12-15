@@ -27,6 +27,19 @@ export const env = {
   },
   get webOrigin() { return process.env.WEB_ORIGIN ?? 'http://localhost:3000'; },
   get storageDir() { return process.env.STORAGE_DIR ?? './storage'; },
+  /** Key for hashing OTPs (HMAC-SHA256). Falls back to JWT_SECRET; set its own value in production. */
+  get otpPepper() { return process.env.OTP_PEPPER || required('JWT_SECRET'); },
+  /** Seconds before another code can be sent to the same number. */
+  get otpResendSeconds() { return Number(process.env.OTP_RESEND_SECONDS ?? 30); },
+  /** Codes one number may be sent in 15 minutes. */
+  get otpCodesPer15Min() { return Number(process.env.OTP_CODES_PER_15_MIN ?? 5); },
+  /** Codes one IP address may request in 15 minutes (all numbers together). */
+  get otpIpRequestsPer15Min() { return Number(process.env.OTP_IP_REQUESTS_PER_15_MIN ?? 30); },
+  /** Code checks one IP address may make in 15 minutes. */
+  get otpIpVerifiesPer15Min() { return Number(process.env.OTP_IP_VERIFIES_PER_15_MIN ?? 60); },
+  /** Wrong codes for one number within the lock window before the number is locked. */
+  get otpFailuresBeforeLock() { return Number(process.env.OTP_FAILURES_BEFORE_LOCK ?? 10); },
+  get otpLockMinutes() { return Number(process.env.OTP_LOCK_MINUTES ?? 60); },
   get otpDevMode() { return process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production'; },
   /** Google Gemini key for the AI features. Free from aistudio.google.com. Empty turns AI off. */
   get geminiApiKey() { return (process.env.GEMINI_API_KEY ?? '').trim(); },

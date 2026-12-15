@@ -5,7 +5,7 @@ import { vi } from 'vitest';
 import { RazorpayClient } from '../src/billing/razorpay.client';
 import { financialYear } from '../src/billing/billing.service';
 import { istDate } from '../src/common/time';
-import { bootApp, FakeGemini, http, login, owner, resetDb, say, seedClinic, toolUse } from './helpers';
+import { bootApp, FakeGemini, http, login, owner, resetDb, say, seedClinic, toolUse, stepUp } from './helpers';
 
 const WEBHOOK_SECRET = 'whsec_test_123456';
 
@@ -63,6 +63,9 @@ describe('billing and payments', () => {
     for (const role of ['owner', 'doctor', 'receptionist', 'nurse', 'accountant'] as const) {
       t[role] = (await login(app, c.users[role].mobile)).token;
     }
+    // Refunds, cancelling bills and gateway keys need a fresh identity check.
+    await stepUp(app, t.owner);
+    await stepUp(app, t.accountant);
   });
   afterAll(async () => {
     await app.close();

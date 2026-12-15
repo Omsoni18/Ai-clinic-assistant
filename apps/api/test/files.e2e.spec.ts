@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { readFile, readdir, writeFile, mkdir } from 'fs/promises';
 import { join } from 'path';
 import { StorageService } from '../src/storage/storage.service';
-import { bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
+import { bootApp, http, login, owner, resetDb, seedClinic, careLink } from './helpers';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('fake-png-body SECRET-XRAY-MARKER')]);
 const PDF = Buffer.from('%PDF-1.4\n% lab report SECRET-REPORT-MARKER\n%%EOF');
@@ -33,6 +33,9 @@ describe('patient files (X-rays and reports)', () => {
       tok[r] = (await login(app, c.users[r].mobile)).token;
     }
     tok.otherDoctor = (await login(app, other.users.doctor.mobile)).token;
+    // The doctor treats both patients (care relationship), so their files are open to them.
+    await careLink(c, c.patients[0].id);
+    await careLink(c, c.patients[1].id, 31);
   });
   afterAll(async () => {
     await app.close();
@@ -78,7 +81,8 @@ describe('patient files (X-rays and reports)', () => {
       await http(app, tok[who]).get(`/patients/${c.patients[0].id}/files`).expect(403);
       await http(app, tok[who]).get(`/files/${r.body.id}`).expect(403);
     }
-    await http(app, tok.owner).get(`/files/${r.body.id}`).expect(200);
+    // An owner who is not a doctor here runs the business, not the care: no clinical files.
+    await http(app, tok.owner).get(`/files/${r.body.id}`).expect(403);
   });
 
   it('keeps clinics apart', async () => {

@@ -8,31 +8,48 @@ export class ApiError extends Error {
   }
 }
 
-export function getToken(): string | null {
-  return typeof window === 'undefined' ? null : localStorage.getItem('token');
+/**
+ * The session lives in an HttpOnly cookie the page cannot read (so an injected script cannot steal
+ * it). Changes carry the CSRF token from the readable cs_csrf cookie. Older versions kept a token
+ * in localStorage; it is removed on load.
+ */
+function csrf(): string | null {
+  if (typeof document === 'undefined') return null;
+  const m = document.cookie.match(/(?:^|;\s*)cs_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+if (typeof window !== 'undefined') localStorage.removeItem('token');
+
+/** Set by the step-up dialog: asks the person to confirm it is them, resolves true when they did. */
+let stepUpHandler: (() => Promise<boolean>) | null = null;
+export function onStepUp(fn: (() => Promise<boolean>) | null) {
+  stepUpHandler = fn;
 }
 
-export function setToken(token: string | null) {
-  if (token) localStorage.setItem('token', token);
-  else localStorage.removeItem('token');
-}
+/** Paths where a 401 is an answer to show, not a reason to leave the page. */
+const NO_REDIRECT = ['/auth/otp', '/auth/me', '/auth/mfa', '/auth/step-up'];
 
-export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}, retried = false): Promise<T> {
   const headers = new Headers(init.headers);
-  const token = getToken();
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const method = (init.method ?? 'GET').toUpperCase();
+  const token = csrf();
+  if (token && !['GET', 'HEAD'].includes(method)) headers.set('X-CSRF-Token', token);
   let body = init.body;
   if (init.json !== undefined) {
     headers.set('Content-Type', 'application/json');
     body = JSON.stringify(init.json);
   }
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers, body });
-  if (res.status === 401 && typeof window !== 'undefined' && !path.startsWith('/auth/otp')) {
-    setToken(null);
-    window.location.href = '/login';
-  }
+  const res = await fetch(`${API_URL}${path}`, { ...init, headers, body, credentials: 'same-origin' });
   const type = res.headers.get('content-type') ?? '';
   const data = type.includes('application/json') ? await res.json() : await res.blob();
+  const code = (data as { code?: string })?.code;
+  if (res.status === 401 && typeof window !== 'undefined' && !NO_REDIRECT.some((p) => path.startsWith(p)) && !location.pathname.startsWith('/login')) {
+    window.location.href = code === 'MFA_REQUIRED' ? '/login?mfa=1' : '/login';
+  }
+  // A sensitive action asks the person to confirm it is them, then tries once more.
+  if (res.status === 403 && code === 'STEP_UP_REQUIRED' && stepUpHandler && !retried) {
+    if (await stepUpHandler()) return api<T>(path, init, true);
+  }
   if (!res.ok) {
     const d = data as { message?: string | string[]; issues?: { path: string; message: string }[] };
     const msg = d?.issues?.length
@@ -42,6 +59,8 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   }
   return data as T;
 }
+
+export const errorCode = (e: unknown) => ((e as ApiError)?.body as { code?: string } | undefined)?.code;
 
 /** Opens an authenticated PDF in a new tab. */
 export async function openPdf(path: string) {

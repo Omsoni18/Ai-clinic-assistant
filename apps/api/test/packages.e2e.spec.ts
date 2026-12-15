@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { split } from '../src/billing/billing.service';
 import { istDate } from '../src/common/time';
-import { bootApp, http, login, nextMonday, owner, resetDb, seedClinic } from './helpers';
+import { bootApp, http, login, nextMonday, owner, resetDb, seedClinic, stepUp } from './helpers';
 
 describe('treatment packages and the GST report', () => {
   let app: INestApplication;
@@ -28,6 +28,7 @@ describe('treatment packages and the GST report', () => {
       t[role] = (await login(app, c.users[role].mobile)).token;
     }
     t.otherOwner = (await login(app, other.users.owner.mobile)).token;
+    await stepUp(app, t.accountant); // cancelling a bill needs a fresh identity check
   });
   afterAll(async () => {
     await app.close();

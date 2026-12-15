@@ -3,7 +3,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { inflateRawSync } from 'zlib';
 import { StorageService } from '../src/storage/storage.service';
-import { bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
+import { bootApp, http, login, owner, resetDb, seedClinic, stepUp } from './helpers';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('xray-bytes')]);
 const PDF = Buffer.from('%PDF-1.4\n% prescription for Amit Joshi\n%%EOF');
@@ -50,6 +50,8 @@ describe('patient data export and erasure (DPDP)', () => {
     c = await seedClinic('Privacy Dental', '97000');
     ({ app } = await bootApp());
     for (const r of ['owner', 'doctor', 'nurse', 'receptionist'] as const) tok[r] = (await login(app, c.users[r].mobile)).token;
+    // Export and erasure need a fresh identity check.
+    await stepUp(app, tok.owner);
 
     const p = c.patients[0];
     pdfKey = `prescriptions/${c.clinic.id}/test-rx.pdf`;

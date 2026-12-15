@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { AdminService } from '../src/admin/admin.service';
 import { PrismaService } from '../src/db/prisma.service';
-import { bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
+import { bootApp, http, login, owner, resetDb, seedClinic, adminLogin } from './helpers';
 
 const asOwner = <T>(fn: (tx: Parameters<Parameters<typeof owner.$transaction>[0]>[0]) => Promise<T>) =>
   owner.$transaction(async (tx) => {
@@ -26,8 +26,7 @@ describe('plans and subscriptions', () => {
     other = await seedClinic('Other Dental', '95100');
     ({ app } = await bootApp());
     for (const r of ['owner', 'receptionist', 'accountant'] as const) tok[r] = (await login(app, c.users[r].mobile)).token;
-    await new AdminService(app.get(PrismaService)).setAdmin('919555511111', true);
-    admin = (await login(app, '9555511111')).token;
+    admin = (await adminLogin(app, '9555511111', 'SUPER')).token;
     process.env.PLATFORM_LEGAL_NAME = 'Clinic Assistant Pvt Ltd';
     process.env.PLATFORM_GSTIN = '24AAAAA0000A1Z5';
     process.env.PLATFORM_ADDRESS = 'Vadodara, Gujarat';

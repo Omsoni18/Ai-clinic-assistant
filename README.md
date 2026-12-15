@@ -94,7 +94,11 @@ Every clinic-owned table has Postgres row-level security, forced even for the ta
 | `WEB_TRUST_FORWARDED_FOR` | Web app only. `true` when a load balancer or reverse proxy in front of the web app sets `X-Forwarded-For`; otherwise the header is dropped so browsers cannot fake their address |
 | `STORAGE_DIR` | Where prescription PDFs are stored |
 | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Sign-out after inactivity (default 240 minutes) and maximum session length (default 12 hours) |
-| `OTP_DEV_MODE` | Shows OTP in the response. Ignored when `NODE_ENV=production` |
+| `OTP_DEV_MODE` | Shows OTP in the response (never in logs). Ignored when `NODE_ENV=production` |
+| `OTP_PEPPER` | Secret for HMAC of stored sign-in codes (falls back to `JWT_SECRET`; set its own in production) |
+| `OTP_RESEND_SECONDS`, `OTP_CODES_PER_15_MIN`, `OTP_IP_REQUESTS_PER_15_MIN`, `OTP_IP_VERIFIES_PER_15_MIN`, `OTP_FAILURES_BEFORE_LOCK`, `OTP_LOCK_MINUTES` | Sign-in code limits (defaults 30 s, 5, 30, 60, 10, 60 min) |
+| `COOKIE_SECURE` | Session cookies are `Secure` in production; `true` forces it elsewhere |
+| `STEP_UP_MINUTES` | How long a "confirm it is you" check lasts before sensitive actions ask again (default 10) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Google Gemini key and model (default `gemini-3.8-flash`) |
 | `GEMINI_FALLBACK_MODEL` | Tried once when the main model is busy or over its free limit (default `gemini-3.5-flash-lite`; `none` turns it off) |
 | `REMINDERS_ENABLED` | Set to `false` to stop the reminder scheduler on this instance (on by default) |
@@ -139,11 +143,23 @@ When a doctor's day is full, the desk (Book page) or the WhatsApp assistant can 
 
 Doctors and nurses can add X-rays, lab reports, photos and signed forms (PDF, JPG, PNG or WebP, up to 10 MB) on the patient page or during a consultation. Every file, and every prescription PDF, is encrypted with AES-256-GCM using `DATA_ENCRYPTION_KEY` before it is written under `STORAGE_DIR`; keep that key safe and backed up separately, because files cannot be read without it. In production the API refuses to store files if the key is missing. Receptionists and accountants cannot see files, and every view is in the audit log.
 
+## Sign-in, portals and security
+
+One sign-in page with four portals: **Clinic / Client**, **Doctor**, **Patient** and **Platform admin**. Picking a portal grants nothing: after the SMS code the server lists the workspaces this account may open, and the session is bound to the one chosen. Sessions live in an `HttpOnly`, `SameSite=Strict` cookie with a CSRF token; API clients can still ask for a bearer token. Codes are stored as HMAC hashes, never logged, and limited per number and per IP.
+
+- **Client workspace** (`/client`): three separate areas. *Software* (plan, usage, staff, integrations, support tickets, time-limited support access) for the owner; *Finance* (clinic billing, collections, refunds, and the platform subscription kept apart) for the owner and accountant; *Health* (doctors and registration checks, branches, today's counts) for owner and care staff. None of them opens patient records.
+- **Clinical records** open only for the doctor treating the patient (appointment or visit) and for nurses (vitals). Any other doctor can ask for 30 minutes of emergency access with a written reason, which the owner sees.
+- **Step-up**: refunds, cancelling bills, payment keys, data export and erase, and support access ask for a fresh code (or the authenticator) first.
+- **Authenticator app** (TOTP) with recovery codes, optional for staff and patients, required for platform admins.
+- **Security Center** (`/security`) for everyone: how this session was verified, devices with sign-out, sign-in history, failed attempts and alerts. Owners also see their clinic's staff sign-ins and emergency access.
+
+See [docs/SECURITY-GAP-REPORT.md](docs/SECURITY-GAP-REPORT.md) for the audit and how each gap is tested.
+
 ## Patients and platform admin
 
-Patients sign in at the same page with their mobile number and tap **My appointments and prescriptions** to see, at every clinic that registered that number, upcoming appointments (they can cancel), signed prescriptions (PDF download) and bills. Family members sharing a number are shown together.
+Patients sign in with the **Patient** portal. Each clinic that has records for their number is listed by name only until they link it: they tick a consent box and, when the clinic has one, confirm the date of birth. Linked clinics then show upcoming appointments (they can cancel), signed prescriptions (PDF download) and bills. Family members sharing a number are shown together.
 
-Platform staff are made admins from the server only: `pnpm --filter @clinic/api platform-admin grant <mobile>` (or `revoke`). The **Platform admin** page lists clinics and can pause or resume one; a paused clinic's staff cannot use the app and no WhatsApp messages go out. Admins never see patient records.
+Patients can unlink a clinic and see who opened their records. Platform staff are made admins from the server only: `pnpm --filter @clinic/api platform-admin grant <mobile> [SUPPORT|BILLING|SECURITY|SUPER]` (or `revoke`, or `mfa-reset`); it prints the authenticator key and recovery codes, and the admin must use the authenticator at every sign-in. Support handles tickets and sees a clinic's setup only while its owner allows it; Billing manages plans; Security sees security events, reviews admin access and signs people out. The **Platform admin** page lists clinics, and Security admins can pause or resume one; a paused clinic's staff cannot use the app and no WhatsApp messages go out. Admins never see patient records.
 
 ## Plans and subscriptions
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { Client } from 'pg';
 import { backupKey, createBackup, prune, restoreBackup, verifyBackup } from '../src/backup/backup';
-import { bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
+import { bootApp, http, login, owner, resetDb, seedClinic, careLink } from './helpers';
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('backup-xray')]);
 
@@ -19,6 +19,7 @@ describe('encrypted backups and restore', () => {
     await resetDb();
     c = await seedClinic('Backup Dental', '98000');
     ({ app } = await bootApp());
+    await careLink(c, c.patients[0].id);
     const doc = (await login(app, c.users.doctor.mobile)).token;
     await http(app, doc).post(`/patients/${c.patients[0].id}/files`).attach('file', PNG, 'x.png').field('kind', 'XRAY').field('title', 'Backup X-ray').expect(201);
     out = await mkdtemp(join(tmpdir(), 'clinic-backups-test-'));

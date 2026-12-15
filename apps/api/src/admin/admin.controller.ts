@@ -1,12 +1,19 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import { PlatformAdmin, type UserOnlyContext } from '../common/auth';
-import { dateSchema, parse } from '../common/validate';
+import { dateSchema, mobileSchema, parse } from '../common/validate';
 import { PLAN_CODES } from '../plans/plans';
+import { PlatformRole } from '../../generated/prisma/enums';
 import { AdminService } from './admin.service';
 
 type Req_ = { auth: UserOnlyContext };
+const actor = (req: Req_) => ({ userId: req.auth.userId, ip: req.auth.ip });
+const { SUPPORT, BILLING, SECURITY } = PlatformRole;
 
+/**
+ * Platform admin. Every call needs the admin workspace, a passed authenticator check, and a
+ * role that covers it (SUPER covers all). Nothing here returns patient records.
+ */
 @Controller('admin')
 @PlatformAdmin()
 export class AdminController {
@@ -17,43 +24,85 @@ export class AdminController {
     return this.svc.clinics(q?.trim() || undefined);
   }
 
-  @Post('clinics/:id/suspend') @HttpCode(200)
+  @PlatformAdmin(SECURITY) @Post('clinics/:id/suspend') @HttpCode(200)
   suspend(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { reason } = parse(z.object({ reason: z.string().trim().min(3, 'Give a reason').max(300) }), body);
-    return this.svc.suspend({ userId: req.auth.userId, ip: req.auth.ip }, id, reason);
+    return this.svc.suspend(actor(req), id, reason);
   }
 
-  @Post('clinics/:id/reactivate') @HttpCode(200)
+  @PlatformAdmin(SECURITY) @Post('clinics/:id/reactivate') @HttpCode(200)
   reactivate(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string) {
-    return this.svc.reactivate({ userId: req.auth.userId, ip: req.auth.ip }, id);
+    return this.svc.reactivate(actor(req), id);
   }
 
-  @Get('clinics/:id/subscription')
+  @PlatformAdmin(BILLING) @Get('clinics/:id/subscription')
   subscription(@Param('id', ParseUUIDPipe) id: string) {
     return this.svc.subscription(id);
   }
 
-  @Post('clinics/:id/plan') @HttpCode(200)
+  @PlatformAdmin(BILLING) @Post('clinics/:id/plan') @HttpCode(200)
   setPlan(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const input = parse(z.object({
       plan: z.enum(PLAN_CODES as [string, ...string[]]).optional(),
       cycle: z.enum(['MONTHLY', 'YEARLY']).optional(),
       trialEndsOn: dateSchema.nullable().optional(),
     }), body);
-    return this.svc.setPlan({ userId: req.auth.userId, ip: req.auth.ip }, id, input as never);
+    return this.svc.setPlan(actor(req), id, input as never);
   }
 
-  @Post('clinics/:id/payments')
+  @PlatformAdmin(BILLING) @Post('clinics/:id/payments')
   recordPayment(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const input = parse(z.object({
       method: z.enum(['upi', 'bank_transfer', 'card', 'cash', 'cheque']),
       reference: z.string().trim().max(100).optional(),
     }), body);
-    return this.svc.recordPayment({ userId: req.auth.userId, ip: req.auth.ip }, id, input);
+    return this.svc.recordPayment(actor(req), id, input);
   }
 
-  @Get('log')
+  @PlatformAdmin(SECURITY) @Get('log')
   log() {
     return this.svc.log();
+  }
+
+  // ----- Security -----
+
+  @PlatformAdmin(SECURITY) @Get('security/events')
+  events(@Query() q: unknown) {
+    const f = parse(z.object({
+      severity: z.enum(['info', 'warn', 'critical']).optional(),
+      type: z.string().regex(/^[a-z_]{2,40}$/).optional(),
+      limit: z.coerce.number().int().min(1).max(500).optional(),
+    }), q);
+    return this.svc.securityEvents(f);
+  }
+
+  @PlatformAdmin(SECURITY) @Get('security/access-review')
+  accessReview() {
+    return this.svc.accessReview();
+  }
+
+  @PlatformAdmin(SECURITY) @Post('security/revoke-sessions') @HttpCode(200)
+  revokeSessions(@Req() req: Req_, @Body() body: unknown) {
+    const { mobile, reason } = parse(z.object({ mobile: mobileSchema, reason: z.string().trim().min(3).max(300) }), body);
+    return this.svc.revokeUserSessions(actor(req), mobile, reason);
+  }
+
+  // ----- Support -----
+
+  @PlatformAdmin(SUPPORT) @Get('tickets')
+  tickets(@Query('status') status?: string) {
+    const s = parse(z.enum(['OPEN', 'ANSWERED', 'CLOSED']).optional(), status || undefined);
+    return this.svc.tickets(s);
+  }
+
+  @PlatformAdmin(SUPPORT) @Post('tickets/:id/reply') @HttpCode(200)
+  reply(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = parse(z.object({ reply: z.string().trim().min(2).max(4000), close: z.boolean().optional() }), body);
+    return this.svc.replyTicket(actor(req), id, input);
+  }
+
+  @PlatformAdmin(SUPPORT) @Get('clinics/:id/support-view')
+  supportView(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.supportView(actor(req), id);
   }
 }
