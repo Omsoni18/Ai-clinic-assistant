@@ -933,4 +933,5 @@ export const gu: Record<string, string> = {
   'I saved them, open admin': 'સાચવી લીધા, એડમિન ખોલો',
   'Back to sign-in': 'સાઇન-ઇન પર પાછા',
   'Sign in with the admin passcode instead': 'તેના બદલે એડમિન પાસકોડથી સાઇન ઇન કરો',
+  'Platform owner only: admin passcode and authenticator app': 'ફક્ત પ્લેટફોર્મ માલિક: એડમિન પાસકોડ અને ઑથેન્ટિકેટર ઍપ',
 };

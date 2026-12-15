@@ -98,7 +98,7 @@ export function deviceHashFor(req: Request, res: Response): string {
   return hashDevice(raw);
 }
 
-export interface StartOptions { workspace?: Workspace | null; mfaAt?: Date | null }
+export interface StartOptions { workspace?: Workspace | null; mfaAt?: Date | null; via?: 'otp' | 'admin_passcode' }
 
 /**
  * Starts a session (one signed-in device) and returns its token. The token only names the
@@ -113,6 +113,7 @@ export async function startSession(
       clinicId,
       workspace: opts.workspace ?? (clinicId ? Workspace.CLINIC : null),
       mfaAt: opts.mfaAt ?? null,
+      via: opts.via ?? null,
       ip: meta.ip?.slice(0, 64),
       userAgent: meta.userAgent?.slice(0, 300),
       deviceHash: meta.deviceHash ?? null,
@@ -204,7 +205,7 @@ export class AuthGuard implements CanActivate {
         : null;
       const user = await tx.user.findUnique({
         where: { id: session.userId },
-        select: { platformAdmin: true, platformRole: true, mfaEnabledAt: true },
+        select: { platformAdmin: true, platformRole: true, mfaEnabledAt: true, mobile: true },
       });
       return { session, membership: membership?.active ? membership : null, user };
     });
@@ -222,6 +223,10 @@ export class AuthGuard implements CanActivate {
     if (wantRoles) {
       if (!platformRole) throw new ForbiddenException('Platform admins only');
       if (workspace !== Workspace.ADMIN) throw new ForbiddenException({ message: 'Open the platform admin workspace first', code: 'WORKSPACE' });
+      // Admin is reachable only through the admin passcode, for the number it is set for.
+      if (session.via !== 'admin_passcode' || !env.adminPasscodeHash || user.mobile !== env.adminPasscodeMobile) {
+        throw new ForbiddenException({ message: 'Platform admin is opened with the admin passcode only.', code: 'ADMIN_PASSCODE_ONLY' });
+      }
       if (!user.mfaEnabledAt) throw new ForbiddenException({ message: 'Platform admins must set up an authenticator app first', code: 'MFA_ENROLMENT_REQUIRED' });
       if (!session.mfaAt) throw unauthorized('Enter the code from your authenticator app', 'MFA_REQUIRED');
       if (wantRoles.length && platformRole !== PlatformRole.SUPER && !wantRoles.includes(platformRole)) {

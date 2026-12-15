@@ -166,7 +166,18 @@ export async function totpCode(secret: string) {
   }
 }
 
-/** Makes a platform admin with an authenticator, signs in to the admin workspace and passes MFA. */
+/**
+ * Makes a platform admin with an authenticator and signs in the only way admin opens: the admin
+ * passcode (set for this number for the test), then the authenticator code.
+ */
+export const TEST_ADMIN_PASSCODE = 'test admin passcode';
+let testPasscodeHash: string | null = null;
+export async function useAdminPasscodeFor(mobile: string) {
+  const { hashPasscode } = await import('../src/auth/admin-passcode');
+  testPasscodeHash ??= hashPasscode(TEST_ADMIN_PASSCODE);
+  process.env.ADMIN_PASSCODE_HASH = testPasscodeHash;
+  process.env.ADMIN_PASSCODE_MOBILE = mobile;
+}
 export async function adminLogin(app: INestApplication, mobile: string, role: 'SUPER' | 'SECURITY' | 'BILLING' | 'SUPPORT' = 'SUPER', existingSecret?: string) {
   const { AdminService } = await import('../src/admin/admin.service');
   const { PrismaService } = await import('../src/db/prisma.service');
@@ -175,7 +186,9 @@ export async function adminLogin(app: INestApplication, mobile: string, role: 'S
     const { enrolment } = await new AdminService(app.get(PrismaService)).setAdmin(`91${mobile}`, true, role as never);
     secret = enrolment?.secret ?? (await new AdminService(app.get(PrismaService)).resetMfa(`91${mobile}`)).secret;
   }
-  const { token, body } = await loginTo(app, mobile, 'ADMIN');
+  await useAdminPasscodeFor(mobile);
+  const r = await request(app.getHttpServer()).post('/auth/admin/passcode').send({ mobile, passcode: TEST_ADMIN_PASSCODE, tokenMode: 'bearer' }).expect(200);
+  const token = r.body.token as string;
   await request(app.getHttpServer()).post('/auth/mfa/verify').set('Authorization', `Bearer ${token}`).send({ code: await totpCode(secret) }).expect(200);
-  return { token, body, secret };
+  return { token, body: r.body, secret };
 }

@@ -933,4 +933,5 @@ export const hi: Record<string, string> = {
   'I saved them, open admin': 'सहेज लिया, एडमिन खोलें',
   'Back to sign-in': 'साइन-इन पर वापस',
   'Sign in with the admin passcode instead': 'इसके बजाय एडमिन पासकोड से साइन इन करें',
+  'Platform owner only: admin passcode and authenticator app': 'केवल प्लेटफ़ॉर्म मालिक: एडमिन पासकोड और ऑथेंटिकेटर ऐप',
 };
