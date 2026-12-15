@@ -162,18 +162,29 @@ export class AuthService {
     return out;
   }
 
-  /** Which workspace to open straight after sign-in, if the choice is obvious. */
-  private autoPick(options: WorkspaceOption[], intent?: PortalIntent): WorkspaceOption | null {
+  /**
+   * Which workspace to open straight after sign-in, if the choice is clear: the only one this
+   * account has, the only one matching the page that asked for sign-in, or the one the person
+   * chose to always open. Only ever one of the workspaces just read from the database; with
+   * several and no such choice, the person picks.
+   */
+  private autoPick(options: WorkspaceOption[], intent?: PortalIntent, preferred?: string | null): WorkspaceOption | null {
     const usable = options.filter((o) => !(o.kind === 'CLINIC' && o.suspended));
+    const saved = preferred ? usable.find((o) => workspaceKey(o) === preferred) ?? null : null;
     const matches = intent
       ? usable.filter((o) =>
           intent === 'patient' ? o.kind === 'PATIENT'
             : intent === 'admin' ? o.kind === 'ADMIN'
               : intent === 'doctor' ? o.kind === 'CLINIC' && (o.isDoctor || o.role === Role.DOCTOR)
                 : o.kind === 'CLINIC')
-      : usable;
-    if (matches.length === 1 && (intent || options.length === 1)) return matches[0];
-    return null;
+      : [];
+    if (matches.length === 1) return matches[0];
+    // Several fit the page that asked: the saved choice if it is one of them, else the person picks.
+    if (matches.length > 1) return saved && matches.includes(saved) ? saved : null;
+    // A hint this account cannot use opens nothing: the person sees their real workspaces and picks.
+    if (intent) return null;
+    if (saved) return saved;
+    return options.length === 1 && usable.length === 1 ? usable[0] : null;
   }
 
   async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}, intent?: PortalIntent) {
@@ -182,7 +193,7 @@ export class AuthService {
     const result = await this.db.system(async (tx) => {
       const user = await tx.user.upsert({ where: { mobile }, create: { mobile }, update: {} });
       const workspaces = await this.workspacesFor(tx, user.id);
-      const pick = this.autoPick(workspaces, intent);
+      const pick = this.autoPick(workspaces, intent, user.preferredWorkspace);
       const clinicId = pick?.kind === 'CLINIC' ? pick.clinicId : null;
       const { token, sessionId } = await startSession(tx, user.id, clinicId, meta, { workspace: pick ? (pick.kind as Workspace) : null, via: 'otp' });
       const assessment = await this.assessLogin(tx, user.id, meta);
@@ -293,16 +304,17 @@ export class AuthService {
    * workspace. The choice is checked against what the database allows, never trusted.
    */
   async selectWorkspace(
-    userId: string, sessionId: string, input: { kind: Workspace; clinicId?: string }, meta: SessionMeta = {},
+    userId: string, sessionId: string, input: { kind: Workspace; clinicId?: string; remember?: boolean }, meta: SessionMeta = {},
   ) {
-    return this.db.system(async (tx) => {
+    const out = await this.db.system(async (tx) => {
       const options = await this.workspacesFor(tx, userId);
       const opt = options.find((o) => o.kind === input.kind && (o.kind !== 'CLINIC' || o.clinicId === input.clinicId));
-      if (!opt) {
-        await this.events.record({ type: 'workspace_denied', severity: 'warn', userId, clinicId: input.clinicId ?? null, ip: meta.ip, userAgent: meta.userAgent, meta: { kind: input.kind } }, tx);
-        throw new ForbiddenException(input.kind === 'CLINIC' ? 'You are not a member of this clinic' : 'You do not have access to this portal');
-      }
+      if (!opt) return null;
       if (opt.kind === 'CLINIC' && opt.suspended) throw new ForbiddenException("This clinic's account is paused. Please contact support.");
+      // "Always open this one": saved only for a workspace just checked above; false forgets it.
+      if (input.remember !== undefined) {
+        await tx.user.update({ where: { id: userId }, data: { preferredWorkspace: input.remember ? workspaceKey(opt) : null } });
+      }
       const old = await tx.session.findUniqueOrThrow({ where: { id: sessionId } });
       await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'switched' } });
       const clinicId = opt.kind === 'CLINIC' ? opt.clinicId : null;
@@ -311,6 +323,12 @@ export class AuthService {
       await this.events.record({ type: 'workspace_opened', userId, clinicId, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash ?? old.deviceHash, meta: { kind: opt.kind } }, tx);
       return { ...started, workspace: opt.kind, clinicId, role: opt.kind === 'CLINIC' ? opt.role : null };
     });
+    if (!out) {
+      // Recorded on its own: inside the refused transaction it would be rolled back with it.
+      await this.events.record({ type: 'workspace_denied', severity: 'warn', userId, clinicId: input.clinicId ?? null, ip: meta.ip, userAgent: meta.userAgent, meta: { kind: input.kind } });
+      throw new ForbiddenException(input.kind === 'CLINIC' ? 'You are not a member of this clinic' : 'You do not have access to this portal');
+    }
+    return out;
   }
 
   /** Moves this device to another clinic (kept for the existing clinic switcher). */
@@ -318,9 +336,17 @@ export class AuthService {
     return this.selectWorkspace(userId, sessionId, { kind: Workspace.CLINIC, clinicId }, meta);
   }
 
+  /** True while a session can still be used (not revoked, not past its end). */
+  async isLive(sessionId: string) {
+    const s = await this.db.system((tx) => tx.session.findUnique({ where: { id: sessionId }, select: { revokedAt: true, expiresAt: true } }));
+    return !!s && !s.revokedAt && s.expiresAt.getTime() > Date.now();
+  }
+
+  /** Ends this device's session for good. Safe to call again, or for a session that already ended. */
   async logout(userId: string, sessionId: string, meta: SessionMeta = {}) {
-    await this.db.system((tx) => tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'signed_out' } }));
-    await this.events.record({ type: 'logout', userId, ip: meta.ip, userAgent: meta.userAgent });
+    const { count } = await this.db.system((tx) =>
+      tx.session.updateMany({ where: { id: sessionId, userId, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'signed_out' } }));
+    if (count) await this.events.record({ type: 'logout', userId, ip: meta.ip, userAgent: meta.userAgent });
     return { ok: true };
   }
 
@@ -500,6 +526,8 @@ export class AuthService {
         platformAdmin: !!prole,
         platformRole: prole,
         mfa: { enabled: !!user.mfaEnabledAt, verified: !!session.mfaAt, required: !!user.mfaEnabledAt && !session.mfaAt },
+        // Shown only if it is still one of this person's workspaces.
+        preferredWorkspace: workspaces.some((w) => workspaceKey(w) === user.preferredWorkspace) ? user.preferredWorkspace : null,
         // Owners see a warning when the trial or paid period is ending or over.
         subscription: clinic ? { plan: planOf(clinic.plan).name, ...subscriptionStatus(clinic) } : null,
         doctorId: doctor?.id ?? null,
@@ -517,4 +545,9 @@ function netPrefix(ip?: string): string | null {
   if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) return v4.split('.').slice(0, 3).join('.') + '.';
   const parts = ip.split(':');
   return parts.length >= 4 ? parts.slice(0, 4).join(':') : ip;
+}
+
+/** Stable name of a workspace, for the saved "always open this one" choice. */
+export function workspaceKey(o: WorkspaceOption): string {
+  return o.kind === 'CLINIC' ? `CLINIC:${o.clinicId}` : o.kind;
 }

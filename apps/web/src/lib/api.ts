@@ -1,3 +1,5 @@
+import { loginUrl } from './routes';
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 export type Role = 'OWNER' | 'DOCTOR' | 'RECEPTIONIST' | 'NURSE' | 'ACCOUNTANT';
@@ -44,7 +46,9 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   const data = type.includes('application/json') ? await res.json() : await res.blob();
   const code = (data as { code?: string })?.code;
   if (res.status === 401 && typeof window !== 'undefined' && !NO_REDIRECT.some((p) => path.startsWith(p)) && !location.pathname.startsWith('/login')) {
-    window.location.href = code === 'MFA_REQUIRED' ? '/login?mfa=1' : `/login?next=${encodeURIComponent(location.pathname)}`;
+    // The session ended (expired, signed out in another tab or revoked): sign in again and come back.
+    const here = `${location.pathname}${location.search}`;
+    window.location.href = loginUrl(here, code === 'MFA_REQUIRED' ? { mfa: '1' } : { expired: '1' });
   }
   // A sensitive action asks the person to confirm it is them, then tries once more.
   if (res.status === 403 && code === 'STEP_UP_REQUIRED' && stepUpHandler && !retried) {

@@ -162,6 +162,32 @@ export function refuseInPatientPortal(auth: { workspace?: Workspace | null }) {
 /** Usable before the authenticator check is passed (reading who you are, signing out, passing MFA). */
 export const AllowPendingMfa = () => SetMetadata(PENDING_MFA_KEY, true);
 
+/** The session token a request carries: an API bearer token, else the browser's session cookie. */
+export function requestToken(req: Request): { token?: string; viaCookie: boolean } {
+  const header = req.headers.authorization ?? '';
+  const bearer = header.startsWith('Bearer ') ? header.slice(7) : undefined;
+  const cookie = bearer ? undefined : readCookie(req, SESSION_COOKIE);
+  return { token: bearer ?? cookie, viaCookie: !!cookie };
+}
+
+/** Reads a token's user and session if our server signed it (expired or not). Null otherwise. */
+export function peekToken(token: string | undefined): TokenPayload | null {
+  if (!token) return null;
+  try {
+    const p = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'], ignoreExpiration: true }) as TokenPayload;
+    return p.sub && p.sid ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when a change made with the session cookie carries the CSRF token only our pages can read. */
+export function csrfOk(req: Request, sessionId: string): boolean {
+  const sent = String(req.headers[CSRF_HEADER] ?? '');
+  const expected = csrfFor(sessionId);
+  return sent.length === expected.length && timingSafeEqual(Buffer.from(sent), Buffer.from(expected));
+}
+
 const unauthorized = (message: string, code = 'UNAUTHENTICATED') => new UnauthorizedException({ message, code });
 
 @Injectable()
@@ -173,10 +199,7 @@ export class AuthGuard implements CanActivate {
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) return true;
 
     const req = ctx.switchToHttp().getRequest<Request & { auth?: unknown }>();
-    const header = req.headers.authorization ?? '';
-    const bearer = header.startsWith('Bearer ') ? header.slice(7) : undefined;
-    const cookie = bearer ? undefined : readCookie(req, SESSION_COOKIE);
-    const token = bearer ?? cookie;
+    const { token, viaCookie: cookie } = requestToken(req);
     if (!token) throw unauthorized('Sign in first');
 
     let payload: TokenPayload;
@@ -190,9 +213,7 @@ export class AuthGuard implements CanActivate {
     // A cookie is sent by the browser automatically, so a change made with it must also carry
     // the CSRF token that only our own pages can read.
     if (cookie && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      const sent = String(req.headers[CSRF_HEADER] ?? '');
-      const expected = csrfFor(payload.sid);
-      if (sent.length !== expected.length || !timingSafeEqual(Buffer.from(sent), Buffer.from(expected))) {
+      if (!csrfOk(req, payload.sid)) {
         throw new ForbiddenException({ message: 'Security check failed. Reload the page and try again.', code: 'CSRF' });
       }
     }

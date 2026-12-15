@@ -92,6 +92,9 @@ model User {
   /// Secret waiting for the first correct code during enrolment.
   mfaPendingEnc String?      @map("mfa_pending_enc")
   mfaEnabledAt  DateTime?    @map("mfa_enabled_at")
+  /// Workspace this person chose to open straight after signing in ("PATIENT" or "CLINIC:<clinic id>").
+  /// Only a preference: it is used only while it is still one of their workspaces.
+  preferredWorkspace String? @map("preferred_workspace")
   createdAt     DateTime     @default(now()) @map("created_at")
   memberships   Membership[]
   doctor        Doctor[]

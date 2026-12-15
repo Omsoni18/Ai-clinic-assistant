@@ -1,5 +1,18 @@
 # Release notes
 
+## Sign-out, sign-in and private pages (17 December 2026)
+
+- **Logout always goes to the public homepage** (`/`) for every kind of user, with the note "You have successfully logged out." It never returns to a dashboard and never opens the login page by itself.
+- **What logout does.** The session is revoked on the server (its token can never be used again), the session and CSRF cookies are cleared, the browser is told to drop cached API answers (`Clear-Site-Data: "cache"`), browser storage is cleared except the chosen language, the page reloads so no signed-in state survives, and other open tabs of the site sign out too. Logout also works for a session that already expired.
+- **`/login` always shows the login form** to a signed-out visitor. Nothing stored in the browser (an old role, a last workspace) sends anyone anywhere. `/register` opens sign-up; `/services` opens the provider search.
+- **Private pages need a session before anything is drawn.** The web server sends a visitor with no session straight to `/login?next=<page>`; the page then waits for the server to confirm the session and workspace. The return address is checked so it can only be a page on this site (no open redirects).
+- **After sign-in only the server decides.** Workspaces and roles come from the database. One workspace opens directly; with several the person picks, and can tick "Always open the one I choose" (stored on the account and used only while it is still one of theirs). A page that the opened workspace may not see shows "No access to that page" with a button to the person's own workspace, instead of quietly going elsewhere.
+- **Back after logout shows nothing private.** API answers and private pages are sent with `Cache-Control: no-store`, a page restored from the browser's back/forward cache re-checks the session, and Back to a private page asks to log in.
+- **Expired sessions** go to `/login` with "Your session has ended. Please log in again." and return to the page afterwards.
+- **Fixed:** refused workspace attempts are now really recorded as `workspace_denied` security events (they were rolled back with the refusal).
+- **Database.** `users.preferred_workspace` (nullable text).
+- **Tests.** `apps/api/test/auth-navigation.e2e.spec.ts` (17 tests) and the browser run `apps/web/scripts/auth-navigation-check.mjs` (18 checks).
+
 ## Provider-owned contact information (16 December 2026)
 
 Every organisation, branch and doctor now registers, verifies and manages its own contact numbers. The platform never supplies a number for a provider, and there is no platform-wide fallback.

@@ -1152,4 +1152,10 @@ export const gu: Record<string, string> = {
   'used or replaced': 'વપરાયેલ અથવા બદલાયેલ',
   '{n} open': '{n} ખુલ્લા',
   '{n} tries': '{n} પ્રયાસ',
+  'No access to that page': 'તે પેજની ઍક્સેસ નથી',
+  'Your session has ended. Please log in again.': 'તમારું સત્ર સમાપ્ત થયું છે. કૃપા કરીને ફરીથી લૉગ ઇન કરો.',
+  'Your account cannot open the page you asked for. Go to your own workspace, or choose another one you have access to.': 'તમારું ખાતું આ પેજ ખોલી શકતું નથી. તમારા પોતાના કાર્યક્ષેત્ર પર જાઓ, અથવા જેની ઍક્સેસ છે તેવું બીજું પસંદ કરો.',
+  'Go to my workspace': 'મારા કાર્યક્ષેત્ર પર જાઓ',
+  'Choose another workspace': 'બીજું કાર્યક્ષેત્ર પસંદ કરો',
+  'Always open the one I choose when I log in': 'લૉગ ઇન કરું ત્યારે હંમેશા મારી પસંદગી ખોલો',
 };

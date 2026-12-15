@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api, errorCode } from '@/lib/api';
-import { homeFor, isPublicPath, type Session, useSession, type WorkspaceOption } from '@/lib/session';
-import { safeNext } from '@/lib/portal';
+import { announceSignIn, homeFor, type Session, useSession, type WorkspaceOption } from '@/lib/session';
+import { pageAllows, safeNext, workspacesFor } from '@/lib/routes';
 import { ErrorNote, ROLE_LABEL } from '@/components/Shell';
 import { LangSwitch, useLang, useT } from '@/lib/i18n';
 import { Logo } from '@/components/InkHelix';
@@ -14,12 +14,17 @@ import { BusinessTypeSelect } from '@/components/BusinessTypeSelect';
 import { CodeInput } from '@/components/CodeInput';
 import { LockIcon } from '@/components/StepUp';
 
-type Step = 'mobile' | 'code' | 'mfa' | 'pick' | 'create';
+type Step = 'mobile' | 'code' | 'mfa' | 'pick' | 'create' | 'denied';
 
 /**
  * Sign in: mobile number, one-time code, the authenticator code when the account has one, and the
  * workspace when the account has several. Asked for only when a private page or action needs it;
  * `next` brings the person back there. Plain and quiet on purpose: no promotion here.
+ *
+ * Opening /login while signed out always shows this form: nothing stored in the browser (an old
+ * role, a last workspace) decides anything. Where a person goes afterwards comes only from the
+ * session the server returns: their workspaces, roles and the page they asked for, if one of
+ * their workspaces may open it. Otherwise they are told so and offered their own workspace.
  */
 function Login() {
   const router = useRouter();
@@ -29,6 +34,9 @@ function Login() {
   const register = params.get('register') === '1';
   const business = params.get('as') === 'business';
   const next = safeNext(params.get('next'));
+  const expired = params.get('expired') === '1';
+  const [remember, setRemember] = useState(false);
+  const [denied, setDenied] = useState<{ home: string } | null>(null);
   const [step, setStep] = useState<Step>('mobile');
   const [mobile, setMobile] = useState('');
   const [code, setCode] = useState('');
@@ -45,25 +53,32 @@ function Login() {
   const { setKind } = useLang();
   useEffect(() => { setKind(step === 'create' ? form.specialty : null); }, [step, form.specialty, setKind]);
 
-  /** Where to go once a workspace is open: back to the page that asked, when it fits this workspace. */
-  const destination = useCallback((s: Pick<Session, 'workspace' | 'role' | 'doctorId'>) => {
-    if (next) {
-      const portalPage = next.startsWith('/me');
-      const staffOnly = !portalPage && !isPublicPath(next) && !next.startsWith('/admin');
-      if (isPublicPath(next) || (portalPage && s.workspace === 'PATIENT') || (staffOnly && s.workspace === 'CLINIC')) return next;
-    }
-    return homeFor(s);
+  /**
+   * Once a workspace is open: back to the page that asked when this workspace may open it, else
+   * the workspace's own home. Null means the page asked for is not allowed: say so instead.
+   */
+  const destination = useCallback((s: Pick<Session, 'workspace' | 'role' | 'doctorId'>): string | null => {
+    if (next && !pageAllows(next.split(/[?#]/)[0], s.workspace)) return null;
+    return next ?? homeFor(s);
   }, [next]);
 
-  // Coming back signed in: finish MFA, or pick another workspace.
+  const go = useCallback((s: Session) => {
+    const to = destination(s);
+    if (to) { router.replace(to); return; }
+    setWorkspaces(s.workspaces);
+    setDenied({ home: homeFor(s) });
+    setStep('denied');
+  }, [destination, router]);
+
+  // Coming back signed in: finish MFA, pick another workspace, or carry on.
   useEffect(() => {
     if (!session) return;
     if (session.mfa.required) { setStep('mfa'); return; }
     if (params.get('switch') || !(session.clinicId || session.workspace)) {
       setWorkspaces(session.workspaces);
       setStep(business && !session.workspaces.some((w) => w.kind === 'CLINIC') ? 'create' : 'pick');
-    } else router.replace(destination(session));
-  }, [params, session, router, business, destination]);
+    } else go(session);
+  }, [params, session, business, go]);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -79,11 +94,18 @@ function Login() {
 
   const land = useCallback(async () => {
     const s = await refresh();
-    if (s) router.replace(destination(s));
-  }, [refresh, router, destination]);
+    if (!s) return;
+    announceSignIn();
+    go(s);
+  }, [refresh, go]);
 
-  // A hint for which workspace to open when the account has several; it grants nothing.
-  const portal = business ? 'client' : next?.startsWith('/me') || next?.startsWith('/appointment') ? 'patient' : undefined;
+  // Which workspace the page asked for suggests which to open when the account has several. It
+  // grants nothing: the server only opens one this account really has.
+  const nextPath = next?.split(/[?#]/)[0] ?? null;
+  const wants = nextPath ? workspacesFor(nextPath) : null;
+  const portal = business ? 'client'
+    : nextPath?.startsWith('/appointment') || (wants?.length === 1 && wants[0] === 'PATIENT') ? 'patient'
+      : wants?.length === 1 && wants[0] === 'CLINIC' ? 'client' : undefined;
 
   const sendCode = () => run(async () => {
     try {
@@ -131,11 +153,11 @@ function Login() {
   });
 
   const open = (w: WorkspaceOption) => run(async () => {
-    await api('/auth/workspace', { method: 'POST', json: w.kind === 'CLINIC' ? { kind: w.kind, clinicId: w.clinicId } : { kind: w.kind } });
+    await api('/auth/workspace', { method: 'POST', json: { ...(w.kind === 'CLINIC' ? { kind: w.kind, clinicId: w.clinicId } : { kind: w.kind }), remember } });
     await land();
   });
 
-  const heading = step === 'mfa' ? t('Two-step check') : step === 'pick' ? t('Choose where to go') : step === 'create' ? t('Set up your organisation') : register ? t('Create your account') : t('Log in');
+  const heading = step === 'denied' ? t('No access to that page') : step === 'mfa' ? t('Two-step check') : step === 'pick' ? t('Choose where to go') : step === 'create' ? t('Set up your organisation') : register ? t('Create your account') : t('Log in');
 
   return (
     <div className="relative min-h-screen">
@@ -157,6 +179,17 @@ function Login() {
               <h1 className="mt-2 font-heavy text-4xl leading-none tracking-tight">{heading}</h1>
             </div>
             <ErrorNote error={error} />
+            {expired && !session && (step === 'mobile' || step === 'code') && (
+              <p role="status" className="border-[0.8px] border-ink/40 bg-surface-2 p-3 text-sm">{t('Your session has ended. Please log in again.')}</p>
+            )}
+
+            {step === 'denied' && denied && (
+              <div className="space-y-3">
+                <p role="alert" className="text-sm text-slate-700">{t('Your account cannot open the page you asked for. Go to your own workspace, or choose another one you have access to.')}</p>
+                <button className="btn-primary w-full py-3 text-base" onClick={() => router.replace(denied.home)}>{t('Go to my workspace')}</button>
+                {workspaces.length > 1 && <button className="btn w-full" onClick={() => setStep('pick')}>{t('Choose another workspace')}</button>}
+              </div>
+            )}
 
             {step === 'mobile' && (
               <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); sendCode(); }}>
@@ -212,6 +245,12 @@ function Login() {
                 <div className="space-y-2">
                   {workspaces.map((w) => <WorkspaceCard key={w.kind === 'CLINIC' ? w.clinicId : w.kind} w={w} busy={busy} onOpen={() => open(w)} />)}
                 </div>
+                {workspaces.length > 1 && (
+                  <label className="flex items-center gap-2 text-[13px]">
+                    <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                    {t('Always open the one I choose when I log in')}
+                  </label>
+                )}
                 <button className="btn w-full text-muted" onClick={() => setStep('create')}>{t('Set up a new clinic or business')}</button>
               </div>
             )}

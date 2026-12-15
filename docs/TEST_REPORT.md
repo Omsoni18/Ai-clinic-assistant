@@ -1,5 +1,25 @@
 # Test report
 
+## Sign-out, sign-in and private pages (17 December 2026)
+
+| Suite | Result |
+|---|---|
+| API (vitest, 29 files) | **375 passed, 0 failed** (17 new in `auth-navigation.e2e.spec.ts`) |
+| Web type check (`tsc --noEmit`) | passed |
+| Web translation check | 1126 strings, 0 problems |
+| Web production build | passed |
+| Browser run (`apps/web/scripts/auth-navigation-check.mjs`, seeded demo data) | 18 of 18 checks |
+
+Acceptance tests: 1–6 logout of patient, doctor, clinic owner, company owner, finance user and
+platform admin (server: session revoked, cookies cleared, token refused; browser: lands on `/`
+with the note, storage and cookies cleared; admin logout is checked on the server only, as admin
+sign-in needs the passcode and authenticator), 7 `/login` shows login, 8 `/` does not, 9 private
+pages redirect to `/login?next=…` before anything is drawn, 10 stored roles cause no redirect,
+11 workspaces and roles come from the server, 12 several workspaces get a picker and a remembered
+choice, 13 another workspace is refused (server 403 and a "No access" page), 14 expired sessions,
+15 Back after logout shows nothing private. Also: open-redirect attempts, return to the requested
+page, logout in one tab signs out the others, `no-store` on private pages and API answers.
+
 ## Patient and client dashboard (15 December 2026)
 
 | Suite | Result |
