@@ -1,5 +1,17 @@
 # Release notes
 
+## Provider-owned contact information (16 December 2026)
+
+Every organisation, branch and doctor now registers, verifies and manages its own contact numbers. The platform never supplies a number for a provider, and there is no platform-wide fallback.
+
+- **Contact information page** (`/settings/contacts`, "Contacts" in the menu). Owners add phone, WhatsApp (can differ from phone), email, contact person, department, working hours and preferred method for the organisation and for each branch. Each doctor manages their own professional number once the clinic has verified their registration, chooses the clinic's shared number or their own, picks an associated clinic number, and says whether they accept direct enquiries. A clinic can keep doctors' own numbers private ("always show the clinic's number").
+- **Verification.** Phone numbers get an SMS code, WhatsApp numbers a WhatsApp code, verified separately. A changed number loses its verification. Codes are stored only as keyed hashes, expire in 10 minutes, allow 5 tries and are rate limited.
+- **Public profiles.** Call Now, WhatsApp, Book Appointment and Get Directions use the selected provider's (or branch's, or doctor's) own verified numbers. Unverified numbers are never shown, and a missing number means no button. Visitors can pick a branch; a branch shows only its own numbers. `tel:+<country><number>` and `https://wa.me/<digits>?text=…` links; the enquiry message is worded for the provider and editable. The floating WhatsApp button no longer falls back to the support number on a provider page.
+- **Reports and admin review.** Visitors can report a number. Platform admins (Security, Support) review reported, disputed, paused and unverified listings, pause or reinstate a listing, withdraw a verification and resolve reports. Admins cannot edit a provider's numbers. Providers can dispute.
+- **Audit.** Every change by a provider or admin goes to an append-only `contact_audit` table; admin actions also go to the platform audit log.
+- **Database.** New `contact_points`, `contact_verifications`, `contact_reports`, `contact_audit` tables with row-level security, E.164 format checks, one primary per scope, no duplicate rows, and branch and doctor foreign keys that must belong to the same organisation. Existing clinic phone and WhatsApp numbers were copied in as **unverified** main contacts: owners must verify them before the Call and WhatsApp buttons reappear.
+- **Tests.** `test/contacts.e2e.spec.ts` covers the 15 acceptance cases plus admin, audit and database constraint checks.
+
 ## Patient and client dashboard (15 December 2026)
 
 ### For patients and clients

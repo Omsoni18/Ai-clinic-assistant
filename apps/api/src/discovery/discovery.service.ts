@@ -6,6 +6,7 @@ import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
 import type { Clinic } from '../../generated/prisma/client';
 import { specialtyLabel } from '../clinics/specialties';
+import { ContactsService, type DoctorContact, type PublicContact } from '../contacts/contacts.service';
 import { categoryOf, clinicKindMatches, doctorMatches, FACILITY_LABEL, HEALTHCARE_KINDS, SEARCH_SPECIALTIES, type Category, type FacilityType } from './specialties';
 
 export interface SearchParams {
@@ -37,6 +38,11 @@ export interface DoctorCard {
   registration: { council: string; number: string; status: 'provided_by_clinic' } | null;
   feeRupees: number;
   nextAvailable: { date: string; time: string; freeSlots: number } | null;
+  /**
+   * How to reach this person: their own verified professional number when they chose that and
+   * the organisation allows it, otherwise the organisation's contact they picked.
+   */
+  contact: DoctorContact | null;
 }
 
 export interface ProviderCard {
@@ -46,8 +52,10 @@ export interface ProviderCard {
   description: string | null;
   services: string[];
   email: string | null;
-  /** The organisation's WhatsApp Business number, digits only, for wa.me links */
+  /** The organisation's own OTP-verified WhatsApp number, digits only, for wa.me links. Never a platform number. */
   whatsapp: string | null;
+  /** The organisation's own published contacts. Numbers appear only once verified by OTP. */
+  contacts: PublicContact[];
   facilityType: FacilityType;
   facilityLabel: string;
   kind: string;
@@ -55,6 +63,7 @@ export interface ProviderCard {
   area: string | null;
   city: string | null;
   pincode: string | null;
+  /** The organisation's own OTP-verified phone number (E.164). Never a platform number. */
   phone: string | null;
   openingHours: string | null;
   website: string | null;
@@ -117,6 +126,7 @@ export class DiscoveryService {
   constructor(
     private readonly db: PrismaService,
     private readonly appts: AppointmentsService,
+    private readonly contacts: ContactsService,
   ) {}
 
   /** Clinics whose listing is on, verified, unchanged since verification, and not paused. */
@@ -241,9 +251,12 @@ export class DiscoveryService {
       const rows = await tx.doctorSchedule.findMany({ where: { clinicId: c.id, doctorId: { in: card.doctors.map((d) => d.id) } }, orderBy: [{ weekday: 'asc' }, { startTime: 'asc' }], select: { doctorId: true, weekday: true, startTime: true, endTime: true, branchId: true } });
       const out: Record<string, { weekday: number; start: string; end: string }[]> = {};
       for (const r of rows) (out[r.doctorId] ??= []).push({ weekday: r.weekday, start: r.startTime, end: r.endTime });
-      // Only branches someone actually works at are shown, by name and address (public details).
-      const used = [...new Set(rows.flatMap((r) => (r.branchId ? [r.branchId] : [])))];
-      const branches = used.length ? await tx.branch.findMany({ where: { clinicId: c.id, id: { in: used } }, select: { id: true, name: true, address: true }, orderBy: { name: 'asc' } }) : [];
+      // Branches someone works at, or that published their own contacts, by name and address.
+      // A branch shows only its own contacts: the head office number is never copied onto it.
+      const pub = await this.contacts.publicFor(tx, c.id);
+      const used = [...new Set([...rows.flatMap((r) => (r.branchId ? [r.branchId] : [])), ...Object.keys(pub.branches)])];
+      const found = used.length ? await tx.branch.findMany({ where: { clinicId: c.id, id: { in: used } }, select: { id: true, name: true, address: true }, orderBy: { name: 'asc' } }) : [];
+      const branches = found.map((b) => ({ ...b, contacts: pub.branches[b.id] ?? [] }));
       return { hours: out, blocks: rows, branches };
     });
     const branchOf = (doctorId: string, date: string, time: string) => {
@@ -267,7 +280,8 @@ export class DiscoveryService {
 
   private async card(c: ListedClinic, distanceKm: number | null, days: number): Promise<ProviderCard> {
     const medical = HEALTHCARE_KINDS.has(c.specialty);
-    const doctors = await this.db.tenant(c.id, async (tx) => {
+    const { doctors, contacts } = await this.db.tenant(c.id, async (tx) => {
+      const contacts = await this.contacts.publicFor(tx, c.id);
       const list = await tx.doctor.findMany({
         where: { clinicId: c.id, active: true },
         select: { id: true, name: true, qualification: true, specialty: true, registrationCouncil: true, registrationNumber: true, feePaise: true },
@@ -285,9 +299,10 @@ export class DiscoveryService {
           registration: medical && d.registrationNumber ? { council: d.registrationCouncil, number: d.registrationNumber, status: 'provided_by_clinic' } : null,
           feeRupees: Math.round(d.feePaise / 100),
           nextAvailable: open[0] ? { date: open[0].date, time: open[0].first, freeSlots: open[0].free } : null,
+          contact: contacts.doctors[d.id] ?? null,
         });
       }
-      return cards;
+      return { doctors: cards, contacts };
     });
     const ft = (FACILITY_LABEL[c.facilityType as FacilityType] ? c.facilityType : 'clinic') as FacilityType;
     return {
@@ -296,8 +311,9 @@ export class DiscoveryService {
       category: categoryOf(c.specialty, c.facilityType),
       description: c.description,
       services: c.services ?? [],
-      email: c.publicEmail,
-      whatsapp: c.whatsappNumber ? c.whatsappNumber.replace(/\D/g, '') : null,
+      email: c.publicEmail ?? contacts.organization.find((x) => x.email)?.email ?? null,
+      whatsapp: contacts.primary.whatsapp ? contacts.primary.whatsapp.replace(/\D/g, '') : null,
+      contacts: contacts.organization,
       facilityType: ft,
       facilityLabel: FACILITY_LABEL[ft],
       kind: specialtyLabel(c.specialty),
@@ -305,7 +321,7 @@ export class DiscoveryService {
       area: c.area,
       city: c.city,
       pincode: c.pincode,
-      phone: c.phone,
+      phone: contacts.primary.phone,
       openingHours: c.openingHours,
       website: c.website,
       location: c.latitude != null && c.longitude != null ? { lat: c.latitude, lng: c.longitude } : null,

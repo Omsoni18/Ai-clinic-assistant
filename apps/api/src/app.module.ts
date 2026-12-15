@@ -46,6 +46,9 @@ import { WhatsAppSender } from './whatsapp/whatsapp.sender';
 import { DiscoveryController } from './discovery/discovery.controller';
 import { DiscoveryService } from './discovery/discovery.service';
 import { AssistantService } from './discovery/assistant.service';
+import { ContactsAdminController, ContactReportsController, ContactsController } from './contacts/contacts.controller';
+import { ContactsService } from './contacts/contacts.service';
+import { ContactDelivery } from './contacts/contact-delivery';
 
 @Module({
   imports: [DbModule, AiModule],
@@ -70,6 +73,9 @@ import { AssistantService } from './discovery/assistant.service';
     DiscoveryController,
     ClientController,
     SecurityController,
+    ContactsController,
+    ContactReportsController,
+    ContactsAdminController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
@@ -97,6 +103,8 @@ import { AssistantService } from './discovery/assistant.service';
     RazorpayClient,
     DiscoveryService,
     AssistantService,
+    ContactsService,
+    ContactDelivery,
   ],
 })
 export class AppModule {}

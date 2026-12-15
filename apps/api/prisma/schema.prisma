@@ -188,7 +188,11 @@ model Clinic {
   /// clinic changes any of it, the fingerprint no longer matches and the listing is hidden until
   /// it is verified again.
   directoryVerifiedHash    String?               @map("directory_verified_hash")
+  /// doctor_choice: each doctor picks the clinic's number or their own professional number.
+  /// clinic_only: doctors' own numbers are never shown publicly; their profiles use the clinic's.
+  doctorContactPolicy      String                @default("doctor_choice") @map("doctor_contact_policy")
   createdAt                DateTime              @default(now()) @map("created_at")
+  contactPoints            ContactPoint[]
   branches                 Branch[]
   subscriptionPayments     SubscriptionPayment[]
   treatmentPackages        TreatmentPackage[]
@@ -225,7 +229,9 @@ model Branch {
   name      String
   address   String?
   schedules DoctorSchedule[]
+  contactPoints ContactPoint[]
 
+  @@unique([id, clinicId])
   @@index([clinicId])
   @@map("branches")
 }
@@ -263,6 +269,16 @@ model Doctor {
   feePaise            Int              @map("fee_paise")
   slotMinutes         Int              @default(15) @map("slot_minutes")
   active              Boolean          @default(true)
+  /// clinic: the profile shows a clinic contact (clinicContactId, else the clinic's primary).
+  /// own: the profile shows the doctor's own verified professional contact.
+  contactMode         String           @default("clinic") @map("contact_mode")
+  /// One of the clinic's own contact points the doctor picked as their associated clinic number.
+  clinicContactId     String?          @map("clinic_contact_id") @db.Uuid
+  /// Whether patients may call or WhatsApp the doctor directly (own mode only).
+  directEnquiries     Boolean          @default(false) @map("direct_enquiries")
+  /// Free text, e.g. "WhatsApp for reports only; calls 5–7 PM"
+  consultationPrefs   String?          @map("consultation_prefs")
+  contactPoints       ContactPoint[]
   schedules           DoctorSchedule[]
   holidays            Holiday[]
   appointments        Appointment[]
@@ -271,6 +287,7 @@ model Doctor {
   waitlist            WaitlistEntry[]
 
   @@unique([clinicId, userId])
+  @@unique([id, clinicId])
   @@index([clinicId])
   @@map("doctors")
 }
@@ -1049,4 +1066,126 @@ model SupportAccessGrant {
 
   @@index([clinicId])
   @@map("support_access_grants")
+}
+
+// ---------- Provider contact information ----------
+
+/**
+ * One way to reach an organisation, one of its branches or one of its doctors. Every provider
+ * registers and verifies its own numbers; the platform never supplies a number for anyone.
+ * Scope: branchId and doctorId both null = the organisation itself.
+ * Phone and WhatsApp are verified separately (OTP to that number); a changed number loses its
+ * verification. See migration 20261216120000_provider_contacts for the database constraints.
+ */
+model ContactPoint {
+  id                 String    @id @default(uuid()) @db.Uuid
+  clinicId           String    @map("clinic_id") @db.Uuid
+  clinic             Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  branchId           String?   @map("branch_id") @db.Uuid
+  branch             Branch?   @relation(fields: [branchId, clinicId], references: [id, clinicId], onDelete: Cascade)
+  doctorId           String?   @map("doctor_id") @db.Uuid
+  doctor             Doctor?   @relation(fields: [doctorId, clinicId], references: [id, clinicId], onDelete: Cascade)
+  /// See src/contacts/contact-rules.ts (main, reception, appointments, professional, ...)
+  purpose            String
+  /// Department name or short label, e.g. "Cardiology" or "Billing desk"
+  label              String?
+  contactPerson      String?   @map("contact_person")
+  department         String?
+  /// E.164, e.g. +919876543210
+  phone              String?
+  phoneVerifiedAt    DateTime? @map("phone_verified_at")
+  phoneVerifiedBy    String?   @map("phone_verified_by") @db.Uuid
+  /// E.164. Need not be the same as phone.
+  whatsapp           String?
+  whatsappVerifiedAt DateTime? @map("whatsapp_verified_at")
+  whatsappVerifiedBy String?   @map("whatsapp_verified_by") @db.Uuid
+  email              String?
+  workingHours       String?   @map("working_hours")
+  /// call | whatsapp | email
+  preferredMethod    String?   @map("preferred_method")
+  isPrimary          Boolean   @default(false) @map("is_primary")
+  isPublic           Boolean   @default(true) @map("is_public")
+  /// Set by platform admin for a fraudulent or disputed listing. Hidden from the public while set.
+  suspendedAt        DateTime? @map("suspended_at")
+  suspendedReason    String?   @map("suspended_reason")
+  suspendedBy        String?   @map("suspended_by") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  verifications      ContactVerification[]
+  reports            ContactReport[]
+
+  @@index([clinicId])
+  @@index([branchId])
+  @@index([doctorId])
+  @@map("contact_points")
+}
+
+/// One OTP sent to a contact's phone or WhatsApp. Only a keyed hash of the code is stored.
+model ContactVerification {
+  id          String       @id @default(uuid()) @db.Uuid
+  clinicId    String       @map("clinic_id") @db.Uuid
+  contactId   String       @map("contact_id") @db.Uuid
+  contact     ContactPoint @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  /// phone | whatsapp
+  channel     String
+  /// The number the code was sent to; the code only verifies this number.
+  target      String
+  codeHash    String       @map("code_hash")
+  expiresAt   DateTime     @map("expires_at")
+  attempts    Int          @default(0)
+  consumedAt  DateTime?    @map("consumed_at")
+  requestedBy String       @map("requested_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  @@index([contactId, channel, createdAt])
+  @@index([clinicId])
+  @@map("contact_verifications")
+}
+
+/// A visitor's report about a listed contact, or the provider's dispute of an admin decision.
+model ContactReport {
+  id             String       @id @default(uuid()) @db.Uuid
+  clinicId       String       @map("clinic_id") @db.Uuid
+  contactId      String       @map("contact_id") @db.Uuid
+  contact        ContactPoint @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  /// report | dispute
+  kind           String       @default("report")
+  /// wrong_number | not_this_provider | fraud | other (reports); dispute (disputes)
+  reason         String
+  details        String?
+  /// open | dismissed | actioned
+  status         String       @default("open")
+  reporterUserId String?      @map("reporter_user_id") @db.Uuid
+  /// Hashed network address of an anonymous reporter, for rate limiting only
+  reporterKey    String?      @map("reporter_key")
+  resolvedBy     String?      @map("resolved_by") @db.Uuid
+  resolvedAt     DateTime?    @map("resolved_at")
+  resolution     String?
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([status, createdAt])
+  @@index([contactId])
+  @@index([clinicId])
+  @@map("contact_reports")
+}
+
+/// Every change to contact information, by the provider or platform admin. Append-only.
+model ContactAudit {
+  id          String   @id @default(uuid()) @db.Uuid
+  clinicId    String   @map("clinic_id") @db.Uuid
+  /// Kept after the contact is deleted, so no foreign key.
+  contactId   String?  @map("contact_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  /// member | platform_admin | public
+  actorKind   String   @map("actor_kind")
+  action      String
+  before      Json?
+  after       Json?
+  note        String?
+  ip          String?
+  at          DateTime @default(now())
+
+  @@index([clinicId, at])
+  @@index([contactId, at])
+  @@map("contact_audit")
 }

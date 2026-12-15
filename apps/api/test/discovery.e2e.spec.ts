@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { resetRateLimits } from '../src/common/rate-limit';
-import { adminLogin, bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, seedClinic } from './helpers';
+import { adminLogin, bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, seedClinic, verifiedContact } from './helpers';
 
 /** Public directory: only verified listings, no patient data, booking only for your own number. */
 describe('healthcare and services directory', () => {
@@ -35,6 +35,7 @@ describe('healthcare and services directory', () => {
     await setClinic(software.clinic.id, { specialty: 'software', city: 'Ahmedabad' });
     await setClinic(ca.clinic.id, { specialty: 'ca' });
     await setClinic(dental.clinic.id, { whatsappNumber: '+919876500001' });
+    await verifiedContact(dental.clinic.id, { phone: '+912651111111', whatsapp: '+919876500001' });
     await owner.doctor.update({ where: { id: hospital.doctor.id }, data: { name: 'Dr. Heart Patel', specialty: 'Cardiologist', qualification: 'MD, DM (Cardiology)' } });
     ({ app, gemini } = await bootApp());
     adminTok = (await adminLogin(app, ADMIN)).token;
@@ -89,7 +90,8 @@ describe('healthcare and services directory', () => {
     expect((await http(app, tok).get('/directory/listing').expect(200)).body.status).toBe('changed_since_verification');
     await http(app, adminTok).post(`/directory/admin/listings/${dental.clinic.id}/verify`).send({ note: 'Re-checked phone' }).expect(200);
     r = await pub().get('/directory/search?q=sunrise').expect(200);
-    expect(r.body.results[0].phone).toBe('+91 265 999 9999');
+    // The Call button uses the clinic's OTP-verified contact, not the unverified settings field.
+    expect(r.body.results[0].phone).toBe('+912651111111');
   });
 
   it('searches doctors, clinics, hospitals, companies and finance offices', async () => {

@@ -1,4 +1,5 @@
 import { tk } from './i18n';
+import { waLink } from './directory';
 
 /** What the patient/client portal reads from /portal/*. */
 
@@ -93,10 +94,9 @@ export const NOTIFICATION_TEXT: Record<string, string> = {
 };
 
 /** Official WhatsApp click-to-chat. The person sees and edits the message in WhatsApp before sending: nothing is sent for them. */
-export const waHref = (digits: string | null | undefined, text: string) =>
-  digits ? `https://wa.me/${digits.replace(/\D/g, '')}?text=${encodeURIComponent(text)}` : null;
-
-export const telHref = (phone: string | null | undefined) => (phone ? `tel:${phone.replace(/[^\d+]/g, '')}` : null);
+export { telLink as telHref } from './directory';
+/** Official click-to-chat link (digits only, message encoded), or null when there is no number. */
+export const waHref = (digits: string | null | undefined, text: string) => waLink(digits, text);
 
 /** The platform's own support WhatsApp number, set by the operator. Empty means no general support button is shown. */
 export const SUPPORT_WHATSAPP = (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP ?? '').replace(/\D/g, '') || null;

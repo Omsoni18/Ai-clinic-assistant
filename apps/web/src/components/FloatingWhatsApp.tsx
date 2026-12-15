@@ -7,7 +7,7 @@ import { SUPPORT_WHATSAPP, waHref } from '@/lib/portal';
  * A page that shows one provider (its profile, its booking page) names that provider here, so the
  * floating button opens a chat with the provider's registered WhatsApp number instead of support.
  */
-interface Target { number: string; name: string }
+interface Target { number: string | null; name: string }
 const Ctx = createContext<{ target: Target | null; setTarget: (t: Target | null) => void }>({ target: null, setTarget: () => {} });
 
 export function WhatsAppTargetProvider({ children }: { children: React.ReactNode }) {
@@ -19,14 +19,17 @@ export function WhatsAppTargetProvider({ children }: { children: React.ReactNode
 export function useWhatsAppTarget(number: string | null | undefined, name: string | null | undefined) {
   const { setTarget } = useContext(Ctx);
   useEffect(() => {
-    setTarget(number && name ? { number, name } : null);
+    // On a provider's page the button belongs to that provider: with no verified WhatsApp of its
+    // own, the button is hidden rather than pointing at the platform's support number.
+    setTarget(name ? { number: number || null, name } : null);
     return () => setTarget(null);
   }, [number, name, setTarget]);
 }
 
 /**
- * Floating WhatsApp button: the selected provider's registered number, otherwise the platform's
- * support number (NEXT_PUBLIC_SUPPORT_WHATSAPP). With neither, nothing is shown: no number is made up.
+ * Floating WhatsApp button: on a provider's page, that provider's own verified number (or no
+ * button when it has none); on general pages, the platform's support number
+ * (NEXT_PUBLIC_SUPPORT_WHATSAPP). The support number is never used for a provider.
  * It only opens WhatsApp with a message the person can edit; nothing is sent for them.
  */
 export function FloatingWhatsApp({ label, providerText, supportText, side = 'left' }: {
@@ -36,7 +39,7 @@ export function FloatingWhatsApp({ label, providerText, supportText, side = 'lef
   side?: 'left' | 'right';
 }) {
   const { target } = useContext(Ctx);
-  const number = target?.number ?? SUPPORT_WHATSAPP;
+  const number = target ? target.number : SUPPORT_WHATSAPP;
   const href = waHref(number, target ? providerText(target.name) : supportText);
   if (!href) return null;
   const text = label(target);

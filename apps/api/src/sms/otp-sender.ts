@@ -62,9 +62,9 @@ export class MissingOtpSender implements OtpSender {
   }
 }
 
-export function createOtpSender(): OtpSender {
-  if (env.smsProvider === 'msg91' && env.msg91AuthKey && env.msg91OtpTemplateId) {
-    return new Msg91OtpSender(env.msg91AuthKey, env.msg91OtpTemplateId);
+export function createOtpSender(templateId?: string): OtpSender {
+  if (env.smsProvider === 'msg91' && env.msg91AuthKey && (templateId || env.msg91OtpTemplateId)) {
+    return new Msg91OtpSender(env.msg91AuthKey, templateId || env.msg91OtpTemplateId);
   }
   return new MissingOtpSender();
 }

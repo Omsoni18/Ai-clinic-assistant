@@ -20,6 +20,7 @@ const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: '/reminders', label: tk('Reminders'), roles: ['OWNER', 'RECEPTIONIST'] },
   { href: '/billing', label: tk('Billing'), roles: ['OWNER', 'RECEPTIONIST', 'ACCOUNTANT'] },
   { href: '/simulator', label: tk('Simulator'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
+  { href: '/settings/contacts', label: tk('Contacts'), roles: ['OWNER', 'DOCTOR'] },
   { href: '/settings', label: tk('Settings'), roles: ['OWNER'] },
   { href: '/security', label: tk('Security'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE', 'ACCOUNTANT'] },
 ];
