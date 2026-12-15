@@ -1,10 +1,10 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { specialtySchema } from '../clinics/specialties';
 import { AuthService } from './auth.service';
 import {
-  AllowPendingMfa, clearSessionCookies, deviceHashFor, hashDevice, Public, readCookie, DEVICE_COOKIE,
+  AllowPendingMfa, clearSessionCookies, csrfOk, deviceHashFor, peekToken, requestToken, hashDevice, Public, readCookie, DEVICE_COOKIE,
   refuseInPatientPortal, type SessionMeta, setSessionCookies, StepUp, UserOnly, type UserOnlyContext,
 } from '../common/auth';
 import { mobileSchema, parse } from '../common/validate';
@@ -71,7 +71,7 @@ export class AuthController {
 
   @UserOnly() @Post('workspace') @HttpCode(200)
   async workspace(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
-    const input = parse(z.object({ kind: z.enum(Workspace), clinicId: z.uuid().optional() }), body);
+    const input = parse(z.object({ kind: z.enum(Workspace), clinicId: z.uuid().optional(), remember: z.boolean().optional() }), body);
     const out = await this.auth.selectWorkspace(req.auth.userId, req.auth.sessionId, input, meta(req));
     return deliver(res, out, !req.auth.viaCookie);
   }
@@ -100,10 +100,26 @@ export class AuthController {
     return deliver(res, out, !req.auth.viaCookie);
   }
 
-  @UserOnly() @AllowPendingMfa() @Post('logout') @HttpCode(200)
-  async logout(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response) {
+  /**
+   * Signs this device out: the session is revoked on the server (the token can never be used
+   * again), the session cookies are cleared and the browser is told to drop cached responses.
+   * Open to anyone, so a session that already expired or was revoked still gets its cookies
+   * cleared. A live browser session must still send its CSRF token, so another site cannot sign
+   * people out.
+   */
+  @Public() @Post('logout') @HttpCode(200)
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const { token, viaCookie } = requestToken(req);
+    const payload = peekToken(token);
+    if (payload) {
+      if (viaCookie && !csrfOk(req, payload.sid) && (await this.auth.isLive(payload.sid))) {
+        throw new ForbiddenException({ message: 'Security check failed. Reload the page and try again.', code: 'CSRF' });
+      }
+      await this.auth.logout(payload.sub, payload.sid, meta(req));
+    }
     clearSessionCookies(res);
-    return this.auth.logout(req.auth.userId, req.auth.sessionId, meta(req));
+    res.setHeader('Clear-Site-Data', '"cache"');
+    return { ok: true };
   }
 
   @UserOnly() @Get('sessions')

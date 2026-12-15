@@ -101,11 +101,8 @@ export const waHref = (digits: string | null | undefined, text: string) => waLin
 /** The platform's own support WhatsApp number, set by the operator. Empty means no general support button is shown. */
 export const SUPPORT_WHATSAPP = (process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP ?? '').replace(/\D/g, '') || null;
 
-/** A path inside this site to return to after signing in. Anything else (other sites, //host) is dropped. */
-export function safeNext(next: string | null | undefined): string | null {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\') || next.startsWith('/login')) return null;
-  return next;
-}
+/** Kept here for older imports; the rule lives in routes.ts. */
+export { safeNext } from './routes';
 
 export const dateLong = (date: string) =>
   new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));

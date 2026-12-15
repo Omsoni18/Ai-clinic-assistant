@@ -1152,4 +1152,10 @@ export const hi: Record<string, string> = {
   'used or replaced': 'इस्तेमाल या बदला गया',
   '{n} open': '{n} खुले',
   '{n} tries': '{n} प्रयास',
+  'No access to that page': 'उस पेज तक पहुँच नहीं है',
+  'Your session has ended. Please log in again.': 'आपका सत्र समाप्त हो गया है। कृपया फिर से लॉग इन करें।',
+  'Your account cannot open the page you asked for. Go to your own workspace, or choose another one you have access to.': 'आपका खाता यह पेज नहीं खोल सकता। अपने कार्यक्षेत्र पर जाएँ, या कोई दूसरा चुनें जिस तक आपकी पहुँच है।',
+  'Go to my workspace': 'मेरे कार्यक्षेत्र पर जाएँ',
+  'Choose another workspace': 'दूसरा कार्यक्षेत्र चुनें',
+  'Always open the one I choose when I log in': 'लॉग इन करने पर हमेशा मेरा चुना हुआ खोलें',
 };

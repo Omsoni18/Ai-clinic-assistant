@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
+import type { NextFunction, Request, Response } from 'express';
 import { APP_GUARD } from '@nestjs/core';
 import { AiModule } from './ai/ai.module';
 import { AdminController } from './admin/admin.controller';
@@ -107,4 +108,19 @@ import { ContactDelivery } from './contacts/contact-delivery';
     ContactDelivery,
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(noStore).forRoutes('{*path}');
+  }
+}
+
+/**
+ * API answers are about one signed-in person (or change with every request), so the browser and
+ * any proxy in between must not keep them. After signing out, Back cannot show them from a cache.
+ * Endpoints that send files set their own (also no-store) header.
+ */
+function noStore(_req: Request, res: Response, next: NextFunction) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+}

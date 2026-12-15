@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { ClinicIcon } from '@/components/InkHelix';
 import { DotField } from '@/components/Paper';
-import { homeFor, useSession } from '@/lib/session';
+import { homeFor, LOGGED_OUT_FLAG, useSession } from '@/lib/session';
 import { Assistant } from './Assistant';
 import { FloatingWhatsApp, WhatsAppTargetProvider } from '@/components/FloatingWhatsApp';
 
@@ -38,6 +38,33 @@ function useWorkspaceHref() {
   if (!session || session.mfa.required) return null;
   if (!session.workspace && !session.clinicId) return '/login?switch=1';
   return homeFor(session);
+}
+
+/** "You have successfully logged out.", shown once on the page reached right after signing out. */
+function LoggedOutNote() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    try { if (!sessionStorage.getItem(LOGGED_OUT_FLAG)) return; } catch { return; }
+    setShow(true);
+    // Removed a moment later (not at once), so a re-mount still finds it; it shows once only.
+    const id = setTimeout(() => { try { sessionStorage.removeItem(LOGGED_OUT_FLAG); } catch { /* blocked */ } }, 500);
+    return () => clearTimeout(id);
+  }, []);
+  useEffect(() => {
+    if (!show) return;
+    const id = setTimeout(() => setShow(false), 6000);
+    return () => clearTimeout(id);
+  }, [show]);
+  if (!show) return null;
+  return (
+    <div role="status" className="fixed inset-x-0 top-20 z-50 flex justify-center px-4">
+      <div className="flex items-center gap-3 rounded-full border border-teal/30 bg-white px-4 py-2 text-sm font-medium text-ink shadow-lg">
+        <span aria-hidden className="text-teal">✓</span>
+        You have successfully logged out.
+        <button type="button" className="ml-1 text-slate-500 hover:text-ink" aria-label="Dismiss" onClick={() => setShow(false)}>×</button>
+      </div>
+    </div>
+  );
 }
 
 /** Frame for every public page: sticky header with a mobile menu, the page, footer and the assistant. */
@@ -100,6 +127,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </header>
+      <LoggedOutNote />
       <main id="main" className="relative z-10">{children}</main>
       <Footer />
       <Assistant />
