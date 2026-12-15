@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api, errorCode } from '@/lib/api';
@@ -24,7 +23,7 @@ const PORTALS: { id: Portal; no: string; title: string; text: string; icon: Reac
   { id: 'client', no: '01', title: tk('Clinic / Client'), text: tk('Owners and staff: software, finance and health'), icon: <BuildingIcon /> },
   { id: 'doctor', no: '02', title: tk('Doctor'), text: tk('Your queue, patients you treat and prescriptions'), icon: <StethIcon /> },
   { id: 'patient', no: '03', title: tk('Patient'), text: tk('Your appointments, prescriptions and bills'), icon: <PersonIcon /> },
-  { id: 'admin', no: '04', title: tk('Platform admin'), text: tk('Platform team only, with an authenticator app'), icon: <ShieldIcon /> },
+  { id: 'admin', no: '04', title: tk('Platform admin'), text: tk('Platform owner only: admin passcode and authenticator app'), icon: <ShieldIcon /> },
 ];
 
 const STEPS: { id: Step[]; label: string }[] = [
@@ -195,7 +194,7 @@ function Login() {
                   <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={t('Portal')}>
                     {PORTALS.map((p) => (
                       <button key={p.id} type="button" role="radio" aria-checked={portal === p.id}
-                        onClick={() => { setPortal(p.id); setStep('mobile'); }}
+                        onClick={() => { if (p.id === 'admin') { router.push('/login/admin'); return; } setPortal(p.id); setStep('mobile'); }}
                         className={`group relative flex flex-col gap-3 border-[0.8px] p-3.5 text-left transition duration-200 hover:-translate-y-0.5 hover:shadow-[4px_4px_0_0_#0a0a0a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${portal === p.id ? 'border-ink bg-pop' : 'border-ink/60 bg-surface hover:border-ink'}`}>
                         <span className="flex items-center justify-between">
                           <span className="flex h-9 w-9 items-center justify-center border-[0.8px] border-ink bg-void transition group-hover:bg-ink group-hover:text-void">{p.icon}</span>
@@ -227,7 +226,6 @@ function Login() {
                   <button className="btn-primary w-full py-3 text-base" disabled={busy || mobile.replace(/\D/g, '').length < 10}>
                     {busy ? <Spinner /> : null}{busy ? t('Sending…') : t('Send OTP')}
                   </button>
-                  {portal === 'admin' && <Link href="/login/admin" className="block text-center text-xs underline">{t('Sign in with the admin passcode instead')}</Link>}
                 </form>
               )}
 

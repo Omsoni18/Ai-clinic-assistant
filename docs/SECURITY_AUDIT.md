@@ -16,7 +16,7 @@ SMS sign-in (MSG91) and hosting in India. One Medium item is open (voice-note fi
 | Tenant isolation | Postgres row-level security on every clinic table, app connects without owner rights | `auth-and-tenancy`, `security` |
 | Sessions | HttpOnly cookie, CSRF check, server-side sessions, idle and absolute expiry, remote sign-out | `security` |
 | Sign-in codes | Random 6 digits, HMAC hashed, never logged or stored plain, lockouts, per-IP limits, resend cooldown; production refuses when no SMS provider is set | `security`, `sms` |
-| Roles and portals | Workspace bound to the session; portal choice grants nothing; admins need MFA; doctors see only patients they treat | `security`, `admin-portal` |
+| Roles and portals | Workspace bound to the session; portal choice grants nothing; platform admin opens only through the admin passcode (hashed setting, one number, lockout) plus the authenticator, never through an SMS code; doctors see only patients they treat | `security`, `admin-portal` |
 | Payments | Only Razorpay's signed webhook marks a link paid; browser success is never trusted; step-up for refunds | `billing`, `security` |
 | Files | AES-256-GCM at rest, type checked from bytes, no-store headers | `files` |
 | Privacy | DPDP export and erasure, consent records, audit log the app cannot edit | `privacy` |

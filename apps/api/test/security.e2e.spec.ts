@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { AdminService } from '../src/admin/admin.service';
 import { PrismaService } from '../src/db/prisma.service';
 import { StorageService } from '../src/storage/storage.service';
-import { adminLogin, bootApp, careLink, http, login, loginTo, owner, resetDb, seedClinic, stepUp, totpCode } from './helpers';
+import { adminLogin, bootApp, careLink, http, login, loginTo, owner, resetDb, seedClinic, stepUp, TEST_ADMIN_PASSCODE, totpCode, useAdminPasscodeFor } from './helpers';
 
 const HOUR = 3600_000;
 const PDF = Buffer.from('%PDF-1.4\n% rx\n%%EOF');
@@ -220,12 +220,27 @@ describe('security: authentication, workspaces and authorization', () => {
 
     describe('platform admin', () => {
       let secret: string;
-      it('needs the admin workspace and a passed authenticator check', async () => {
+      it('opens only through the admin passcode, then the authenticator', async () => {
         const made = await new AdminService(app.get(PrismaService)).setAdmin('919899999991', true, 'SECURITY' as never);
         secret = made.enrolment!.secret;
         expect(made.enrolment!.recoveryCodes).toHaveLength(10);
-        const { token, body } = await login(app, '9899999991', 'admin');
-        expect(body).toMatchObject({ workspace: 'ADMIN', mfaRequired: true });
+        // An SMS code never opens admin, even for an admin, even when asked for.
+        const sms = await login(app, '9899999991', 'admin');
+        expect(sms.body.workspace).toBeNull();
+        expect(sms.body.workspaces.map((w: any) => w.kind)).not.toContain('ADMIN');
+        await http(app, sms.token).post('/auth/mfa/verify').send({ code: await totpCode(secret) }).expect(200);
+        await http(app, sms.token).post('/auth/workspace').send({ kind: 'ADMIN' }).expect(403);
+        // An old admin-workspace session not opened by the passcode is refused too.
+        const user = await owner.user.findUniqueOrThrow({ where: { mobile: '919899999991' } });
+        const sid = (await owner.session.findFirstOrThrow({ where: { userId: user.id, revokedAt: null }, orderBy: { createdAt: 'desc' } })).id;
+        await owner.session.update({ where: { id: sid }, data: { workspace: 'ADMIN' } });
+        const old = await http(app, sms.token).get('/admin/clinics').expect(403);
+        expect(old.body.code).toBe('ADMIN_PASSCODE_ONLY');
+
+        await useAdminPasscodeFor('9899999991');
+        const r = await request(app.getHttpServer()).post('/auth/admin/passcode').send({ mobile: '9899999991', passcode: TEST_ADMIN_PASSCODE, tokenMode: 'bearer' }).expect(200);
+        expect(r.body).toMatchObject({ workspace: 'ADMIN', mfaRequired: true });
+        const token = r.body.token as string;
         const blocked = await http(app, token).get('/admin/clinics').expect(401);
         expect(blocked.body.code).toBe('MFA_REQUIRED');
         await http(app, token).get('/auth/sessions').expect(401); // everything waits for MFA
@@ -234,9 +249,13 @@ describe('security: authentication, workspaces and authorization', () => {
         const code = await totpCode(secret);
         await http(app, token).post('/auth/mfa/verify').send({ code }).expect(200);
         await http(app, token).get('/admin/clinics').expect(200);
+        // Turning the passcode off (or pointing it at another number) closes admin at once.
+        process.env.ADMIN_PASSCODE_MOBILE = '9899999000';
+        await http(app, token).get('/admin/clinics').expect(403);
+        await useAdminPasscodeFor('9899999991');
         // The same code cannot be replayed on another session.
-        const again = await login(app, '9899999991', 'admin');
-        await http(app, again.token).post('/auth/mfa/verify').send({ code }).expect(400);
+        const again = await request(app.getHttpServer()).post('/auth/admin/passcode').send({ mobile: '9899999991', passcode: TEST_ADMIN_PASSCODE, tokenMode: 'bearer' }).expect(200);
+        await http(app, again.body.token).post('/auth/mfa/verify').send({ code }).expect(400);
       });
 
       it('admins see no patient data and cannot enter a clinic', async () => {

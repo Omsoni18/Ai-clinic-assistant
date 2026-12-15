@@ -34,8 +34,8 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `SMS_PROVIDER` | **Req** | `msg91` to send sign-in codes by SMS. Anything else: production answers 503 "not set up" instead of pretending a code was sent. |
 | `MSG91_AUTH_KEY` | **Req** with msg91 | MSG91 account auth key. |
 | `MSG91_OTP_TEMPLATE_ID` | **Req** with msg91 | DLT-approved MSG91 OTP template; its text must contain `##OTP##`. |
-| `ADMIN_PASSCODE_HASH` | Opt | Turns on platform-admin sign-in with a passcode at `/login/admin`. Only the salted scrypt hash, made with `pnpm --filter @clinic/api admin-passcode-hash`; never the passcode itself. The authenticator app is still required (set up on the first passcode sign-in). Five wrong tries lock it for an hour. |
-| `ADMIN_PASSCODE_MOBILE` | With the hash | The one mobile number the passcode works for. That number becomes a Super admin on its first passcode sign-in. |
+| `ADMIN_PASSCODE_HASH` | Req for admin | The **only** way into platform admin: sign-in with a passcode at `/login/admin` (SMS codes never open admin). Empty = admin is closed. Only the salted scrypt hash, made with `pnpm --filter @clinic/api admin-passcode-hash`; never the passcode itself. The authenticator app is still required (set up on the first passcode sign-in). Five wrong tries lock it for an hour. |
+| `ADMIN_PASSCODE_MOBILE` | Req for admin | The one mobile number the passcode works for. That number becomes a Super admin on its first passcode sign-in. Changing it closes admin for the previous number at once. |
 | `OTP_RESEND_SECONDS`, `OTP_CODES_PER_15_MIN`, `OTP_IP_REQUESTS_PER_15_MIN`, `OTP_IP_VERIFIES_PER_15_MIN`, `OTP_FAILURES_BEFORE_LOCK`, `OTP_LOCK_MINUTES` | Opt | Code limits and lockouts (defaults 30 s, 5, 30, 60, 10, 60 min). |
 | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Opt | Session expiry (defaults 240 min idle, 12 h). |
 | `STEP_UP_MINUTES` | Opt | How long a second check counts for refunds, exports and similar (default 10). |

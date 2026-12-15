@@ -3,6 +3,8 @@
  *   pnpm --filter @clinic/api platform-admin grant 98XXXXXXXX [SUPER|SECURITY|BILLING|SUPPORT]
  *   pnpm --filter @clinic/api platform-admin revoke 98XXXXXXXX
  *   pnpm --filter @clinic/api platform-admin mfa-reset 98XXXXXXXX
+ * Granting sets the admin role only: admin itself opens solely through the admin passcode
+ * (ADMIN_PASSCODE_HASH / ADMIN_PASSCODE_MOBILE) at /login/admin.
  * A new admin (or a reset) prints an authenticator secret and recovery codes once. Hand them
  * to the person directly; they are not stored in readable form anywhere.
  */

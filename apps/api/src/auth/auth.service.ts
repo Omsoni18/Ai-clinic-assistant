@@ -155,8 +155,7 @@ export class AuthService {
     }));
     const patientClinics = await tx.patient.groupBy({ by: ['clinicId'], where: { mobile: user.mobile, erasedAt: null } });
     if (patientClinics.length) out.push({ kind: 'PATIENT', clinics: patientClinics.length });
-    const prole = user.platformRole ?? (user.platformAdmin ? PlatformRole.SUPER : null);
-    if (prole) out.push({ kind: 'ADMIN', role: prole, mfaEnrolled: !!user.mfaEnabledAt });
+    // Platform admin is never offered here: it opens only through the admin passcode sign-in.
     return out;
   }
 
@@ -182,7 +181,7 @@ export class AuthService {
       const workspaces = await this.workspacesFor(tx, user.id);
       const pick = this.autoPick(workspaces, intent);
       const clinicId = pick?.kind === 'CLINIC' ? pick.clinicId : null;
-      const { token, sessionId } = await startSession(tx, user.id, clinicId, meta, { workspace: pick ? (pick.kind as Workspace) : null });
+      const { token, sessionId } = await startSession(tx, user.id, clinicId, meta, { workspace: pick ? (pick.kind as Workspace) : null, via: 'otp' });
       const assessment = await this.assessLogin(tx, user.id, meta);
       await this.events.record({
         type: 'login_success', userId: user.id, clinicId, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash,
@@ -202,7 +201,7 @@ export class AuthService {
       workspaces,
       workspace: pick?.kind ?? null,
       clinics,
-      platformAdmin: workspaces.some((w) => w.kind === 'ADMIN'),
+      platformAdmin: false, // admin opens only through the passcode sign-in
       mfaRequired: !!user.mfaEnabledAt,
       clinicId: pick?.kind === 'CLINIC' ? pick.clinicId : null,
       role: pick?.kind === 'CLINIC' ? pick.role : null,
@@ -240,7 +239,7 @@ export class AuthService {
         user = await tx.user.update({ where: { id: user.id }, data: { platformAdmin: true, platformRole: PlatformRole.SUPER } });
         await tx.platformAuditLog.create({ data: { userId: user.id, action: 'grant_admin', meta: { targetUserId: user.id, role: PlatformRole.SUPER, via: 'admin_passcode' } } });
       }
-      const { token, sessionId } = await startSession(tx, user.id, null, meta, { workspace: Workspace.ADMIN });
+      const { token, sessionId } = await startSession(tx, user.id, null, meta, { workspace: Workspace.ADMIN, via: 'admin_passcode' });
       // Counts as a fresh check, so the authenticator can be set up straight away.
       await tx.session.update({ where: { id: sessionId }, data: { stepUpAt: new Date() } });
       await this.events.record({
@@ -305,7 +304,7 @@ export class AuthService {
       await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'switched' } });
       const clinicId = opt.kind === 'CLINIC' ? opt.clinicId : null;
       // The authenticator check already passed on this device carries over to the new session.
-      const started = await startSession(tx, userId, clinicId, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, { workspace: opt.kind as Workspace, mfaAt: old.mfaAt });
+      const started = await startSession(tx, userId, clinicId, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, { workspace: opt.kind as Workspace, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | null) ?? undefined });
       await this.events.record({ type: 'workspace_opened', userId, clinicId, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash ?? old.deviceHash, meta: { kind: opt.kind } }, tx);
       return { ...started, workspace: opt.kind, clinicId, role: opt.kind === 'CLINIC' ? opt.role : null };
     });
@@ -358,7 +357,7 @@ export class AuthService {
       await tx.user.update({ where: { id: userId }, data: { name: input.ownerName } });
       await tx.membership.create({ data: { userId, clinicId: clinic.id, role: Role.OWNER } });
       const old = await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'switched' } });
-      const started = await startSession(tx, userId, clinic.id, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, { workspace: Workspace.CLINIC, mfaAt: old.mfaAt });
+      const started = await startSession(tx, userId, clinic.id, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, { workspace: Workspace.CLINIC, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | null) ?? undefined });
       return { clinic, ...started, role: Role.OWNER };
     });
   }
@@ -371,12 +370,7 @@ export class AuthService {
     if (user.mfaEnabledAt) throw new BadRequestException('An authenticator is already set up. Turn it off first to replace it.');
     // Admins set theirs up from the server, except the passcode admin's first set-up in that same session.
     const viaPasscode = !!sessionId && !!env.adminPasscodeHash && user.mobile === env.adminPasscodeMobile
-      && (await this.db.system((tx) => tx.securityEvent.count({
-        where: { userId, type: 'login_success', AND: [
-          { meta: { path: ['sessionId'], equals: sessionId } },
-          { meta: { path: ['method'], equals: 'admin_passcode' } },
-        ] },
-      }))) > 0;
+      && (await this.db.system((tx) => tx.session.count({ where: { id: sessionId, userId, via: 'admin_passcode', revokedAt: null } }))) > 0;
     if ((user.platformRole || user.platformAdmin) && !viaPasscode) {
       throw new ForbiddenException('Platform admin authenticators are set up from the server only (platform-admin mfa-reset).');
     }

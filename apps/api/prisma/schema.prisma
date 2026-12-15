@@ -535,6 +535,8 @@ model Session {
   /// SHA-256 of the device cookie, to recognise a returning device.
   deviceHash String?   @map("device_hash")
   revokedReason String? @map("revoked_reason")
+  /// How this session was signed in: otp | admin_passcode. Platform admin needs admin_passcode.
+  via        String?
 
   @@index([userId])
   @@index([clinicId])
