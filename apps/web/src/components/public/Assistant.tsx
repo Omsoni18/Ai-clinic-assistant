@@ -23,7 +23,8 @@ export function Assistant() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [turns]);
+  // Braces matter: newer browsers return a Promise from scrollIntoView, which React would treat as a cleanup.
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [turns]);
 
   const send = async (message: string) => {
     if (!message.trim() || busy) return;

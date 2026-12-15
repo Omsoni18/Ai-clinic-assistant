@@ -22,11 +22,11 @@ export const NAV = [
 
 export function Brand({ light = false }: { light?: boolean }) {
   return (
-    <Link href="/" className="flex items-center gap-2.5" aria-label="AI Clinic Assistant home">
+    <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="AI Clinic Assistant home">
       <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-md ${light ? 'bg-white text-teal' : 'bg-teal text-white'} shadow-[3px_3px_0_0_#9fe3cf]`}>
         <ClinicIcon className="h-[18px] w-[18px]" />
       </span>
-      <span className={`text-[15px] font-extrabold tracking-tight ${light ? 'text-white' : 'text-ink'}`}>AI Clinic Assistant</span>
+      <span className={`whitespace-nowrap text-[15px] font-extrabold tracking-tight ${light ? 'text-white' : 'text-ink'}`}>AI Clinic Assistant</span>
     </Link>
   );
 }
@@ -44,7 +44,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const workspace = useWorkspaceHref();
-  useEffect(() => setOpen(false), [path]);
+  useEffect(() => { setOpen(false); }, [path]);
   const active = (href: string) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
 
   return (
