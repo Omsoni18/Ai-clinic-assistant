@@ -144,16 +144,18 @@ export function InkHelix({
   return <canvas ref={ref} aria-hidden className={`pointer-events-none ${className}`} />;
 }
 
-/** The app's mark: a medical cross, drawn as a line icon so it takes the colour of its text. Fits every kind of clinic. */
+/** The app's mark: a twisting helix that echoes the animated helix, drawn as a line icon so it takes the colour of its text. Fits every business type. */
 export function ClinicIcon({ className = 'h-5 w-5' }: { className?: string }) {
   return (
     <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M9 3.5h6v5.5h5.5v6H15v5.5H9V15H3.5V9H9z" />
+      <path d="M7 2.5c0 4.5 10 5 10 9.5s-10 5-10 9.5" />
+      <path d="M17 2.5c0 4.5-10 5-10 9.5s10 5 10 9.5" />
+      <path d="M8.5 5.5h7M8.5 18.5h7" />
     </svg>
   );
 }
 
-/** Medical cross in a thin green ring. */
+/** Helix mark in a thin green ring. */
 export function Logo({ size = 'md' }: { size?: 'md' | 'lg' }) {
   const box = size === 'lg' ? 'h-14 w-14' : 'h-9 w-9';
   return (
