@@ -39,6 +39,9 @@ services:
         sync: false
       - key: ADMIN_PASSCODE_MOBILE
         sync: false
+      # Key for hashing hospital, clinic and administrator access codes. Generated once; never change it.
+      - key: ACCESS_CODE_PEPPER
+        generateValue: true
       - key: APP_DB_PASSWORD
         generateValue: true
       - key: JWT_SECRET
