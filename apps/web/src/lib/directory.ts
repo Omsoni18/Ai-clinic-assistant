@@ -4,6 +4,35 @@ import { API_URL } from './api';
 
 export type Category = 'doctor' | 'clinic' | 'hospital' | 'company' | 'finance';
 
+/**
+ * One published contact of a provider, a branch or a doctor. phone and whatsapp are present
+ * only when the provider verified them by OTP; the API never returns an unverified number.
+ */
+export interface PublicContact {
+  id: string;
+  purpose: string;
+  label: string;
+  contactPerson: string | null;
+  department: string | null;
+  /** E.164, e.g. +919876543210 */
+  phone: string | null;
+  /** E.164, e.g. +919876543210 */
+  whatsapp: string | null;
+  email: string | null;
+  workingHours: string | null;
+  preferredMethod: string | null;
+  isPrimary: boolean;
+}
+
+/** How to reach a doctor: their own verified professional number, or the clinic's. */
+export interface DoctorContact {
+  source: 'doctor' | 'clinic';
+  phone: string | null;
+  whatsapp: string | null;
+  contacts: PublicContact[];
+  consultationPrefs: string | null;
+}
+
 export interface DoctorCard {
   id: string;
   role: string;
@@ -13,6 +42,7 @@ export interface DoctorCard {
   registration: { council: string; number: string; status: 'provided_by_clinic' } | null;
   feeRupees: number;
   nextAvailable: { date: string; time: string; freeSlots: number } | null;
+  contact?: DoctorContact | null;
 }
 
 export interface ProviderCard {
@@ -22,7 +52,10 @@ export interface ProviderCard {
   description: string | null;
   services: string[];
   email: string | null;
+  /** The provider's own verified WhatsApp, digits only. Never a platform number. */
   whatsapp: string | null;
+  /** The provider's own published contacts. */
+  contacts?: PublicContact[];
   facilityType: string;
   facilityLabel: string;
   kind: string;
@@ -58,8 +91,8 @@ export interface SearchResponse {
 
 export interface ProviderPage extends ProviderCard {
   slots: Record<string, { date: string; slots: { startsAt: string; time: string; branchId?: string | null }[] }[]>;
-  /** Branches the provider's people work at, when it has more than its main address. */
-  branches?: { id: string; name: string; address: string | null }[];
+  /** Branches the provider's people work at or that publish their own contacts. A branch lists only its own contacts. */
+  branches?: { id: string; name: string; address: string | null; contacts?: PublicContact[] }[];
   hours: Record<string, { weekday: number; start: string; end: string }[]>;
 }
 
@@ -89,13 +122,39 @@ export const CATEGORY_INFO: Record<Category | 'nearby', { title: string; plural:
   nearby: { title: 'Nearby Services', plural: 'providers near you', href: '/nearby', blurb: 'Discover verified healthcare and professional services around your selected location.', cta: 'Explore Nearby' },
 };
 
-export const ENQUIRY = 'Hello, I found your profile on AI Clinic Assistant. I would like to enquire about your services and availability.';
+export const ENQUIRY = 'Hello, I found your profile on AI Clinic Assistant. I would like to enquire about your services.';
 
-/** tel: link from the registered number, digits and + only. */
-export const telLink = (phone: string | null) => (phone ? `tel:${phone.replace(/[^\d+]/g, '')}` : null);
+/** First message for WhatsApp, worded for the provider the visitor picked. The visitor can edit it. */
+export function enquiryFor(to: { name: string; kind?: 'doctor' | 'hospital' | 'clinic' | 'company' | 'finance'; branch?: string | null }): string {
+  const who = to.branch ? `${to.name} (${to.branch})` : to.name;
+  if (to.kind === 'doctor') return `Hello ${to.name}, I found your profile on AI Clinic Assistant. I would like to enquire about a consultation.`;
+  if (to.kind === 'clinic' || to.kind === 'hospital') return `Hello ${who}, I found your profile on AI Clinic Assistant. I would like to enquire about an appointment.`;
+  return `Hello ${who}, I found your profile on AI Clinic Assistant. I would like to enquire about your services.`;
+}
 
-/** Official WhatsApp click-to-chat. The visitor sees and can edit the message before sending. */
-export const waLink = (digits: string | null, text = ENQUIRY) => (digits ? `https://wa.me/${digits.replace(/\D/g, '')}?text=${encodeURIComponent(text)}` : null);
+/** tel: link, e.g. tel:+919876543210. Null when there is no number, so no empty button is drawn. */
+export const telLink = (phone: string | null | undefined) => {
+  const d = phone?.replace(/[^\d+]/g, '') ?? '';
+  if (!/\d{6,}/.test(d)) return null;
+  return `tel:${d.startsWith('+') ? d : `+${d}`}`;
+};
+
+/**
+ * Official click-to-chat: https://wa.me/<country code and number>, digits only (no +, no spaces),
+ * with the message encoded. The visitor sees and can edit the message; nothing is sent for them.
+ */
+export const waLink = (number: string | null | undefined, text = ENQUIRY) => {
+  const d = number?.replace(/\D/g, '') ?? '';
+  return d.length >= 8 ? `https://wa.me/${d}?text=${encodeURIComponent(text)}` : null;
+};
+
+/** "+91 98765 43210" for Indian numbers. */
+export function phoneNice(n: string | null | undefined): string {
+  if (!n) return '';
+  const d = n.replace(/\D/g, '');
+  const m = /^91(\d{5})(\d{5})$/.exec(d);
+  return m ? `+91 ${m[1]} ${m[2]}` : `+${d}`;
+}
 
 export const profileHref = (p: Pick<ProviderCard, 'id'>) => `/listing/${p.id}`;
 

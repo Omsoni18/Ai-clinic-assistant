@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { pub, dateNice, hoursSummary, time12, type DoctorCard, type ProviderCard } from '@/lib/directory';
-import { Actions, Empty, Skeleton, VerifiedBadge } from '@/components/public/Cards';
+import { pub, dateNice, enquiryFor, hoursSummary, time12, type DoctorCard, type ProviderCard } from '@/lib/directory';
+import { Actions, ContactList, Empty, Skeleton, VerifiedBadge } from '@/components/public/Cards';
+import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
 import { Icon } from '@/components/public/Icons';
 import { PublicShell } from '@/components/public/PublicShell';
 
@@ -16,6 +17,11 @@ export default function DoctorPage() {
   const [d, setD] = useState<Doctor | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { pub<Doctor>(`/directory/doctors/${id}`).then(setD).catch((e) => setError(e.message)); }, [id]);
+  // The doctor's own verified professional number when they offer direct enquiries; otherwise the clinic's.
+  const own = d?.contact?.source === 'doctor';
+  const nums = d ? { phone: d.contact?.phone ?? null, whatsapp: d.contact?.whatsapp?.replace(/\D/g, '') ?? null } : { phone: null, whatsapp: null };
+  const enquiry = d ? (own ? enquiryFor({ name: d.name, kind: 'doctor' }) : enquiryFor({ name: d.provider.name, kind: d.provider.category })) : '';
+  useWhatsAppTarget(nums.whatsapp, d ? (own ? d.name : d.provider.name) : null);
   const initials = d?.name.replace(/^Dr\.?\s*/i, '').split(/\s+/).map((x) => x[0]).slice(0, 2).join('').toUpperCase();
 
   return (
@@ -40,7 +46,12 @@ export default function DoctorPage() {
                   {d.feeRupees > 0 && <div><dt className="text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Consultation fee</dt><dd>₹{d.feeRupees.toLocaleString('en-IN')} (set by the clinic)</dd></div>}
                   {d.workingHours.length > 0 && <div><dt className="text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Working hours</dt><dd>{hoursSummary(d.workingHours)}</dd></div>}
                   <div><dt className="text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">Medical registration</dt><dd>{d.registration ? <>{d.registration.number}, {d.registration.council}<div className="text-xs text-amber-700">Provided by the clinic. Not yet checked against the medical council register.</div></> : 'Not provided'}</dd></div>
-                  <div className="pt-2"><Actions p={d.provider} compact /></div>
+                  {d.contact?.consultationPrefs && <div><dt className="text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">How to reach</dt><dd>{d.contact.consultationPrefs}</dd></div>}
+                  <div className="pt-2">
+                    <div className="mb-2 text-xs text-slate-500">{own ? `Contact ${d.name} directly (numbers registered by the doctor).` : `Contact through ${d.provider.name}.`}</div>
+                    <Actions p={{ ...d.provider, ...nums }} enquiry={enquiry} compact />
+                    {d.contact && d.contact.contacts.length > 0 && <div className="mt-3"><ContactList contacts={d.contact.contacts} enquiry={enquiry} /></div>}
+                  </div>
                 </dl>
                 <div className="pub-card p-5">
                   <h2 className="font-bold">Open slots</h2>

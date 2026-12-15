@@ -25,6 +25,7 @@ export default function SettingsPage() {
         <h1 className="h1">{t('Clinic settings')}</h1>
         <div className="flex flex-wrap gap-2">
           <Link href="/settings/listing" className="btn-secondary">{t('Public listing')}</Link>
+          <Link href="/settings/contacts" className="btn-secondary">{t('Contact information')}</Link>
           <Link href="/settings/plan" className="btn-secondary">{t('Plan and billing')}</Link>
         </div>
       </div>

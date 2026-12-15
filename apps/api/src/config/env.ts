@@ -45,6 +45,8 @@ export const env = {
   get msg91AuthKey() { return (process.env.MSG91_AUTH_KEY ?? '').trim(); },
   /** DLT-approved MSG91 OTP template id (the template text must contain ##OTP##). */
   get msg91OtpTemplateId() { return (process.env.MSG91_OTP_TEMPLATE_ID ?? '').trim(); },
+  /** Optional DLT template for provider contact verification codes; the sign-in template is used when empty. */
+  get msg91ContactTemplateId() { return (process.env.MSG91_CONTACT_TEMPLATE_ID ?? '').trim(); },
   /** Platform-admin passcode sign-in: scrypt hash (see src/auth/admin-passcode.ts). Empty turns it off. */
   get adminPasscodeHash() { return (process.env.ADMIN_PASSCODE_HASH ?? '').trim(); },
   /** The one mobile number the admin passcode works for (10 digits or with 91). */
@@ -71,4 +73,9 @@ export const env = {
   get whatsappVerifyToken() { return process.env.WHATSAPP_VERIFY_TOKEN ?? ''; },
   get whatsappAppSecret() { return process.env.WHATSAPP_APP_SECRET ?? ''; },
   get whatsappGraphVersion() { return process.env.WHATSAPP_GRAPH_VERSION ?? 'v23.0'; },
+  /** The platform's own WhatsApp Business phone_number_id, used only to send contact verification codes. */
+  get whatsappPlatformPhoneNumberId() { return (process.env.WHATSAPP_PLATFORM_PHONE_NUMBER_ID ?? '').trim(); },
+  /** Approved WhatsApp authentication template (one code parameter, copy-code button). */
+  get whatsappVerifyTemplate() { return (process.env.WHATSAPP_VERIFY_TEMPLATE ?? 'contact_verification').trim(); },
+  get whatsappVerifyTemplateLang() { return (process.env.WHATSAPP_VERIFY_TEMPLATE_LANG ?? 'en').trim(); },
 };

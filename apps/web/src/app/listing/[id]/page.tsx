@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { pub, dateNice, hoursSummary, time12, addressLine, type ProviderPage } from '@/lib/directory';
-import { Actions, Empty, Skeleton, VerifiedBadge } from '@/components/public/Cards';
+import { useEffect, useMemo, useState } from 'react';
+import { pub, dateNice, enquiryFor, hoursSummary, phoneNice, time12, addressLine, type ProviderPage, type PublicContact } from '@/lib/directory';
+import { Actions, ContactList, Empty, NumberVerified, Skeleton, VerifiedBadge } from '@/components/public/Cards';
 import { Icon } from '@/components/public/Icons';
 import { MapView } from '@/components/public/MapView';
 import { PublicShell } from '@/components/public/PublicShell';
@@ -27,9 +27,21 @@ export default function ListingPage() {
   );
 }
 
+/** First verified phone and WhatsApp in a list of contacts (main one first). */
+function firstNumbers(list: PublicContact[]) {
+  const wa = list.find((c) => c.isPrimary && c.whatsapp) ?? list.find((c) => c.purpose === 'whatsapp_appointments' && c.whatsapp) ?? list.find((c) => c.whatsapp);
+  return { phone: list.find((c) => c.phone)?.phone ?? null, whatsapp: wa?.whatsapp?.replace(/\D/g, '') ?? null };
+}
+
 function Profile({ p }: { p: ProviderPage }) {
-  useWhatsAppTarget(p.whatsapp, p.name);
   const healthcare = p.category === 'clinic' || p.category === 'hospital';
+  // The visitor picks the organisation or one of its branches; each uses only its own numbers.
+  const [branchId, setBranchId] = useState('');
+  const branch = p.branches?.find((b) => b.id === branchId) ?? null;
+  const contacts = useMemo(() => (branch ? branch.contacts ?? [] : p.contacts ?? []), [branch, p.contacts]);
+  const nums = branch ? firstNumbers(contacts) : { phone: p.phone, whatsapp: p.whatsapp };
+  const enquiry = enquiryFor({ name: p.name, kind: p.category, branch: branch?.name });
+  useWhatsAppTarget(nums.whatsapp, branch ? `${p.name} (${branch.name})` : p.name);
   const staffWord = healthcare ? 'Doctors' : p.category === 'finance' ? 'Professionals' : 'Team';
   return (
     <>
@@ -39,18 +51,35 @@ function Profile({ p }: { p: ProviderPage }) {
           <div className="flex flex-wrap items-center gap-2"><span className="pub-chip">{p.category === 'hospital' ? p.facilityLabel : p.kind}</span><VerifiedBadge at={p.verifiedAt} /></div>
           <h1 className="mt-3 text-4xl font-black tracking-tight sm:text-5xl">{p.name}</h1>
           {p.description && <p className="mt-3 max-w-2xl text-slate-600">{p.description}</p>}
-          <div className="mt-5"><Actions p={p} bookHref={p.bookable ? `/appointment/${p.id}` : null} compact /></div>
+          <div className="mt-5"><Actions p={{ ...p, ...nums }} bookHref={p.bookable ? `/appointment/${p.id}` : null} enquiry={enquiry} compact /></div>
         </div>
         <dl className="pub-card grid gap-3 p-5 text-sm">
           {(p.address || p.city) && <Row icon="pin" label="Address">{addressLine(p)}</Row>}
-          {p.phone && <Row icon="phone" label="Phone"><a href={`tel:${p.phone.replace(/[^\d+]/g, '')}`} className="text-teal hover:underline">{p.phone}</a></Row>}
-          {p.whatsapp && <Row icon="whatsapp" label="WhatsApp">+{p.whatsapp}</Row>}
+          {nums.phone && <Row icon="phone" label={branch ? `Phone (${branch.name})` : 'Phone'}><a href={`tel:${nums.phone}`} className="text-teal hover:underline">{phoneNice(nums.phone)}</a><NumberVerified /></Row>}
+          {nums.whatsapp && <Row icon="whatsapp" label={branch ? `WhatsApp (${branch.name})` : 'WhatsApp'}>{phoneNice(nums.whatsapp)}<NumberVerified /></Row>}
           {p.email && <Row icon="mail" label="Email"><a href={`mailto:${p.email}`} className="text-teal hover:underline">{p.email}</a></Row>}
           {p.openingHours && <Row icon="clock" label="Working hours">{p.openingHours}</Row>}
           {p.website && <Row icon="globe" label="Website"><a href={p.website} target="_blank" rel="noopener noreferrer nofollow" className="text-teal hover:underline">{p.website.replace(/^https?:\/\//, '')}</a></Row>}
           {p.location && <Row icon="map" label="Map coordinates">{p.location.lat.toFixed(5)}, {p.location.lng.toFixed(5)}</Row>}
         </dl>
       </header>
+
+      <section className="mt-10" aria-labelledby="contact-h">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <h2 id="contact-h" className="text-xl font-extrabold">Contact {branch ? branch.name : p.name}</h2>
+          {(p.branches?.length ?? 0) > 0 && (
+            <label className="text-sm"><span className="mr-2 text-slate-500">Branch</span>
+              <select className="pub-input inline-block w-auto" value={branchId} onChange={(e) => setBranchId(e.target.value)} data-testid="branch-select">
+                <option value="">Main ({p.city ?? 'head office'})</option>
+                {p.branches!.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+        {branch?.address && <p className="mt-1 text-sm text-slate-600">{branch.address}</p>}
+        <p className="mt-1 text-xs text-slate-500">These numbers are registered and managed by {p.name}{branch ? ` for its ${branch.name} branch` : ''}. You contact them directly.</p>
+        <div className="mt-4"><ContactList contacts={contacts} enquiry={enquiry} empty={branch ? 'This branch has not published its own phone or WhatsApp number yet. Choose "Main" to see the main contacts.' : 'This provider has not published a verified phone or WhatsApp number yet.'} /></div>
+      </section>
 
       {p.services.length > 0 && (
         <section className="mt-10">
@@ -76,6 +105,7 @@ function Profile({ p }: { p: ProviderPage }) {
                   </div>
                   {d.registration && <p className="mt-2 text-xs text-slate-500">Reg. {d.registration.number}, {d.registration.council}: as provided by the clinic, not yet checked against the council register.</p>}
                   {(p.hours[d.id] ?? []).length > 0 && <p className="mt-2 text-xs text-slate-600">Hours: {hoursSummary(p.hours[d.id] ?? [])}</p>}
+                  {d.contact?.source === 'doctor' && (d.contact.phone || d.contact.whatsapp) && <p className="mt-2 text-xs text-slate-600">Direct: {[d.contact.phone && `phone ${phoneNice(d.contact.phone)}`, d.contact.whatsapp && `WhatsApp ${phoneNice(d.contact.whatsapp)}`].filter(Boolean).join(' · ')}</p>}
                   <div className="mt-3 text-sm">{days.length ? `Next: ${dateNice(days[0].date)}, ${time12(days[0].slots[0].time)} · ${days.reduce((n, x) => n + x.slots.length, 0)} open slots this week` : 'No open slots in the next 7 days'}</div>
                   {days.length > 0 && <Link href={`/appointment/${p.id}?doctor=${d.id}`} className="pub-btn-primary mt-3 !px-3 !py-1.5 !text-xs"><Icon name="calendar" /> Book Appointment</Link>}
                 </article>

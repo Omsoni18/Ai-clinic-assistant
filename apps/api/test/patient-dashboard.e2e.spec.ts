@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { resetRateLimits } from '../src/common/rate-limit';
-import { adminLogin, bootApp, http, login, loginTo, nextMonday, owner, resetDb, seedClinic } from './helpers';
+import { adminLogin, bootApp, http, login, loginTo, nextMonday, owner, resetDb, seedClinic, verifiedContact } from './helpers';
 
 /**
  * The patient/client dashboard: appointments at every provider, booking, rescheduling and
@@ -31,6 +31,8 @@ describe('patient and client dashboard', () => {
     ca = await seedClinic('Mehta Tax Office', '97600');
     await owner.clinic.update({ where: { id: dental.clinic.id }, data: { whatsappNumber: '+919876511111' } });
     await owner.clinic.update({ where: { id: ca.clinic.id }, data: { specialty: 'ca', whatsappNumber: '+919876522222' } });
+    await verifiedContact(dental.clinic.id, { phone: '+912651111111', whatsapp: '+919876511111' });
+    await verifiedContact(ca.clinic.id, { whatsapp: '+919876522222' });
     // Two branches: Monday mornings 10–11 at A, 11–12 at B.
     const a = await owner.branch.create({ data: { clinicId: dental.clinic.id, name: 'Alkapuri', address: '1 RC Dutt Road' } });
     const b = await owner.branch.create({ data: { clinicId: dental.clinic.id, name: 'Manjalpur', address: '9 Lalbaug' } });

@@ -93,7 +93,7 @@ export default function ListingSettings() {
             {l.listed
               ? <button className="btn-secondary w-full" disabled={busy} onClick={() => save(false)}>{t('Take my profile off the website')}</button>
               : <button className="btn-primary w-full" disabled={busy} onClick={() => save(true)}>{t('Ask to be listed')}</button>}
-            <p className="text-xs text-slate-500">{t('The phone, WhatsApp number, name and address come from Settings. Doctors, their fees and hours come from the Doctors section.')}</p>
+            <p className="text-xs text-slate-500">{t('The name and address come from Settings. Phone and WhatsApp numbers come from Contact information and show only once verified. Doctors, their fees and hours come from the Doctors section.')}</p>
             {l.status === 'verified' && <p className="text-xs text-slate-500">{t('Bookings made on the website appear in your queue like any other appointment.')}</p>}
           </aside>
         </div>

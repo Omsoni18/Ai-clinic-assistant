@@ -192,3 +192,23 @@ export async function adminLogin(app: INestApplication, mobile: string, role: 'S
   await request(app.getHttpServer()).post('/auth/mfa/verify').set('Authorization', `Bearer ${token}`).send({ code: await totpCode(secret) }).expect(200);
   return { token, body: r.body, secret };
 }
+
+/**
+ * Gives an organisation (or one of its branches or doctors) a contact whose numbers were
+ * verified by OTP, the way the contact settings page leaves it. Public pages show only these.
+ */
+export async function verifiedContact(clinicId: string, c: { phone?: string; whatsapp?: string; purpose?: string; branchId?: string; doctorId?: string; isPrimary?: boolean; label?: string }) {
+  return owner.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+    const at = new Date();
+    return tx.contactPoint.create({
+      data: {
+        clinicId, branchId: c.branchId ?? null, doctorId: c.doctorId ?? null,
+        purpose: c.purpose ?? (c.doctorId ? 'professional' : 'main'), label: c.label ?? null,
+        phone: c.phone ?? null, phoneVerifiedAt: c.phone ? at : null,
+        whatsapp: c.whatsapp ?? null, whatsappVerifiedAt: c.whatsapp ? at : null,
+        isPrimary: c.isPrimary ?? true,
+      },
+    });
+  });
+}

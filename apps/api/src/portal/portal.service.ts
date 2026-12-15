@@ -11,6 +11,8 @@ import { AppointmentStatus, PrescriptionStatus, ReminderStatus } from '../../gen
 import { addDays, istDate } from '../common/time';
 import { categoryOf, HEALTHCARE_KINDS } from '../discovery/specialties';
 import { directionsUrl } from '../discovery/discovery.service';
+import { buildPublicContacts } from '../contacts/contacts.service';
+import type { Tx } from '../db/prisma.service';
 
 /** How an appointment is grouped on the dashboard. */
 export type Bucket = 'pending' | 'confirmed' | 'completed' | 'cancelled';
@@ -223,12 +225,17 @@ export class PortalService {
     return { mobile, patients, map };
   }
 
-  /** The provider's public contact details, from its own registered record (never typed by the patient). */
-  private provider(c: { id: string; name: string; specialty: string; facilityType: string; address: string | null; area: string | null; city: string | null; pincode: string | null; phone: string | null; mapUrl: string | null; latitude: number | null; longitude: number | null; whatsappNumber: string | null }) {
+  /**
+   * The provider's public contact details: its own OTP-verified numbers from its contact
+   * settings (never typed by the patient, never a platform number). Read inside its tenant transaction.
+   */
+  private async provider(tx: Tx, c: { id: string; name: string; specialty: string; facilityType: string; address: string | null; area: string | null; city: string | null; pincode: string | null; mapUrl: string | null; latitude: number | null; longitude: number | null }) {
+    const rows = await tx.contactPoint.findMany({ where: { clinicId: c.id, branchId: null, doctorId: null } });
+    const { primary } = buildPublicContacts('clinic_only', rows, []);
     return {
       id: c.id, name: c.name, category: categoryOf(c.specialty, c.facilityType), healthcare: HEALTHCARE_KINDS.has(c.specialty),
       address: [c.address, c.area, c.city, c.pincode].filter(Boolean).join(', ') || null, city: c.city,
-      phone: c.phone, whatsapp: c.whatsappNumber ? c.whatsappNumber.replace(/\D/g, '') : null,
+      phone: primary.phone, whatsapp: primary.whatsapp ? primary.whatsapp.replace(/\D/g, '') : null,
       mapUrl: c.mapUrl, directionsUrl: directionsUrl(c),
     };
   }
@@ -257,7 +264,7 @@ export class PortalService {
           select: { doctorId: true, weekday: true, startTime: true, endTime: true, branch: { select: { id: true, name: true, address: true } } },
         }) : [];
         for (const id of ids) await this.audit.log(tx, { clinicId, userId: u.userId, ip: u.ip }, 'read', 'patient', id, { via: 'portal', view: 'appointments' });
-        const provider = this.provider(clinic);
+        const provider = await this.provider(tx, clinic);
         return appts.map((a) => {
           const day = istDate(a.startsAt);
           const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }).format(a.startsAt);
@@ -378,7 +385,7 @@ export class PortalService {
         }) : [];
         if (conv) await this.audit.log(tx, { clinicId, userId: u.userId, ip: u.ip }, 'read', 'conversation', conv.id, { via: 'portal' });
         return {
-          provider: this.provider(clinic),
+          provider: await this.provider(tx, clinic),
           integrated: !!clinic.whatsappPhoneNumberId,
           messages: messages.reverse().map((m) => ({ id: m.id, at: m.createdAt, fromMe: m.direction === 'IN', author: m.author, kind: m.kind, text: m.content, status: m.status })),
         };

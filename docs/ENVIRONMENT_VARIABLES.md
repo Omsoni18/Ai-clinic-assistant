@@ -34,6 +34,7 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `SMS_PROVIDER` | **Req** | `msg91` to send sign-in codes by SMS. Anything else: production answers 503 "not set up" instead of pretending a code was sent. |
 | `MSG91_AUTH_KEY` | **Req** with msg91 | MSG91 account auth key. |
 | `MSG91_OTP_TEMPLATE_ID` | **Req** with msg91 | DLT-approved MSG91 OTP template; its text must contain `##OTP##`. |
+| `MSG91_CONTACT_TEMPLATE_ID` | Opt | DLT template for provider phone verification codes. Empty uses the sign-in OTP template. |
 | `ADMIN_PASSCODE_HASH` | Req for admin | The **only** way into platform admin: sign-in with a passcode at `/login/admin` (SMS codes never open admin). Empty = admin is closed. Only the salted scrypt hash, made with `pnpm --filter @clinic/api admin-passcode-hash`; never the passcode itself. The authenticator app is still required (set up on the first passcode sign-in). Five wrong tries lock it for an hour. |
 | `ADMIN_PASSCODE_MOBILE` | Req for admin | The one mobile number the passcode works for. That number becomes a Super admin on its first passcode sign-in. Changing it closes admin for the previous number at once. |
 | `OTP_RESEND_SECONDS`, `OTP_CODES_PER_15_MIN`, `OTP_IP_REQUESTS_PER_15_MIN`, `OTP_IP_VERIFIES_PER_15_MIN`, `OTP_FAILURES_BEFORE_LOCK`, `OTP_LOCK_MINUTES` | Opt | Code limits and lockouts (defaults 30 s, 5, 30, 60, 10, 60 min). |
@@ -58,6 +59,8 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `WHATSAPP_VERIFY_TOKEN` | Req in cloud | Webhook verification token. |
 | `WHATSAPP_APP_SECRET` | Req in cloud | Webhook signature check. Unsigned webhooks are refused. |
 | `WHATSAPP_GRAPH_VERSION` | Opt | Graph API version. |
+| `WHATSAPP_PLATFORM_PHONE_NUMBER_ID` | Rec | The platform's own WhatsApp Business `phone_number_id`, used only to send contact verification codes to providers' WhatsApp numbers. Empty means WhatsApp numbers cannot be verified (outside dev mode). It is never shown as anyone's contact number. |
+| `WHATSAPP_VERIFY_TEMPLATE`, `WHATSAPP_VERIFY_TEMPLATE_LANG` | Opt | Approved WhatsApp *authentication* template (one code parameter, copy-code button) for those codes. Defaults `contact_verification`, `en`. |
 | `REMINDERS_ENABLED` | Opt | `false` stops the reminder scheduler. |
 
 ### Payments, plans, backups
