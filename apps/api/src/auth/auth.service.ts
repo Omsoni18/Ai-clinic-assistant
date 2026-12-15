@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException,
+  BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, UnauthorizedException,
 } from '@nestjs/common';
 import { createHash, createHmac, randomInt, timingSafeEqual } from 'crypto';
 import { PrismaService, type Tx } from '../db/prisma.service';
@@ -13,6 +13,7 @@ import { RateLimitService } from '../security/rate-limit.service';
 import { maskMobile, SecurityEventsService } from '../security/security-events.service';
 import { hashRecovery, newRecoveryCodes } from '../security/mfa';
 import { createOtpSender, type OtpSender } from '../sms/otp-sender';
+import { verifyPasscode } from './admin-passcode';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 /** Tries per code. */
@@ -32,6 +33,9 @@ const hmac = (purpose: string, mobile: string, code: string) =>
   createHmac('sha256', env.otpPepper).update(`${purpose}:${mobile}:${code}`).digest('hex');
 /** Rate-limit keys never hold a raw number. */
 const mobileKey = (mobile: string) => createHash('sha256').update(`m:${mobile}`).digest('hex').slice(0, 32);
+
+/** Hash of a random value, compared when passcode sign-in is off, so timing does not reveal it. */
+const DUMMY_HASH = 'scrypt:32768:8:1:AAAAAAAAAAAAAAAAAAAAAA==:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 
 const WRONG_CODE = 'That code is wrong or has expired. Request a new one.';
 
@@ -207,6 +211,60 @@ export class AuthService {
     };
   }
 
+  /**
+   * Platform-admin sign-in with the passcode set in ADMIN_PASSCODE_HASH, for the one number in
+   * ADMIN_PASSCODE_MOBILE. Replaces the SMS code for that person only. The authenticator app is
+   * still required before any admin action; on the very first passcode sign-in it can be set up
+   * from the Security page (the session counts as freshly verified). Wrong tries lock the passcode.
+   */
+  async adminPasscodeLogin(mobile: string, passcode: string, meta: SessionMeta = {}) {
+    const lockKey = 'admin-passcode-fail';
+    await this.limits.enforce(`admin-passcode-ip:${meta.ip ?? 'unknown'}`, 10, MIN15, 'Too many tries from this network. Try again in 15 minutes.');
+    if ((await this.limits.peek(lockKey, 3600_000)) >= 5) {
+      throw new HttpException({ message: 'Passcode sign-in is locked for an hour after too many wrong tries.', code: 'LOCKED' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const configured = !!env.adminPasscodeHash && !!env.adminPasscodeMobile;
+    // Always run the hash so a wrong number takes as long as a wrong passcode.
+    const ok = configured
+      ? verifyPasscode(passcode, env.adminPasscodeHash) && mobile === env.adminPasscodeMobile
+      : (verifyPasscode(passcode, DUMMY_HASH), false);
+    if (!ok) {
+      await this.limits.hit(lockKey, 3600_000);
+      await this.events.record({ type: 'login_failed', severity: 'warn', mobile, ip: meta.ip, userAgent: meta.userAgent, meta: { method: 'admin_passcode' } });
+      throw new UnauthorizedException(configured ? 'Wrong number or passcode.' : 'Passcode sign-in is not set up on this server.');
+    }
+    await this.limits.reset(lockKey);
+    const out = await this.db.system(async (tx) => {
+      let user = await tx.user.upsert({ where: { mobile }, create: { mobile }, update: {} });
+      if (!user.platformRole && !user.platformAdmin) {
+        user = await tx.user.update({ where: { id: user.id }, data: { platformAdmin: true, platformRole: PlatformRole.SUPER } });
+        await tx.platformAuditLog.create({ data: { userId: user.id, action: 'grant_admin', meta: { targetUserId: user.id, role: PlatformRole.SUPER, via: 'admin_passcode' } } });
+      }
+      const { token, sessionId } = await startSession(tx, user.id, null, meta, { workspace: Workspace.ADMIN });
+      // Counts as a fresh check, so the authenticator can be set up straight away.
+      await tx.session.update({ where: { id: sessionId }, data: { stepUpAt: new Date() } });
+      await this.events.record({
+        type: 'login_success', severity: 'warn', userId: user.id, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash,
+        meta: { workspace: 'ADMIN', method: 'admin_passcode', sessionId },
+      }, tx);
+      return { user, token, sessionId };
+    });
+    const workspaces = await this.db.system((tx) => this.workspacesFor(tx, out.user.id));
+    return {
+      user: { id: out.user.id, mobile: out.user.mobile, name: out.user.name },
+      workspaces,
+      workspace: 'ADMIN' as const,
+      clinics: [],
+      platformAdmin: true,
+      mfaRequired: !!out.user.mfaEnabledAt,
+      mfaEnrolmentRequired: !out.user.mfaEnabledAt,
+      clinicId: null,
+      role: null,
+      token: out.token,
+      sessionId: out.sessionId,
+    };
+  }
+
   /** A sign-in from a device and network never seen for this person, or after several wrong codes, is flagged. */
   private async assessLogin(tx: Tx, userId: string, meta: SessionMeta) {
     const prior = await tx.securityEvent.count({ where: { userId, type: 'login_success' } });
@@ -308,10 +366,18 @@ export class AuthService {
   // ---------------------------------------------------------------- MFA (authenticator app)
 
   /** Step 1 of turning on an authenticator: a new secret to scan. Not active until a code is confirmed. */
-  async mfaSetup(userId: string) {
+  async mfaSetup(userId: string, sessionId?: string) {
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
     if (user.mfaEnabledAt) throw new BadRequestException('An authenticator is already set up. Turn it off first to replace it.');
-    if (user.platformRole || user.platformAdmin) {
+    // Admins set theirs up from the server, except the passcode admin's first set-up in that same session.
+    const viaPasscode = !!sessionId && !!env.adminPasscodeHash && user.mobile === env.adminPasscodeMobile
+      && (await this.db.system((tx) => tx.securityEvent.count({
+        where: { userId, type: 'login_success', AND: [
+          { meta: { path: ['sessionId'], equals: sessionId } },
+          { meta: { path: ['method'], equals: 'admin_passcode' } },
+        ] },
+      }))) > 0;
+    if ((user.platformRole || user.platformAdmin) && !viaPasscode) {
       throw new ForbiddenException('Platform admin authenticators are set up from the server only (platform-admin mfa-reset).');
     }
     const secret = newTotpSecret();

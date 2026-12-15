@@ -924,4 +924,13 @@ export const hi: Record<string, string> = {
   'Changes are paused until you are back online.': 'इंटरनेट वापस आने तक बदलाव रुके हैं।',
   'You are offline.': 'आप ऑफ़लाइन हैं।',
   'Showing the queue saved at {time}. Changes are paused until you are back online.': '{time} पर सहेजी गई कतार दिख रही है। इंटरनेट वापस आने तक बदलाव रुके हैं।',
+  'Admin sign-in': 'एडमिन साइन-इन',
+  'Admin passcode': 'एडमिन पासकोड',
+  'Only for the platform owner. Too many wrong tries lock this sign-in for an hour.': 'केवल प्लेटफ़ॉर्म मालिक के लिए। कई गलत प्रयासों पर यह साइन-इन एक घंटे के लिए बंद हो जाता है।',
+  'Set up your authenticator app. It is required for platform admins.': 'अपना ऑथेंटिकेटर ऐप सेट करें। प्लेटफ़ॉर्म एडमिन के लिए यह ज़रूरी है।',
+  'Recovery codes': 'रिकवरी कोड',
+  'Each works once if you lose your phone. Save them somewhere safe now; they are not shown again.': 'फ़ोन खोने पर हर कोड एक बार काम करता है। इन्हें अभी सुरक्षित जगह रखें; ये दोबारा नहीं दिखेंगे।',
+  'I saved them, open admin': 'सहेज लिया, एडमिन खोलें',
+  'Back to sign-in': 'साइन-इन पर वापस',
+  'Sign in with the admin passcode instead': 'इसके बजाय एडमिन पासकोड से साइन इन करें',
 };

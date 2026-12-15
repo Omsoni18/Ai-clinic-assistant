@@ -14,7 +14,8 @@
     "backup": "ts-node --transpile-only src/backup/cli.ts backup",
     "backup:verify": "ts-node --transpile-only src/backup/cli.ts verify",
     "restore": "ts-node --transpile-only src/backup/cli.ts restore",
-    "platform-admin": "ts-node --transpile-only src/admin/cli.ts"
+    "platform-admin": "ts-node --transpile-only src/admin/cli.ts",
+    "admin-passcode-hash": "ts-node --transpile-only src/admin/passcode-hash.ts"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

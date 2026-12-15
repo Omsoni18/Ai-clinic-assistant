@@ -45,6 +45,13 @@ export const env = {
   get msg91AuthKey() { return (process.env.MSG91_AUTH_KEY ?? '').trim(); },
   /** DLT-approved MSG91 OTP template id (the template text must contain ##OTP##). */
   get msg91OtpTemplateId() { return (process.env.MSG91_OTP_TEMPLATE_ID ?? '').trim(); },
+  /** Platform-admin passcode sign-in: scrypt hash (see src/auth/admin-passcode.ts). Empty turns it off. */
+  get adminPasscodeHash() { return (process.env.ADMIN_PASSCODE_HASH ?? '').trim(); },
+  /** The one mobile number the admin passcode works for (10 digits or with 91). */
+  get adminPasscodeMobile() {
+    const d = (process.env.ADMIN_PASSCODE_MOBILE ?? '').replace(/\D/g, '');
+    return d.length === 10 ? `91${d}` : d;
+  },
   get otpDevMode() { return process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production'; },
   /** Google Gemini key for the AI features. Free from aistudio.google.com. Empty turns AI off. */
   get geminiApiKey() { return (process.env.GEMINI_API_KEY ?? '').trim(); },

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { api, errorCode } from '@/lib/api';
@@ -226,6 +227,7 @@ function Login() {
                   <button className="btn-primary w-full py-3 text-base" disabled={busy || mobile.replace(/\D/g, '').length < 10}>
                     {busy ? <Spinner /> : null}{busy ? t('Sending…') : t('Send OTP')}
                   </button>
+                  {portal === 'admin' && <Link href="/login/admin" className="block text-center text-xs underline">{t('Sign in with the admin passcode instead')}</Link>}
                 </form>
               )}
 
