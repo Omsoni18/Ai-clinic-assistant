@@ -13,6 +13,7 @@ import { LockIcon } from './StepUp';
 const NAV: { href: string; label: string; roles: Role[] }[] = [
   { href: '/client', label: tk('Workspace'), roles: ['OWNER', 'ACCOUNTANT'] },
   { href: '/today', label: tk('Today'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
+  { href: '/calendar', label: tk('Calendar'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
   { href: '/book', label: tk('Book'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST'] },
   { href: '/patients', label: tk('Patients'), roles: ['OWNER', 'DOCTOR', 'RECEPTIONIST', 'NURSE'] },
   { href: '/inbox', label: tk('WhatsApp'), roles: ['OWNER', 'RECEPTIONIST'] },

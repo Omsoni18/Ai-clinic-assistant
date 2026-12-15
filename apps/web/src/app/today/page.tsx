@@ -17,6 +17,19 @@ interface Appt {
   visit: { id: string; prescription: { id: string; status: string } | null } | null;
 }
 
+/** Browser's online/offline state. */
+function useOnline() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+  }, []);
+  return online;
+}
+
 export default function TodayPage() {
   const { session } = useSession();
   const router = useRouter();
@@ -40,20 +53,33 @@ export default function TodayPage() {
     }).catch((e) => setError(e.message));
   }, [session?.doctorId, role]);
 
+  const online = useOnline();
+  // Last queue seen, kept only for this browser tab (sessionStorage) so a shared desk computer
+  // does not keep patient names after the tab is closed.
+  const [savedAt, setSavedAt] = useState<string | null>(null);
   const load = useCallback(() => {
     const q = new URLSearchParams({ date, ...(doctorId ? { doctorId } : {}) });
-    api(`/appointments/queue?${q}`).then((r) => { setRows(r); setTick((x) => x + 1); }).catch((e) => setError(e.message));
-  }, [date, doctorId]);
+    const key = `today-queue:${session?.clinicId}:${q}`;
+    api(`/appointments/queue?${q}`).then((r) => {
+      setRows(r); setTick((x) => x + 1); setSavedAt(null); setError(null);
+      try { sessionStorage.setItem(key, JSON.stringify({ at: new Date().toISOString(), rows: r })); } catch { /* storage full or blocked */ }
+    }).catch((e) => {
+      const cached = (() => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } })();
+      if (cached && !navigator.onLine) { setRows(cached.rows); setSavedAt(cached.at); return; }
+      setError(e.message);
+    });
+  }, [date, doctorId, session?.clinicId]);
 
   useEffect(() => {
     if (role === 'ACCOUNTANT') return;
-    load();
+    load(); // also reloads as soon as the connection comes back
     const timer = setInterval(load, 20000);
     return () => clearInterval(timer);
-  }, [load, role]);
+  }, [load, role, online]);
 
   const setStatus = async (id: string, status: string) => {
     setError(null);
+    if (!navigator.onLine) { setError(t('Changes are paused until you are back online.')); return; }
     try { await api(`/appointments/${id}/status`, { method: 'PATCH', json: { status } }); load(); }
     catch (e) { setError((e as Error).message); }
   };
@@ -154,6 +180,11 @@ export default function TodayPage() {
           );
         })}
       </Rail>
+      {(!online || savedAt) && (
+        <p role="status" className="mt-3 border border-ink bg-pop px-3 py-2 text-sm font-semibold">
+          {t('You are offline.')} {savedAt ? t('Showing the queue saved at {time}. Changes are paused until you are back online.', { time: timeIST(savedAt) }) : t('Changes are paused until you are back online.')}
+        </p>
+      )}
       <div className="mt-3"><ErrorNote error={error} /></div>
       <section className="mt-12">
         <div className="flex flex-wrap items-center gap-3 border-b-[0.8px] border-ink pb-3">

@@ -30,6 +30,18 @@ export class AppointmentsController {
     return this.db.tenant(auth.clinicId, (tx) => this.appts.queue(tx, auth.clinicId, date ?? istDate(), doctorId));
   }
 
+  /** Day, week and month calendar. At most 42 days (six weeks) per request. */
+  @Roles(...FRONT) @Get('calendar')
+  calendar(@Auth() auth: AuthContext, @Query() q: unknown) {
+    const { from, to, doctorId } = parse(
+      z.object({ from: dateSchema, to: dateSchema, doctorId: z.uuid().optional() })
+        .refine((v) => v.from <= v.to, 'from must be on or before to')
+        .refine((v) => (Date.parse(v.to) - Date.parse(v.from)) / 86_400_000 <= 41, 'Ask for 42 days or fewer'),
+      q,
+    );
+    return this.db.tenant(auth.clinicId, (tx) => this.appts.calendar(tx, auth.clinicId, from, to, doctorId));
+  }
+
   @Roles(Role.RECEPTIONIST, Role.DOCTOR) @Post()
   book(@Auth() auth: AuthContext, @Body() body: unknown) {
     const input = parse(

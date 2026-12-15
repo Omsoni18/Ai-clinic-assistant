@@ -173,6 +173,33 @@ export class AppointmentsService {
     });
   }
 
+  /**
+   * Calendar: appointments and holidays between two clinic dates (inclusive), for the day, week
+   * and month views. Only what a calendar cell needs: name, time, status, doctor.
+   */
+  async calendar(tx: Tx, clinicId: string, from: string, to: string, doctorId?: string) {
+    const [appointments, holidays] = await Promise.all([
+      tx.appointment.findMany({
+        where: { clinicId, date: { gte: dbDate(from), lte: dbDate(to) }, ...(doctorId ? { doctorId } : {}) },
+        orderBy: [{ startsAt: 'asc' }, { token: 'asc' }],
+        select: {
+          id: true, date: true, startsAt: true, endsAt: true, token: true, status: true, source: true,
+          patient: { select: { id: true, name: true } },
+          doctor: { select: { id: true, name: true } },
+        },
+      }),
+      tx.holiday.findMany({
+        where: { clinicId, date: { gte: dbDate(from), lte: dbDate(to) }, ...(doctorId ? { OR: [{ doctorId: null }, { doctorId }] } : {}) },
+        select: { date: true, reason: true, doctor: { select: { id: true, name: true } } },
+      }),
+    ]);
+    return {
+      from, to,
+      appointments: appointments.map((a) => ({ ...a, date: fromDbDate(a.date) })),
+      holidays: holidays.map((h) => ({ ...h, date: fromDbDate(h.date) })),
+    };
+  }
+
   /** Patients waiting ahead of this appointment (for "queue position" on WhatsApp). */
   async position(tx: Tx, clinicId: string, id: string) {
     const appt = await this.mustFind(tx, clinicId, id);
