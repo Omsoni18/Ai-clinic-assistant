@@ -102,6 +102,7 @@ export class DiscoveryController {
       clinicId: z.string().uuid(),
       doctorId: z.string().uuid(),
       startsAt: z.string().datetime({ offset: true }),
+      branchId: z.string().uuid().optional(),
       patientId: z.string().uuid().optional(),
       name: z.string().trim().min(2).max(80).optional(),
       ageYears: z.number().int().min(0).max(120).optional(),

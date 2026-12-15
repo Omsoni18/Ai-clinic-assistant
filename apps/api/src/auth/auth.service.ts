@@ -154,7 +154,10 @@ export class AuthService {
       isDoctor: doctorAt.has(m.clinicId), suspended: !!m.clinic.suspendedAt, specialty: m.clinic.specialty,
     }));
     const patientClinics = await tx.patient.groupBy({ by: ['clinicId'], where: { mobile: user.mobile, erasedAt: null } });
-    if (patientClinics.length) out.push({ kind: 'PATIENT', clinics: patientClinics.length });
+    // The patient/client portal is where people manage appointments with any provider. It opens
+    // for anyone with records on this number, and for anyone who is not clinic staff (a visitor
+    // who signs in to book). Staff with no record of their own are not offered it.
+    if (patientClinics.length || !memberships.length) out.push({ kind: 'PATIENT', clinics: patientClinics.length });
     // Platform admin is never offered here: it opens only through the admin passcode sign-in.
     return out;
   }

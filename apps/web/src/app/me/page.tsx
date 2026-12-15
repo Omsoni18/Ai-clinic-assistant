@@ -1,213 +1,148 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { api, dateLabel, openPdf, rupees, timeIST } from '@/lib/api';
-import { ErrorNote, PlainShell } from '@/components/Shell';
+import { api, dateLabel, timeIST } from '@/lib/api';
 import { tk, useT } from '@/lib/i18n';
+import { type AppointmentsResponse, NOTIFICATION_TEXT, type PortalNotification, waHref, type WhatsAppThread } from '@/lib/portal';
+import { ErrorNote } from '@/components/Shell';
+import { AppointmentCard } from '@/components/portal/AppointmentCard';
+import { LinkClinics, type Links } from '@/components/portal/LinkClinics';
+import { Panel, PortalShell, usePortal } from '@/components/portal/PortalShell';
 
-interface ClinicRecords {
-  clinic: { id: string; name: string; city: string | null; address: string | null; phone: string | null; mapUrl: string | null };
-  patients: { id: string; name: string }[];
-  upcoming: { id: string; patientName: string; doctorName: string; startsAt: string; token: number; status: string; canCancel: boolean }[];
-  prescriptions: { id: string; patientName: string; doctorName: string; signedAt: string; diagnosis: string | null; followUpDate: string | null; hasPdf: boolean }[];
-  bills: { id: string; patientName: string; number: string; totalPaise: number; receivedPaise: number; status: string; createdAt: string }[];
+const QUICK: { href: string; label: string; no: string }[] = [
+  { href: '/me/book?category=doctor', label: tk('Find a Doctor'), no: '01' },
+  { href: '/me/book?category=hospital', label: tk('Find a Hospital'), no: '02' },
+  { href: '/me/book?category=clinic', label: tk('Find a Clinic'), no: '03' },
+  { href: '/me/book?category=company', label: tk('Find a Company'), no: '04' },
+  { href: '/me/book?category=finance', label: tk('Find a Finance Office'), no: '05' },
+  { href: '/nearby', label: tk('Nearby Services'), no: '06' },
+  { href: '/me/appointments', label: tk('My Appointments'), no: '07' },
+  { href: '/me/whatsapp', label: tk('WhatsApp Conversations'), no: '08' },
+];
+
+/** The patient/client main page after signing in: appointments, booking, providers and messages. */
+export default function Dashboard() {
+  return <PortalShell><Body /></PortalShell>;
 }
 
-interface Links {
-  linked: { clinicId: string; name: string; city: string | null }[];
-  available: { clinicId: string; name: string; city: string | null; records: number; needsDob: boolean }[];
-}
-interface AccessRow { at: string; action: string; clinic: string; patientName: string; by: string }
-
-const ACTION: Record<string, string> = { read: tk('Viewed'), update: tk('Updated'), link: tk('Linked by you'), unlink: tk('Unlinked by you'), emergency_access: tk('Emergency access'), support_view: tk('Platform support view'), export: tk('Exported') };
-const BY: Record<string, string> = { You: tk('You'), OWNER: tk('owner'), DOCTOR: tk('doctor'), RECEPTIONIST: tk('receptionist'), NURSE: tk('nurse'), ACCOUNTANT: tk('accountant'), 'Platform support': tk('Platform support'), System: tk('System') };
-
-/**
- * Records found for this number at clinics not yet linked. No patient names are shown before
- * linking (a recycled number must not reveal who had it). Linking needs consent, and the date
- * of birth when the clinic has one.
- */
-function LinkClinics({ available, onLinked }: { available: Links['available']; onLinked: () => Promise<unknown> }) {
+function Body() {
   const t = useT();
-  const [open, setOpen] = useState<string | null>(available.length === 1 ? available[0].clinicId : null);
-  const [dob, setDob] = useState('');
-  const [consent, setConsent] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submit = async (c: Links['available'][number]) => {
-    setBusy(true); setError(null);
-    try {
-      await api(`/portal/links/${c.clinicId}`, { method: 'POST', json: { consent: true, ...(c.needsDob ? { dob } : {}) } });
-      setOpen(null); setDob(''); setConsent(false);
-      await onLinked();
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  };
-  return (
-    <section className="mb-6 border-[0.8px] border-ink bg-pop/40 p-4">
-      <h2 className="font-heavy text-2xl leading-none">{t('Records found for your number')}</h2>
-      <p className="mt-1 mb-3 text-sm text-slate-700">{t('Confirm they are yours to see them here. Nothing is shown until you do.')}</p>
-      <ul className="space-y-2">
-        {available.map((c) => (
-          <li key={c.clinicId} className="border-[0.8px] border-ink/60 bg-void p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div><div className="font-semibold">{c.name}</div><div className="text-xs text-muted">{[c.city, t('{n} records', { n: c.records })].filter(Boolean).join(' · ')}</div></div>
-              {open !== c.clinicId && <button className="btn-secondary btn-sm" onClick={() => { setOpen(c.clinicId); setError(null); }}>{t('Link')}</button>}
-            </div>
-            {open === c.clinicId && (
-              <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); submit(c); }}>
-                {c.needsDob && (
-                  <label className="block text-sm">{t('Date of birth of the patient, as the clinic has it')}
-                    <input type="date" required className="input mt-1 max-w-xs" value={dob} onChange={(e) => setDob(e.target.value)} />
-                  </label>
-                )}
-                <label className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" className="mt-1" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-                  <span>{t('These are my records, or my family’s. I agree to see them online, and the clinic is told I linked them. I can unlink at any time.')}</span>
-                </label>
-                {error && <p role="alert" className="text-sm font-medium text-red-700">{error}</p>}
-                <div className="flex gap-2">
-                  <button className="btn-primary btn-sm" disabled={busy || !consent || (c.needsDob && !dob)}>{busy ? t('Checking…') : t('Link records')}</button>
-                  <button type="button" className="btn btn-sm" onClick={() => setOpen(null)}>{t('Cancel')}</button>
-                </div>
-              </form>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-const BILL_STATUS: Record<string, string> = { ISSUED: tk('Unpaid'), PARTIALLY_PAID: tk('Part paid'), PAID: tk('Paid'), CANCELLED: tk('Cancelled') };
-
-export default function MyRecordsPage() {
-  const t = useT();
-  const [data, setData] = useState<{ mobile: string; clinics: ClinicRecords[]; clinicsToLink: number } | null>(null);
+  const { profile } = usePortal();
+  const [appts, setAppts] = useState<AppointmentsResponse | null>(null);
+  const [notes, setNotes] = useState<PortalNotification[] | null>(null);
+  const [wa, setWa] = useState<WhatsAppThread[] | null>(null);
   const [links, setLinks] = useState<Links | null>(null);
-  const [log, setLog] = useState<AccessRow[] | null>(null);
-  const [showLog, setShowLog] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => Promise.all([
-    api('/portal').then(setData),
+    api<AppointmentsResponse>('/portal/appointments').then(setAppts),
+    api<PortalNotification[]>('/portal/notifications').then(setNotes),
+    api<{ conversations: WhatsAppThread[] }>('/portal/whatsapp').then((r) => setWa(r.conversations)),
     api<Links>('/portal/links').then(setLinks),
   ]).catch((e) => setError(e.message)), []);
   useEffect(() => { load(); }, [load]);
 
-  const act = async (fn: () => Promise<unknown>) => {
-    setBusy(true);
-    setError(null);
-    try { await fn(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  };
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()));
+  const greeting = hour < 12 ? t('Good morning') : hour < 17 ? t('Good afternoon') : t('Good evening');
+  const upcoming = appts?.appointments.filter((a) => a.upcoming) ?? [];
+  const s = appts?.summary;
 
   return (
-    <PlainShell title={t('My appointments and prescriptions')}>
+    <div className="space-y-8">
+      {/* A. Welcome */}
+      <section className="grid gap-6 lg:grid-cols-[1.4fr_1fr] lg:items-end">
+        <div className="space-y-3">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">{greeting}</div>
+          <h1 className="font-heavy text-[clamp(2.6rem,10vw,5.5rem)] leading-[0.85] tracking-tight">{profile?.name ?? t('Welcome')}</h1>
+          <p className="text-sm text-slate-600">
+            +91 {profile?.mobile.replace(/^91/, '') ?? ''}
+            {profile && profile.people.length > 0 && <> · {t('Records for')}: {[...new Set(profile.people.map((p) => p.name))].join(', ')}</>}
+            {' · '}<Link href="/me/profile" className="underline">{t('My Profile')}</Link>
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Link href="/me/book" className="btn-primary px-5 py-3 text-sm" data-testid="add-appointment">+ {t('Add New Appointment')}</Link>
+            <Link href="/me/appointments" className="btn-secondary">{t('My Appointments')}</Link>
+            <Link href="/me/whatsapp" className="btn-secondary">{t('WhatsApp Conversations')}</Link>
+          </div>
+        </div>
+        <Panel title={t('Notifications')} action={<Link href="/me/notifications" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('All')} →</Link>}>
+          {notes === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : notes.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing new.')}</p> : (
+            <ul className="space-y-2 text-sm">
+              {notes.slice(0, 3).map((n) => (
+                <li key={n.id} className="flex items-start gap-2"><span aria-hidden className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-ink" />
+                  <span><span className="font-medium">{t(NOTIFICATION_TEXT[n.kind] ?? n.kind)}</span> · {n.clinic}<span className="block text-xs text-muted">{dateLabel(n.at)} {timeIST(n.at)}</span></span></li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </section>
+
       <ErrorNote error={error} />
       {links && links.available.length > 0 && <LinkClinics available={links.available} onLinked={load} />}
-      {data === null ? (
-        <p className="text-sm text-slate-500">{t('Loading…')}</p>
-      ) : data.clinics.length === 0 ? (
-        <div className="card max-w-lg space-y-2">
-          <h1 className="h1">{links?.available.length ? t('Link your records to see them') : t('No records yet')}</h1>
-          <p className="text-sm text-slate-600">{links?.available.length ? t('Your records stay hidden until you confirm they are yours.') : t('We could not find any clinic visits for this number. Records appear here once a clinic using this app registers you with this mobile number.')}</p>
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {data.clinics.map((c) => (
-            <section key={c.clinic.id} className="card space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-semibold">{c.clinic.name}</h2>
-                  <p className="text-sm text-slate-500">{[c.clinic.address, c.clinic.city].filter(Boolean).join(', ')}</p>
-                  <p className="text-xs text-slate-400">{t('For')}: {c.patients.map((p) => p.name).join(', ')}</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button className="btn" disabled={busy} onClick={() => act(async () => { await api(`/portal/links/${c.clinic.id}`, { method: 'DELETE' }); await load(); })}>{t('Unlink')}</button>
-                  {c.clinic.phone && <a className="btn-secondary" href={`tel:${c.clinic.phone.replace(/\s/g, '')}`}>{t('Call clinic')}</a>}
-                  {c.clinic.mapUrl && <a className="btn-secondary" href={c.clinic.mapUrl} target="_blank" rel="noreferrer">{t('Map')}</a>}
-                </div>
-              </div>
 
-              <div>
-                <h3 className="mb-2 text-sm font-semibold text-slate-700">{t('Upcoming appointments')}</h3>
-                {c.upcoming.length === 0 ? <p className="text-sm text-slate-500">{t('None booked.')}</p> : (
-                  <ul className="divide-y divide-slate-100 text-sm">
-                    {c.upcoming.map((a) => (
-                      <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <div>
-                          <div className="font-medium">{dateLabel(a.startsAt)} · {timeIST(a.startsAt)}</div>
-                          <div className="text-slate-500">{a.patientName} · {a.doctorName} · {t('Token')} {a.token}</div>
-                        </div>
-                        {a.canCancel && (confirm === a.id ? (
-                          <div className="flex gap-2">
-                            <button className="btn-danger" disabled={busy} onClick={() => act(async () => { await api(`/portal/appointments/${a.id}/cancel`, { method: 'POST' }); setConfirm(null); await load(); })}>{t('Yes, cancel')}</button>
-                            <button className="btn" onClick={() => setConfirm(null)}>{t('Keep it')}</button>
-                          </div>
-                        ) : (
-                          <button className="btn-secondary" onClick={() => setConfirm(a.id)}>{t('Cancel')}</button>
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+      {/* B. Appointment overview */}
+      <section aria-label={t('Appointment overview')} className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {([['upcoming', tk('Upcoming'), s?.upcoming], ['pending', tk('Pending'), s?.pending], ['confirmed', tk('Confirmed'), s?.confirmed], ['completed', tk('Completed'), s?.completed], ['cancelled', tk('Cancelled'), s?.cancelled]] as const).map(([key, label, n]) => (
+          <Link key={key} href={`/me/appointments?show=${key}`} className="border-[0.8px] border-ink bg-void/90 p-3 transition hover:-translate-y-0.5 hover:shadow-[4px_4px_0_0_#0a0a0a]">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">{t(label)}</div>
+            <div className="mt-1 font-heavy text-3xl tabular-nums leading-none">{n ?? '–'}</div>
+          </Link>
+        ))}
+      </section>
 
-              <div>
-                <h3 className="mb-2 text-sm font-semibold text-slate-700">{t('Prescriptions')}</h3>
-                {c.prescriptions.length === 0 ? <p className="text-sm text-slate-500">{t('None yet.')}</p> : (
-                  <ul className="divide-y divide-slate-100 text-sm">
-                    {c.prescriptions.map((r) => (
-                      <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <div>
-                          <div className="font-medium">{dateLabel(r.signedAt)} · {r.patientName}</div>
-                          <div className="text-slate-500">{r.doctorName}{r.diagnosis ? ` · ${r.diagnosis}` : ''}{r.followUpDate ? ` · ${t('Follow-up')}: ${dateLabel(r.followUpDate.slice(0, 10))}` : ''}</div>
-                        </div>
-                        {r.hasPdf && <button className="btn-secondary" disabled={busy} onClick={() => act(() => openPdf(`/portal/prescriptions/${r.id}/pdf`))}>{t('Download PDF')}</button>}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <div>
-                <h3 className="mb-2 text-sm font-semibold text-slate-700">{t('Bills')}</h3>
-                {c.bills.length === 0 ? <p className="text-sm text-slate-500">{t('None yet.')}</p> : (
-                  <ul className="divide-y divide-slate-100 text-sm">
-                    {c.bills.map((b) => (
-                      <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <div>
-                          <div className="font-medium">{b.number} · {rupees(b.totalPaise)}</div>
-                          <div className="text-slate-500">{dateLabel(b.createdAt)} · {b.patientName}</div>
-                        </div>
-                        <span className="text-xs font-medium text-slate-600">{t(BILL_STATUS[b.status] ?? b.status)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </section>
-          ))}
-          <section className="card space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="h2">{t('Who opened my records')}</h2>
-              <button className="btn-secondary btn-sm" onClick={() => { setShowLog(!showLog); if (!log) api<AccessRow[]>('/portal/access-log').then(setLog).catch((e) => setError(e.message)); }}>{showLog ? t('Hide') : t('Show')}</button>
+      <div className="grid gap-8 lg:grid-cols-[1.5fr_1fr]">
+        {/* C. My appointments */}
+        <section className="space-y-3">
+          <div className="flex items-end justify-between gap-3">
+            <h2 className="font-heavy text-3xl leading-none">{t('My Appointments')}</h2>
+            <Link href="/me/appointments" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('All appointments')} →</Link>
+          </div>
+          {appts === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : upcoming.length === 0 ? (
+            <div className="border-[0.8px] border-dashed border-ink/60 p-5">
+              <p className="font-semibold">{t('No upcoming appointments.')}</p>
+              <p className="mt-1 text-sm text-slate-600">{t('Book with a doctor, clinic, hospital, diagnostic centre, company or finance office.')}</p>
+              <Link href="/me/book" className="btn-primary mt-3">+ {t('Add New Appointment')}</Link>
             </div>
-            {showLog && (log === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : log.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing yet.')}</p> : (
-              <ul className="divide-y divide-slate-100 text-sm">
-                {log.map((r, i) => (
-                  <li key={i} className="flex flex-wrap justify-between gap-2 py-1.5">
-                    <span>{t(ACTION[r.action] ?? r.action)} · {r.patientName} · {r.clinic}</span>
-                    <span className="text-xs text-slate-500">{t(BY[r.by] ?? r.by)} · {dateLabel(r.at)} {timeIST(r.at)}</span>
-                  </li>
-                ))}
+          ) : (
+            <div className="space-y-3">{upcoming.slice(0, 3).map((a) => <AppointmentCard key={a.id} a={a} onChanged={load} />)}</div>
+          )}
+        </section>
+
+        <div className="space-y-8">
+          {/* E. Quick actions */}
+          <Panel title={t('Quick actions')}>
+            <div className="grid grid-cols-2 gap-2">
+              {QUICK.map((q) => (
+                <Link key={q.href} href={q.href} className="group flex items-center justify-between gap-2 border-[0.8px] border-ink/50 bg-surface px-3 py-2.5 text-[12px] font-semibold transition hover:border-ink hover:bg-pop">
+                  <span>{t(q.label)}</span><span aria-hidden className="font-mono text-[10px] text-ink/50">{q.no}</span>
+                </Link>
+              ))}
+            </div>
+          </Panel>
+
+          {/* WhatsApp Conversations */}
+          <Panel title={t('WhatsApp Conversations')} action={<Link href="/me/whatsapp" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('Open')} →</Link>}>
+            {wa === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : wa.length === 0 ? (
+              <p className="text-sm text-slate-600">{t('Providers you book with appear here, with their WhatsApp number.')}</p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {wa.slice(0, 4).map((c) => {
+                  const href = waHref(c.provider.whatsapp, t('Hello {name}, I have a question about my appointment.', { name: c.provider.name }));
+                  const last = c.messages[c.messages.length - 1];
+                  return (
+                    <li key={c.provider.id} className="flex items-center justify-between gap-2">
+                      <span className="min-w-0"><span className="block truncate font-semibold">{c.provider.name}</span>
+                        <span className="block truncate text-xs text-muted">{last ? last.text : c.provider.whatsapp ? `+${c.provider.whatsapp}` : t('No WhatsApp number registered')}</span></span>
+                      {href && <a href={href} target="_blank" rel="noopener noreferrer" className="btn-secondary btn-sm shrink-0">{t('Chat')}</a>}
+                    </li>
+                  );
+                })}
               </ul>
-            ))}
-          </section>
-          <p className="text-xs text-slate-400">{t('Showing records for {mobile}. Family members registered with this number are shown together.', { mobile: data.mobile.replace(/^91/, '') })}</p>
+            )}
+          </Panel>
         </div>
-      )}
-    </PlainShell>
+      </div>
+    </div>
   );
 }

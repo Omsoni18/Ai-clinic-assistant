@@ -5,7 +5,7 @@ import { specialtySchema } from '../clinics/specialties';
 import { AuthService } from './auth.service';
 import {
   AllowPendingMfa, clearSessionCookies, deviceHashFor, hashDevice, Public, readCookie, DEVICE_COOKIE,
-  type SessionMeta, setSessionCookies, StepUp, UserOnly, type UserOnlyContext,
+  refuseInPatientPortal, type SessionMeta, setSessionCookies, StepUp, UserOnly, type UserOnlyContext,
 } from '../common/auth';
 import { mobileSchema, parse } from '../common/validate';
 import { Workspace } from '../../generated/prisma/enums';
@@ -127,11 +127,13 @@ export class AuthController {
 
   @UserOnly() @StepUp() @Post('mfa/setup') @HttpCode(200)
   mfaSetup(@Req() req: AuthedReq) {
+    refuseInPatientPortal(req.auth);
     return this.auth.mfaSetup(req.auth.userId, req.auth.sessionId);
   }
 
   @UserOnly() @StepUp() @Post('mfa/enable') @HttpCode(200)
   mfaEnable(@Req() req: AuthedReq, @Body() body: unknown) {
+    refuseInPatientPortal(req.auth);
     const { code } = parse(z.object({ code: codeSchema }), body);
     return this.auth.mfaEnable(req.auth.userId, req.auth.sessionId, code, meta(req));
   }

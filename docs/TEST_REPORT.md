@@ -1,5 +1,23 @@
 # Test report
 
+## Patient and client dashboard (15 December 2026)
+
+| Suite | Result |
+|---|---|
+| API (vitest, 27 files) | **339 passed, 0 failed** (9 new in `patient-dashboard.e2e.spec.ts`) |
+| Web type check (`tsc --noEmit`) | passed |
+| Web translation check | 1025 strings, 0 problems |
+| Web production build | passed |
+| Browser acceptance run (Playwright, seeded demo data) | 20 of 20 checks |
+
+Browser checks: homepage first, no login to browse, provider profile, WhatsApp / call / directions,
+login asked for `/me` and returns there, no WhatsApp on login, dashboard after login, booking with a
+reference, appointment on the dashboard, reschedule, cancel, WhatsApp Conversations, no Security
+Center in the patient menu, `/security` and the authenticator API refused to patients, signed-out
+requests refused, staff (doctor to Today, accountant to Workspace) unchanged.
+
+---
+
 Run on 15 December 2026, branch `claude/project-thread-x78zua` after merging `main` (PR 29).
 Local Postgres 16 with migrations applied; outside services replaced by stand-ins (Gemini,
 speech-to-text, MSG91, Razorpay, WhatsApp Cloud API).

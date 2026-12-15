@@ -58,6 +58,21 @@ export class AppointmentsService {
     return out;
   }
 
+  /**
+   * The branch a doctor works at for a given time, from the weekly timings. Null when the
+   * timing names no branch (the clinic's main address applies).
+   */
+  async branchAt(tx: Tx, clinicId: string, doctorId: string, startsAt: Date) {
+    const date = istDate(startsAt);
+    const time = minutes(istTime(startsAt));
+    const blocks = await tx.doctorSchedule.findMany({
+      where: { clinicId, doctorId, weekday: weekday(date) },
+      select: { startTime: true, endTime: true, branch: { select: { id: true, name: true, address: true } } },
+    });
+    const block = blocks.find((b) => minutes(b.startTime) <= time && time < minutes(b.endTime));
+    return block?.branch ?? null;
+  }
+
   /** Next dates (from today, up to `days`) that still have a free slot. Used by the bot. */
   async nextOpenDays(tx: Tx, clinicId: string, doctorId: string, days = 7, now = new Date()) {
     const today = istDate(now);

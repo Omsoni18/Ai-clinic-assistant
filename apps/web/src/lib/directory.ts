@@ -57,7 +57,9 @@ export interface SearchResponse {
 }
 
 export interface ProviderPage extends ProviderCard {
-  slots: Record<string, { date: string; slots: { startsAt: string; time: string }[] }[]>;
+  slots: Record<string, { date: string; slots: { startsAt: string; time: string; branchId?: string | null }[] }[]>;
+  /** Branches the provider's people work at, when it has more than its main address. */
+  branches?: { id: string; name: string; address: string | null }[];
   hours: Record<string, { weekday: number; start: string; end: string }[]>;
 }
 

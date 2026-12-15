@@ -7,7 +7,25 @@ import { AuditService } from '../audit/audit.service';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { StorageService } from '../storage/storage.service';
 import { WaitlistService } from '../waitlist/waitlist.service';
-import { AppointmentStatus, PrescriptionStatus } from '../../generated/prisma/enums';
+import { AppointmentStatus, PrescriptionStatus, ReminderStatus } from '../../generated/prisma/enums';
+import { addDays, istDate } from '../common/time';
+import { categoryOf, HEALTHCARE_KINDS } from '../discovery/specialties';
+import { directionsUrl } from '../discovery/discovery.service';
+
+/** How an appointment is grouped on the dashboard. */
+export type Bucket = 'pending' | 'confirmed' | 'completed' | 'cancelled';
+export function bucketOf(a: { status: AppointmentStatus; confirmedAt: Date | null }): Bucket {
+  if (a.status === AppointmentStatus.CANCELLED || a.status === AppointmentStatus.NO_SHOW) return 'cancelled';
+  if (a.status === AppointmentStatus.DONE) return 'completed';
+  if (a.status === AppointmentStatus.BOOKED && !a.confirmedAt) return 'pending';
+  return 'confirmed';
+}
+
+const ACTIVE: AppointmentStatus[] = [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_CONSULTATION];
+const PROVIDER_SELECT = {
+  id: true, name: true, specialty: true, facilityType: true, address: true, area: true, city: true, pincode: true,
+  phone: true, mapUrl: true, latitude: true, longitude: true, whatsappNumber: true,
+} as const;
 
 export interface PortalUser { userId: string; ip?: string }
 
@@ -195,6 +213,197 @@ export class PortalService {
     }
     const unlinked = (await this.links(u)).available.length;
     return { mobile, clinics: out, clinicsToLink: unlinked };
+  }
+
+  /** Linked patients grouped by clinic. */
+  private async byClinic(userId: string) {
+    const { mobile, patients } = await this.linked(userId);
+    const map = new Map<string, typeof patients>();
+    for (const p of patients) map.set(p.clinicId, [...(map.get(p.clinicId) ?? []), p]);
+    return { mobile, patients, map };
+  }
+
+  /** The provider's public contact details, from its own registered record (never typed by the patient). */
+  private provider(c: { id: string; name: string; specialty: string; facilityType: string; address: string | null; area: string | null; city: string | null; pincode: string | null; phone: string | null; mapUrl: string | null; latitude: number | null; longitude: number | null; whatsappNumber: string | null }) {
+    return {
+      id: c.id, name: c.name, category: categoryOf(c.specialty, c.facilityType), healthcare: HEALTHCARE_KINDS.has(c.specialty),
+      address: [c.address, c.area, c.city, c.pincode].filter(Boolean).join(', ') || null, city: c.city,
+      phone: c.phone, whatsapp: c.whatsappNumber ? c.whatsappNumber.replace(/\D/g, '') : null,
+      mapUrl: c.mapUrl, directionsUrl: directionsUrl(c),
+    };
+  }
+
+  /**
+   * Every appointment of this person's linked records, at every provider: upcoming first, then
+   * the last six months. Each has its provider, branch, status group and what can be done with it.
+   */
+  async appointments(u: PortalUser) {
+    const { map } = await this.byClinic(u.userId);
+    const now = new Date();
+    const since = new Date(now.getTime() - 180 * 86_400_000);
+    const out = [];
+    for (const [clinicId, list] of map) {
+      const ids = list.map((p) => p.id);
+      const rows = await this.db.tenant(clinicId, async (tx) => {
+        const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: PROVIDER_SELECT });
+        const appts = await tx.appointment.findMany({
+          where: { patientId: { in: ids }, startsAt: { gte: since } },
+          orderBy: { startsAt: 'desc' },
+          take: 200,
+          select: { id: true, patientId: true, doctorId: true, startsAt: true, endsAt: true, token: true, status: true, confirmedAt: true, source: true, doctor: { select: { name: true, specialty: true, qualification: true } } },
+        });
+        const schedules = appts.length ? await tx.doctorSchedule.findMany({
+          where: { clinicId, doctorId: { in: [...new Set(appts.map((a) => a.doctorId))] } },
+          select: { doctorId: true, weekday: true, startTime: true, endTime: true, branch: { select: { id: true, name: true, address: true } } },
+        }) : [];
+        for (const id of ids) await this.audit.log(tx, { clinicId, userId: u.userId, ip: u.ip }, 'read', 'patient', id, { via: 'portal', view: 'appointments' });
+        const provider = this.provider(clinic);
+        return appts.map((a) => {
+          const day = istDate(a.startsAt);
+          const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }).format(a.startsAt);
+          const wd = new Date(`${day}T00:00:00Z`).getUTCDay();
+          const branch = schedules.find((b) => b.doctorId === a.doctorId && b.weekday === wd && b.startTime <= time && time < b.endTime)?.branch ?? null;
+          const open = a.status === AppointmentStatus.BOOKED && a.startsAt > now;
+          return {
+            id: a.id,
+            reference: a.id.slice(0, 8).toUpperCase(),
+            patientName: list.find((p) => p.id === a.patientId)?.name ?? '',
+            provider,
+            doctor: { name: a.doctor.name, specialty: a.doctor.specialty, qualification: a.doctor.qualification },
+            branch: branch ? { id: branch.id, name: branch.name, address: branch.address } : null,
+            date: day, time, startsAt: a.startsAt, endsAt: a.endsAt, token: a.token,
+            status: a.status, bucket: bucketOf(a),
+            upcoming: ACTIVE.includes(a.status) && a.startsAt.getTime() > now.getTime() - 2 * 3600_000,
+            canCancel: open, canReschedule: open,
+          };
+        });
+      });
+      out.push(...rows);
+    }
+    const upcoming = out.filter((a) => a.upcoming).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+    const past = out.filter((a) => !a.upcoming).sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime());
+    const all = [...upcoming, ...past];
+    const count = (b: Bucket) => all.filter((a) => a.bucket === b).length;
+    return {
+      summary: { upcoming: upcoming.length, pending: count('pending'), confirmed: count('confirmed'), completed: count('completed'), cancelled: count('cancelled') },
+      appointments: all,
+    };
+  }
+
+  /** Open times for moving one of my appointments, with the same doctor, for the next 14 days. */
+  async rescheduleSlots(u: PortalUser, apptId: string) {
+    const appt = await this.owned(u.userId, () =>
+      this.db.system((tx) => tx.appointment.findUnique({ where: { id: apptId }, include: { patient: { select: { mobile: true, erasedAt: true } } } })),
+    );
+    if (appt.status !== AppointmentStatus.BOOKED || appt.startsAt <= new Date()) throw new BadRequestException('This appointment can no longer be moved here. Please contact the provider.');
+    return this.db.tenant(appt.clinicId, async (tx) => {
+      const days = [];
+      for (let i = 0; i < 14; i++) {
+        const date = addDays(istDate(), i);
+        const free = (await this.appts.slots(tx, appt.clinicId, appt.doctorId, date)).filter((s) => s.available).map(({ startsAt, time }) => ({ startsAt, time }));
+        if (free.length) days.push({ date, slots: free });
+      }
+      return { appointmentId: appt.id, days };
+    });
+  }
+
+  /** Moves one of my appointments to another free time with the same doctor. A taken time is refused. */
+  async reschedule(u: PortalUser, apptId: string, startsAt: Date) {
+    const appt = await this.owned(u.userId, () =>
+      this.db.system((tx) => tx.appointment.findUnique({ where: { id: apptId }, include: { patient: { select: { mobile: true, erasedAt: true } } } })),
+    );
+    if (startsAt <= new Date()) throw new BadRequestException('Pick a time in the future');
+    const moved = await this.db.tenant(appt.clinicId, async (tx) => {
+      const fresh = await tx.appointment.findUniqueOrThrow({ where: { id: apptId } });
+      if (fresh.status !== AppointmentStatus.BOOKED || fresh.startsAt <= new Date()) {
+        throw new BadRequestException('This appointment can no longer be moved here. Please contact the provider.');
+      }
+      const r = await this.appts.reschedule(tx, appt.clinicId, apptId, startsAt);
+      await this.audit.log(tx, { clinicId: appt.clinicId, userId: u.userId, ip: u.ip }, 'reschedule', 'appointment', apptId, { via: 'portal', to: r.id });
+      return { id: r.id, startsAt: r.startsAt, token: r.token, reference: r.id.slice(0, 8).toUpperCase() };
+    });
+    this.waitlist.kick(); // the old time is free for the next person in line
+    return moved;
+  }
+
+  /**
+   * What happened recently: reminders that were sent, appointments booked or cancelled, and
+   * prescriptions signed. Read from the records themselves; nothing is stored twice.
+   */
+  async notifications(u: PortalUser) {
+    const { map } = await this.byClinic(u.userId);
+    const since = new Date(Date.now() - 60 * 86_400_000);
+    const out: { id: string; at: Date; kind: string; clinic: string; patientName: string; startsAt?: Date }[] = [];
+    for (const [clinicId, list] of map) {
+      const ids = list.map((p) => p.id);
+      const name = (id: string) => list.find((p) => p.id === id)?.name ?? '';
+      await this.db.tenant(clinicId, async (tx) => {
+        const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { name: true } });
+        const [reminders, appts, rx] = await Promise.all([
+          tx.reminder.findMany({ where: { patientId: { in: ids }, status: ReminderStatus.SENT, sentAt: { gte: since } }, select: { id: true, kind: true, sentAt: true, patientId: true, appointment: { select: { startsAt: true } } }, take: 50, orderBy: { sentAt: 'desc' } }),
+          tx.appointment.findMany({ where: { patientId: { in: ids }, updatedAt: { gte: since } }, select: { id: true, status: true, createdAt: true, updatedAt: true, startsAt: true, patientId: true }, take: 50, orderBy: { updatedAt: 'desc' } }),
+          tx.prescription.findMany({ where: { patientId: { in: ids }, status: PrescriptionStatus.SIGNED, signedAt: { gte: since } }, select: { id: true, signedAt: true, patientId: true }, take: 20 }),
+        ]);
+        for (const r of reminders) out.push({ id: `r-${r.id}`, at: r.sentAt!, kind: `reminder_${r.kind.toLowerCase()}`, clinic: clinic.name, patientName: name(r.patientId), startsAt: r.appointment?.startsAt });
+        for (const a of appts) {
+          out.push({ id: `a-${a.id}`, at: a.createdAt, kind: 'appointment_booked', clinic: clinic.name, patientName: name(a.patientId), startsAt: a.startsAt });
+          if (a.status === AppointmentStatus.CANCELLED) out.push({ id: `c-${a.id}`, at: a.updatedAt, kind: 'appointment_cancelled', clinic: clinic.name, patientName: name(a.patientId), startsAt: a.startsAt });
+        }
+        for (const p of rx) out.push({ id: `p-${p.id}`, at: p.signedAt!, kind: 'prescription_ready', clinic: clinic.name, patientName: name(p.patientId) });
+      });
+    }
+    return out.filter((n) => n.at >= since).sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 60);
+  }
+
+  /**
+   * WhatsApp with my providers. Every linked provider is listed with its registered WhatsApp
+   * number (for click-to-chat), and, where the provider uses this platform's WhatsApp Business
+   * integration, the messages exchanged with this number since this person's account was made.
+   * Older messages on a number may belong to its previous owner, so they are never shown.
+   */
+  async whatsapp(u: PortalUser) {
+    const { mobile, map } = await this.byClinic(u.userId);
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: u.userId }, select: { createdAt: true } }));
+    const waId = mobile.replace(/\D/g, '');
+    const out = [];
+    for (const [clinicId] of map) {
+      out.push(await this.db.tenant(clinicId, async (tx) => {
+        const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { ...PROVIDER_SELECT, whatsappPhoneNumberId: true } });
+        const conv = await tx.conversation.findUnique({ where: { clinicId_waId: { clinicId, waId } }, select: { id: true } });
+        const messages = conv ? await tx.message.findMany({
+          where: { conversationId: conv.id, createdAt: { gte: user.createdAt } },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+          select: { id: true, direction: true, author: true, kind: true, content: true, status: true, createdAt: true },
+        }) : [];
+        if (conv) await this.audit.log(tx, { clinicId, userId: u.userId, ip: u.ip }, 'read', 'conversation', conv.id, { via: 'portal' });
+        return {
+          provider: this.provider(clinic),
+          integrated: !!clinic.whatsappPhoneNumberId,
+          messages: messages.reverse().map((m) => ({ id: m.id, at: m.createdAt, fromMe: m.direction === 'IN', author: m.author, kind: m.kind, text: m.content, status: m.status })),
+        };
+      }));
+    }
+    return { mobile, conversations: out };
+  }
+
+  /** Who I am here, the people on my number I can see, and which kind of portal fits (patient or client). */
+  async profile(u: PortalUser) {
+    const { mobile, map } = await this.byClinic(u.userId);
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: u.userId }, select: { name: true, createdAt: true } }));
+    const providers = await this.db.system((tx) => tx.clinic.findMany({ where: { id: { in: [...map.keys()] } }, select: { id: true, name: true, specialty: true, facilityType: true } }));
+    const people = providers.flatMap((c) => (map.get(c.id) ?? []).map((p) => ({ name: p.name, provider: c.name })));
+    const healthcare = providers.some((c) => HEALTHCARE_KINDS.has(c.specialty));
+    return {
+      mobile, name: user.name, memberSince: user.createdAt, people,
+      providers: providers.map((c) => ({ id: c.id, name: c.name, category: categoryOf(c.specialty, c.facilityType) })),
+      audience: providers.length && !healthcare ? 'client' : 'patient',
+    };
+  }
+
+  async updateProfile(u: PortalUser, input: { name: string }) {
+    const user = await this.db.system((tx) => tx.user.update({ where: { id: u.userId }, data: { name: input.name }, select: { name: true } }));
+    return { name: user.name };
   }
 
   /**

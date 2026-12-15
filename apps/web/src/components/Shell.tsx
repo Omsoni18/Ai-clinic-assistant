@@ -143,7 +143,7 @@ function PlanBanner() {
   );
 }
 
-/** Header for pages that need a signed-in person but no clinic: patient records and platform admin. */
+/** Header for pages that need a signed-in person but no clinic: platform admin and the staff Security Center. */
 export function PlainShell({ title, children }: { title: string; children: React.ReactNode }) {
   const { session, signOut } = useSession();
   const t = useT();
@@ -159,7 +159,7 @@ export function PlainShell({ title, children }: { title: string; children: React
         </div>
         <div className="ml-auto flex items-center gap-4 text-[11px] font-semibold uppercase tracking-[0.12em]">
           <LangSwitch tone="sky" />
-          <Link href="/security" className="inline-flex items-center gap-1.5 whitespace-nowrap hover:underline"><LockIcon className="h-3 w-3" />{t('Security')}</Link>
+          {session.workspace !== 'PATIENT' && <Link href="/security" className="inline-flex items-center gap-1.5 whitespace-nowrap hover:underline"><LockIcon className="h-3 w-3" />{t('Security')}</Link>}
           {session.workspaces.length > 1 && (
             <Link href="/login?switch=1" className="whitespace-nowrap hover:underline">{t('Switch')}</Link>
           )}
