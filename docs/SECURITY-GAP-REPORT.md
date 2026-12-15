@@ -6,6 +6,24 @@ This report covers the login screen, the authentication backend, the database sc
 access is enforced. It lists what is already solid, then every gap found, ranked. Each gap
 says what the fix in this branch does.
 
+## Status (2026-12-15)
+
+Every Critical, High and Medium gap below is **fixed and covered by automated tests** (`apps/api/test/security.e2e.spec.ts`, 35 tests, plus updated existing suites: 170 of 170 API tests pass). The web screens were checked in a browser at phone and desktop size against a seeded database. Protection is enforced by the API and Postgres row-level security; the screens only follow what the server returns.
+
+| Area | Where it is tested |
+|---|---|
+| OTP: parallel guessing, lockout, resend cooldown, per-IP limits, no plaintext or logged codes | `security.e2e` "OTP" |
+| Portal choice grants nothing; workspace bound to session; role, clinic and patient ids from the client never trusted | `security.e2e` "portal logins", "sessions and privilege escalation" |
+| Admin MFA, admin roles, support access only with the owner's time-limited grant | `security.e2e` "portal logins › platform admin" |
+| Doctors only see patients they treat; emergency access with reason, 30 minutes, audited | `security.e2e` "clinical records" |
+| Owner without a doctor profile, receptionist and accountant get no clinical data | `security.e2e`, `files.e2e` |
+| Cross-clinic IDOR on patients, visits, prescriptions, files, bills | `security.e2e` "clinical records" (cross-clinic IDOR test), `auth-and-tenancy.e2e` |
+| Patient portal: linking with consent and date of birth; appointment or prescription id alone never enough | `security.e2e` "patient portal", `admin-portal.e2e` |
+| Step-up before refunds, bill cancel, gateway keys, data export and erase | `security.e2e` "finance", `billing.e2e`, `privacy.e2e` |
+| HttpOnly cookie session, CSRF check, session revocation | `security.e2e` "browser cookies and CSRF" |
+| Authenticator, recovery codes | `security.e2e` "authenticator and account recovery" |
+| Security Center and owner clinic view | `security.e2e` "Security Center" |
+
 ## What is already solid (kept as is)
 
 | Area | What exists | Where |

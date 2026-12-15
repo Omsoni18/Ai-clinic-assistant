@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, rupees, timeIST } from '@/lib/api';
 import { CYCLE_LABEL, METHOD_LABEL, SUB_STATUS, type Subscription } from '@/lib/plans';
 import { ErrorNote, PlainShell } from '@/components/Shell';
-import { useT } from '@/lib/i18n';
+import { tk, useT } from '@/lib/i18n';
+import { useSession } from '@/lib/session';
 
 interface ClinicRow {
   id: string; name: string; city: string | null; phone: string | null; plan: string; createdAt: string;
@@ -14,7 +15,40 @@ interface ClinicRow {
 }
 interface LogRow { id: string; action: string; at: string; meta: Record<string, unknown> | null; user: { name: string | null; mobile: string } | null; clinic: { name: string } | null }
 
+type Tab = 'clinics' | 'security' | 'support';
+
 export default function AdminPage() {
+  const t = useT();
+  const { session } = useSession();
+  const role = session?.platformRole;
+  const [tab, setTab] = useState<Tab>('clinics');
+  const tabs: { key: Tab; label: string; show: boolean }[] = [
+    { key: 'clinics', label: tk('Clinics'), show: true },
+    { key: 'security', label: tk('Security'), show: has(role, 'SECURITY') },
+    { key: 'support', label: tk('Support'), show: has(role, 'SUPPORT') },
+  ];
+  return (
+    <PlainShell title={t('Platform admin')}>
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <span className="badge border border-ink">{role ?? '—'}</span>
+        <nav aria-label={t('Sections')} className="flex border-[0.8px] border-ink">
+          {tabs.filter((x) => x.show).map((x) => (
+            <button key={x.key} onClick={() => setTab(x.key)} aria-current={tab === x.key ? 'page' : undefined}
+              className={`px-4 py-2 text-[11px] font-bold uppercase tracking-[0.14em] ${tab === x.key ? 'bg-ink text-void' : 'hover:bg-pop/40'}`}>{t(x.label)}</button>
+          ))}
+        </nav>
+        <span className="ml-auto text-xs text-muted">{t('Accounts only. Patient records are not visible here.')}</span>
+      </div>
+      {tab === 'clinics' && <Clinics role={role} />}
+      {tab === 'security' && <SecurityTab />}
+      {tab === 'support' && <SupportTab />}
+    </PlainShell>
+  );
+}
+
+const has = (role: string | null | undefined, r: string) => role === 'SUPER' || role === r;
+
+function Clinics({ role }: { role: string | null | undefined }) {
   const t = useT();
   const [rows, setRows] = useState<ClinicRow[] | null>(null);
   const [log, setLog] = useState<LogRow[]>([]);
@@ -28,9 +62,9 @@ export default function AdminPage() {
   const load = useCallback(async (query = '') => {
     try {
       setRows(await api(`/admin/clinics${query ? `?q=${encodeURIComponent(query)}` : ''}`));
-      setLog(await api('/admin/log'));
+      if (has(role, 'SECURITY')) setLog(await api('/admin/log'));
     } catch (e) { setError((e as Error).message); }
-  }, []);
+  }, [role]);
   useEffect(() => { load(); }, [load]);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -40,11 +74,10 @@ export default function AdminPage() {
   };
 
   return (
-    <PlainShell title={t('Platform admin')}>
+    <>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="h1">{t('Clinics')}</h1>
-          <p className="text-sm text-slate-500">{t('Accounts only. Patient records are not visible here.')}</p>
         </div>
         <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); load(q); }}>
           <input className="input" placeholder={t('Search name or city')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -86,10 +119,12 @@ export default function AdminPage() {
                     <div>{t(c.planName)} · {t(CYCLE_LABEL[c.cycle])}</div>
                     <span className={`badge ${SUB_STATUS[c.subscription.status].style}`}>{t(SUB_STATUS[c.subscription.status].label)}</span>
                     {c.subscription.endsOn && <div className="text-xs text-slate-500">{t('until')} {dateLabel(c.subscription.endsOn)}</div>}
-                    <button className="mt-1 text-xs font-medium text-brand-700 underline" onClick={() => setManaging(managing === c.id ? null : c.id)}>{managing === c.id ? t('Close') : t('Manage')}</button>
+                    {has(role, 'BILLING') && <button className="mt-1 text-xs font-medium text-brand-700 underline" onClick={() => setManaging(managing === c.id ? null : c.id)}>{managing === c.id ? t('Close') : t('Manage')}</button>}
                   </td>
                   <td className="px-3 py-2">
-                    {c.suspendedAt ? (
+                    {!has(role, 'SECURITY') ? (
+                      <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${c.suspendedAt ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{c.suspendedAt ? t('Paused') : t('Active')}</span>
+                    ) : c.suspendedAt ? (
                       <div className="space-y-1">
                         <span className="rounded bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700">{t('Paused')}</span>
                         <div className="text-xs text-slate-500">{c.suspendedReason}</div>
@@ -119,8 +154,8 @@ export default function AdminPage() {
           </table>
         </div>
       )}
-      <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-700">{t('Admin activity')}</h2>
-      {log.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing yet.')}</p> : (
+      {has(role, 'SECURITY') && <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-700">{t('Admin activity')}</h2>}
+      {!has(role, 'SECURITY') ? null : log.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing yet.')}</p> : (
         <ul className="card divide-y divide-slate-100 text-sm">
           {log.map((l) => (
             <li key={l.id} className="py-2">
@@ -132,7 +167,164 @@ export default function AdminPage() {
           ))}
         </ul>
       )}
-    </PlainShell>
+    </>
+  );
+}
+
+interface SecEvent { id: string; type: string; severity: string; at: string; ip: string | null; user: { name?: string | null; mobile: string } | null; clinic: { name: string } | null }
+interface Review {
+  admins: { id: string; name: string | null; mobile: string; role: string; mfaEnabled: boolean; lastLoginAt: string | null; lastLoginIp: string | null; activeSessions: number }[];
+  emergencyAccess30d: { clinic: { id: string; name: string }; count: number }[];
+  openSupportGrants: { clinicId: string; expiresAt: string }[];
+}
+
+/** Security monitoring, access review and session revocation (SECURITY role). */
+function SecurityTab() {
+  const t = useT();
+  const [severity, setSeverity] = useState('');
+  const [ev, setEv] = useState<{ last24h: Record<string, number>; events: SecEvent[] } | null>(null);
+  const [review, setReview] = useState<Review | null>(null);
+  const [revoke, setRevoke] = useState({ mobile: '', reason: '' });
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api(`/admin/security/events${severity ? `?severity=${severity}` : ''}`).then(setEv).catch((e) => setError(e.message));
+  }, [severity]);
+  useEffect(() => { api<Review>('/admin/security/access-review').then(setReview).catch((e) => setError(e.message)); }, []);
+  return (
+    <div className="space-y-6">
+      <ErrorNote error={error} />
+      {ev && (
+        <section>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <h2 className="h1">{t('Security events')}</h2>
+            <select className="input ml-auto w-auto" aria-label={t('Severity')} value={severity} onChange={(e) => setSeverity(e.target.value)}>
+              <option value="">{t('All')}</option><option value="warn">warn</option><option value="critical">critical</option><option value="info">info</option>
+            </select>
+          </div>
+          <div className="mb-3 flex flex-wrap gap-2 text-xs">
+            {Object.entries(ev.last24h).map(([k, n]) => <span key={k} className="border-[0.8px] border-ink/60 px-2 py-1">{k} · <b>{n}</b></span>)}
+            {Object.keys(ev.last24h).length === 0 && <span className="text-muted">{t('Nothing in the last 24 hours.')}</span>}
+          </div>
+          <div className="card overflow-x-auto p-0">
+            <table className="w-full min-w-[640px] text-sm">
+              <tbody className="divide-y divide-slate-100">
+                {ev.events.map((e) => (
+                  <tr key={e.id} className={e.severity === 'info' ? '' : e.severity === 'critical' ? 'bg-red-50' : 'bg-pop/30'}>
+                    <td className="px-3 py-1.5 font-medium">{e.type}</td>
+                    <td className="px-3 py-1.5">{e.user ? `${e.user.name ?? ''} ${e.user.mobile}` : '—'}</td>
+                    <td className="px-3 py-1.5">{e.clinic?.name ?? ''}</td>
+                    <td className="px-3 py-1.5 text-xs text-muted">{e.ip ?? ''}</td>
+                    <td className="px-3 py-1.5 text-xs text-muted">{dateLabel(e.at)} {timeIST(e.at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      {review && (
+        <section className="grid gap-4 lg:grid-cols-2">
+          <div className="card">
+            <h2 className="h2 mb-2">{t('Access review')}</h2>
+            <ul className="divide-y divide-slate-100 text-sm">
+              {review.admins.map((a) => (
+                <li key={a.id} className="py-2">
+                  <div className="font-medium">{a.name ?? a.mobile} <span className="badge ml-1 border border-ink/60">{a.role}</span> {!a.mfaEnabled && <span className="badge ml-1 bg-red-50 text-red-700">{t('No authenticator')}</span>}</div>
+                  <div className="text-xs text-muted">{a.mobile} · {a.lastLoginAt ? `${t('Last sign-in')} ${dateLabel(a.lastLoginAt)} ${timeIST(a.lastLoginAt)}` : t('Never signed in')} · {t('{n} active sessions', { n: a.activeSessions })}</div>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs text-muted">{t('Roles are granted and removed from the server command line only.')}</p>
+          </div>
+          <div className="space-y-4">
+            <div className="card">
+              <h2 className="h2 mb-2">{t('Emergency record access, 30 days')}</h2>
+              {review.emergencyAccess30d.length === 0 ? <p className="text-sm text-slate-500">{t('None.')}</p> : (
+                <ul className="text-sm">{review.emergencyAccess30d.map((x) => <li key={x.clinic.id}>{x.clinic.name} · <b>{x.count}</b></li>)}</ul>
+              )}
+              <p className="mt-2 text-xs text-muted">{t('Counts only. Reasons are visible to each clinic’s owner.')}</p>
+            </div>
+            <form className="card space-y-2" onSubmit={(e) => { e.preventDefault(); setError(null); setMsg(null);
+              api('/admin/security/revoke-sessions', { method: 'POST', json: { mobile: `91${revoke.mobile.replace(/\D/g, '').slice(-10)}`, reason: revoke.reason } })
+                .then((r) => { setMsg(t('Signed out of {n} sessions', { n: r.signedOut })); setRevoke({ mobile: '', reason: '' }); })
+                .catch((e) => setError(e.message)); }}>
+              <h2 className="h2">{t('Sign a person out everywhere')}</h2>
+              <input className="input" inputMode="numeric" placeholder={t('Mobile number')} value={revoke.mobile} onChange={(e) => setRevoke({ ...revoke, mobile: e.target.value })} />
+              <input className="input" placeholder={t('Reason')} value={revoke.reason} onChange={(e) => setRevoke({ ...revoke, reason: e.target.value })} />
+              <button className="btn-danger btn-sm" disabled={revoke.mobile.replace(/\D/g, '').length < 10 || revoke.reason.trim().length < 3}>{t('Sign out everywhere')}</button>
+              {msg && <p className="text-sm text-emerald-700">{msg}</p>}
+            </form>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+interface Ticket { id: string; kind: string; subject: string; body: string; status: string; reply: string | null; createdAt: string; clinicId: string; clinic: { id: string; name: string } | null }
+
+/** Clinic help requests, and the setup view a clinic owner allowed (SUPPORT role). */
+function SupportTab() {
+  const t = useT();
+  const [rows, setRows] = useState<Ticket[] | null>(null);
+  const [replying, setReplying] = useState<string | null>(null);
+  const [reply, setReply] = useState('');
+  const [view, setView] = useState<{ clinicId: string; data: any } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => api<Ticket[]>('/admin/tickets').then(setRows).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const send = async (id: string, close: boolean) => {
+    setError(null);
+    try { await api(`/admin/tickets/${id}/reply`, { method: 'POST', json: { reply, close } }); setReplying(null); setReply(''); await load(); }
+    catch (e) { setError((e as Error).message); }
+  };
+  const openView = async (clinicId: string) => {
+    setError(null);
+    try { setView({ clinicId, data: await api(`/admin/clinics/${clinicId}/support-view`) }); } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <div className="space-y-4">
+      <h2 className="h1">{t('Support tickets')}</h2>
+      <ErrorNote error={error} />
+      {rows === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : rows.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing yet.')}</p> : (
+        <ul className="card divide-y divide-slate-100 text-sm">
+          {rows.map((r) => (
+            <li key={r.id} className="space-y-2 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="badge border border-ink/60">{r.kind}</span>
+                <b>{r.subject}</b>
+                <span className="text-muted">· {r.clinic?.name}</span>
+                <span className="ml-auto text-xs text-muted">{r.status} · {dateLabel(r.createdAt)}</span>
+              </div>
+              <p className="whitespace-pre-line text-slate-700">{r.body}</p>
+              {r.reply && <p className="border-l-2 border-ink pl-3">{r.reply}</p>}
+              <div className="flex flex-wrap gap-2">
+                <button className="btn-secondary btn-sm" onClick={() => { setReplying(replying === r.id ? null : r.id); setReply(''); }}>{t('Reply')}</button>
+                <button className="btn btn-sm" onClick={() => openView(r.clinicId)}>{t('View setup')}</button>
+              </div>
+              {replying === r.id && (
+                <div className="space-y-2">
+                  <textarea className="input" rows={3} value={reply} onChange={(e) => setReply(e.target.value)} />
+                  <div className="flex gap-2">
+                    <button className="btn-primary btn-sm" disabled={reply.trim().length < 2} onClick={() => send(r.id, false)}>{t('Send')}</button>
+                    <button className="btn-secondary btn-sm" disabled={reply.trim().length < 2} onClick={() => send(r.id, true)}>{t('Send and close')}</button>
+                  </div>
+                </div>
+              )}
+              {view?.clinicId === r.clinicId && (
+                <div className="border-[0.8px] border-ink bg-surface p-3 text-xs">
+                  <div className="mb-1 font-semibold">{t('Allowed by the owner until {when}', { when: `${dateLabel(view.data.accessUntil)} ${timeIST(view.data.accessUntil)}` })}</div>
+                  <div>{t('Staff')}: {view.data.staff.map((m: any) => `${m.name ?? '—'} (${m.role}${m.active ? '' : ', off'})`).join(', ')}</div>
+                  <div>{t('Doctors')}: {view.data.doctors.map((d: any) => d.name).join(', ')}</div>
+                  <div>WhatsApp: {view.data.clinic.whatsappConnected ? t('Connected') : t('Not connected')} · Razorpay: {view.data.clinic.razorpayConnected ? t('Connected') : t('Not connected')}</div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
