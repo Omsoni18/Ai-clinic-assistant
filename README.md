@@ -181,6 +181,10 @@ One sign-in page with four portals: **Clinic / Client**, **Doctor**, **Patient**
 
 See [docs/SECURITY-GAP-REPORT.md](docs/SECURITY-GAP-REPORT.md) for the audit and how each gap is tested.
 
+## Sign-in portals and access codes
+
+One `/login` page for Patient, Client, Hospital, Clinic and Administrator. Hospital, clinic and administrator sign-in each need their own access code. See [docs/ACCESS_CODES.md](docs/ACCESS_CODES.md).
+
 ## Patients and platform admin
 
 Patients sign in with the **Patient** portal. Each clinic that has records for their number is listed by name only until they link it: they tick a consent box and, when the clinic has one, confirm the date of birth. Linked clinics then show upcoming appointments (they can cancel), signed prescriptions (PDF download) and bills. Family members sharing a number are shown together.

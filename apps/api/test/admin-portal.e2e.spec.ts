@@ -75,6 +75,8 @@ describe('platform admin and patient access', () => {
       expect(again.body.clinicId).toBeNull();
       expect(again.body.clinics[0]).toMatchObject({ suspended: true });
       await http(app, again.token).post('/auth/switch').send({ clinicId: a.clinic.id }).expect(403);
+      // Not with its access code either.
+      expect((await http(app, again.token).post('/auth/portal').send({ portal: 'clinic', accessCode: a.accessCode }).expect(403)).body.message).toMatch(/paused/);
       // The other clinic is unaffected.
       const bTok = (await login(app, b.users.receptionist.mobile)).token;
       await http(app, bTok).get('/patients').expect(200);

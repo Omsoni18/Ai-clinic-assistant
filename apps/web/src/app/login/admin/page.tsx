@@ -9,11 +9,12 @@ import { CodeInput } from '@/components/CodeInput';
 import { ErrorNote } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
 
-type Step = 'passcode' | 'enrol' | 'codes' | 'mfa';
+type Step = 'passcode' | 'enrol' | 'codes' | 'mfa' | 'admincode';
 
 /**
- * Platform-admin sign-in with the server's admin passcode (instead of an SMS code). The
- * authenticator app is still required: set up here on the first sign-in, asked for after that.
+ * Platform-admin sign-in: the server's admin passcode, the administrator's own access code and
+ * the authenticator app. On the very first sign-in the authenticator is set up here and the
+ * administrator access code is issued after it (shown once); after that all three are needed.
  */
 export default function AdminPasscodeLogin() {
   const t = useT();
@@ -22,6 +23,9 @@ export default function AdminPasscodeLogin() {
   const [step, setStep] = useState<Step>('passcode');
   const [mobile, setMobile] = useState('');
   const [passcode, setPasscode] = useState('');
+  const [accessCode, setAccessCode] = useState('');
+  const [adminCode, setAdminCode] = useState<string | null>(null);
+  const [needsAdminCode, setNeedsAdminCode] = useState(false);
   const [code, setCode] = useState('');
   const [setup, setSetup] = useState<{ secret: string; otpauthUri: string } | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
@@ -32,11 +36,25 @@ export default function AdminPasscodeLogin() {
     setBusy(true); setError(null);
     try { await fn(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  const finish = async () => { await refresh(); router.replace('/admin'); };
+  const open = async () => { await refresh(); router.replace('/admin'); };
+  /** After the authenticator: on the first sign-in, issue the administrator access code (shown once). */
+  const finish = async () => {
+    if (needsAdminCode) {
+      const r = await api<{ code: string }>('/auth/admin/access-code/bootstrap', { method: 'POST' });
+      setAdminCode(r.code);
+      setNeedsAdminCode(false);
+      setStep('admincode');
+      return;
+    }
+    await open();
+  };
 
   const signIn = () => run(async () => {
-    const r = await api<{ mfaRequired: boolean; mfaEnrolmentRequired: boolean }>('/auth/admin/passcode', { method: 'POST', json: { mobile, passcode } });
+    const r = await api<{ mfaRequired: boolean; mfaEnrolmentRequired: boolean; adminAccessCodeSetupRequired: boolean }>(
+      '/auth/admin/passcode', { method: 'POST', json: { mobile, passcode, accessCode: accessCode.trim() || undefined } });
     setPasscode('');
+    setAccessCode('');
+    setNeedsAdminCode(r.adminAccessCodeSetupRequired);
     if (r.mfaEnrolmentRequired) {
       setSetup(await api('/auth/mfa/setup', { method: 'POST' }));
       setStep('enrol');
@@ -66,6 +84,10 @@ export default function AdminPasscodeLogin() {
             <label className="block text-sm"><span className="text-xs font-semibold text-slate-500">{t('Admin passcode')}</span>
               <input className="input mt-1" type="password" autoComplete="current-password" value={passcode} onChange={(e) => setPasscode(e.target.value)} />
             </label>
+            <label className="block text-sm"><span className="text-xs font-semibold text-slate-500">{t('Administrator access code')}</span>
+              <input className="input mt-1 font-mono uppercase tracking-[0.12em]" autoComplete="off" spellCheck={false} placeholder="ADM-XXXX-XXXX-XXXX-XXXX" value={accessCode} onChange={(e) => setAccessCode(e.target.value)} />
+              <span className="mt-1 block text-[11px] text-slate-500">{t('Your own code, separate from any hospital or clinic code. Leave empty only on your very first sign-in.')}</span>
+            </label>
             <button className="btn-primary w-full" disabled={busy || mobile.replace(/\D/g, '').length < 10 || !passcode}>{busy ? t('Checking…') : t('Continue')}</button>
             <p className="text-xs text-slate-500">{t('Only for the platform owner. Too many wrong tries lock this sign-in for an hour.')}</p>
           </form>
@@ -88,7 +110,15 @@ export default function AdminPasscodeLogin() {
             <p className="text-sm font-semibold">{t('Recovery codes')}</p>
             <p className="text-sm text-slate-600">{t('Each works once if you lose your phone. Save them somewhere safe now; they are not shown again.')}</p>
             <ul className="grid grid-cols-2 gap-1 font-mono text-sm">{codes.map((c) => <li key={c}>{c}</li>)}</ul>
-            <button className="btn-primary w-full" onClick={() => run(finish)}>{t('I saved them, open admin')}</button>
+            <button className="btn-primary w-full" onClick={() => run(finish)}>{t('I saved them, continue')}</button>
+          </div>
+        )}
+        {step === 'admincode' && adminCode && (
+          <div className="space-y-3">
+            <p className="text-sm font-semibold">{t('Your administrator access code')}</p>
+            <div className="break-all border-[0.8px] border-dashed border-ink bg-void px-3 py-3 text-center font-mono text-lg tracking-[0.12em]" data-testid="new-admin-code">{adminCode}</div>
+            <p className="text-sm text-slate-600">{t('You need it, with the passcode and the authenticator, every time you sign in to admin. It is shown only now. You can rotate it from Access management.')}</p>
+            <button className="btn-primary w-full" onClick={() => run(open)}>{t('I saved it, open admin')}</button>
           </div>
         )}
         {step === 'mfa' && (

@@ -9,10 +9,16 @@ import { isClinic } from './specialties';
 import { StepUpDialog } from '@/components/StepUp';
 
 export type WorkspaceOption =
-  | { kind: 'CLINIC'; clinicId: string; name: string; role: Role; isDoctor: boolean; suspended: boolean; specialty: string }
+  | {
+      kind: 'CLINIC'; clinicId: string; name: string; role: Role; isDoctor: boolean; suspended: boolean; specialty: string;
+      /** The login portal that opens it. Hospital and clinic need the organisation's access code. */
+      portal: 'hospital' | 'clinic' | 'client'; needsCode: boolean;
+    }
   | { kind: 'PATIENT'; clinics: number }
   | { kind: 'ADMIN'; role: PlatformRole; mfaEnrolled: boolean };
 export type PlatformRole = 'SUPPORT' | 'BILLING' | 'SECURITY' | 'SUPER';
+/** The five choices on the login page. Choosing one is a request; the server decides what opens. */
+export type Portal = 'patient' | 'client' | 'hospital' | 'clinic' | 'admin';
 
 export interface Session {
   user: { id: string; mobile: string; name: string | null };
@@ -26,6 +32,11 @@ export interface Session {
   doctorId: string | null;
   clinicId: string | null;
   role: Role | null;
+  /** Which login portal the open workspace belongs to. */
+  portal?: Portal | null;
+  accessCodeVerified?: boolean;
+  /** First admin sign-in: the administrator access code still has to be issued. */
+  adminAccessCodeSetupRequired?: boolean;
 }
 
 const Ctx = createContext<{ session: Session | null; refresh: () => Promise<Session | null>; signOut: () => void } | null>(null);
@@ -133,13 +144,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   // Private pages need a verified session whose workspace may open them. Screens are only a
   // convenience: every call is checked again on the server.
-  const allowed = !!session && !session.mfa.required && pageAllows(path, session.workspace);
+  const allowed = !!session && !session.mfa.required && pageAllows(path, session.workspace)
+    && !(session.workspace === 'ADMIN' && !session.accessCodeVerified);
   useEffect(() => {
     if (!ready || isPublic) return;
     const here = `${path}${window.location.search}`;
     if (!session) { router.replace(loginUrl(here)); return; }
     if (session.mfa.required) { router.replace(loginUrl(here, { mfa: '1' })); return; }
     if (!session.workspace) { router.replace(loginUrl(here, { switch: '1' })); return; }
+    // Admin opened but the administrator access code not yet issued: finish that first.
+    if (session.workspace === 'ADMIN' && !session.accessCodeVerified) { router.replace('/login/admin'); return; }
     // Signed in, but this page belongs to another workspace: say so on the sign-in page, which
     // offers this person's own workspaces (and opens this page if one of them may).
     if (!pageAllows(path, session.workspace)) router.replace(loginUrl(here, { denied: '1' }));

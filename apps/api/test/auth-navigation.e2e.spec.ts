@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { adminLogin, bootApp, http, login, loginTo, owner, resetDb, seedClinic } from './helpers';
+import { accessCodeFor } from './helpers';
 
 /**
  * Phase 16: signing out, signing in and where people may go. The browser side (redirect to the
@@ -104,7 +105,13 @@ describe('auth navigation: logout, sign-in and workspace access', () => {
       const agent = request.agent(app.getHttpServer());
       const { devCode } = (await agent.post('/auth/otp/request').send({ mobile }).expect(200)).body;
       const v = await agent.post('/auth/otp/verify').send({ mobile, code: devCode }).expect(200);
-      const csrf = decodeURIComponent(cookiesOf(v).find((c) => c.startsWith('cs_csrf='))!.split(';')[0].split('=')[1]);
+      let csrf = decodeURIComponent(cookiesOf(v).find((c) => c.startsWith('cs_csrf='))!.split(';')[0].split('=')[1]);
+      // Clinic staff then enter their clinic's access code.
+      const coded = v.body.workspaces.find((w: any) => w.kind === 'CLINIC' && w.needsCode);
+      if (!v.body.workspace && coded) {
+        const o = await agent.post('/auth/portal').set('x-csrf-token', csrf).send({ portal: coded.portal, accessCode: accessCodeFor(coded.clinicId) }).expect(200);
+        csrf = decodeURIComponent(cookiesOf(o).find((c) => c.startsWith('cs_csrf='))!.split(';')[0].split('=')[1]);
+      }
       return { agent, csrf };
     }
 
@@ -187,7 +194,9 @@ describe('auth navigation: logout, sign-in and workspace access', () => {
       const me = await http(app, token).get('/auth/me').expect(200);
       expect(me.body).toMatchObject({ workspace: null, role: null, clinicId: null, preferredWorkspace: null });
       // Picking one opens exactly that, with the role the membership gives.
-      const w = await http(app, token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: clinic.clinic.id }).expect(200);
+      // A clinic opens only with its access code.
+      expect((await http(app, token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: clinic.clinic.id }).expect(403)).body.code).toBe('ACCESS_CODE_REQUIRED');
+      const w = await http(app, token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: clinic.clinic.id, accessCode: clinic.accessCode }).expect(200);
       expect(w.body).toMatchObject({ workspace: 'CLINIC', clinicId: clinic.clinic.id, role: 'RECEPTIONIST' });
       await http(app, w.body.token).get('/patients').expect(200);
       // The old, unbound session ended when the workspace opened.

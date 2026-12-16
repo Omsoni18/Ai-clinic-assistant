@@ -7,6 +7,7 @@ import { ErrorNote, PlainShell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { ContactsReview } from '@/components/admin/ContactsReview';
+import { AccessManagement } from '@/components/admin/AccessManagement';
 
 interface ClinicRow {
   id: string; name: string; city: string | null; phone: string | null; plan: string; createdAt: string;
@@ -16,7 +17,7 @@ interface ClinicRow {
 }
 interface LogRow { id: string; action: string; at: string; meta: Record<string, unknown> | null; user: { name: string | null; mobile: string } | null; clinic: { name: string } | null }
 
-type Tab = 'clinics' | 'contacts' | 'security' | 'support';
+type Tab = 'clinics' | 'access' | 'contacts' | 'security' | 'support';
 
 export default function AdminPage() {
   const t = useT();
@@ -25,6 +26,7 @@ export default function AdminPage() {
   const [tab, setTab] = useState<Tab>('clinics');
   const tabs: { key: Tab; label: string; show: boolean }[] = [
     { key: 'clinics', label: tk('Clinics'), show: true },
+    { key: 'access', label: tk('Access management'), show: has(role, 'SECURITY') },
     { key: 'contacts', label: tk('Contact listings'), show: has(role, 'SECURITY') || has(role, 'SUPPORT') },
     { key: 'security', label: tk('Security'), show: has(role, 'SECURITY') },
     { key: 'support', label: tk('Support'), show: has(role, 'SUPPORT') },
@@ -42,6 +44,7 @@ export default function AdminPage() {
         <span className="ml-auto text-xs text-muted">{t('Accounts only. Patient records are not visible here.')}</span>
       </div>
       {tab === 'clinics' && <Clinics role={role} />}
+      {tab === 'access' && <AccessManagement isSuper={role === 'SUPER'} />}
       {tab === 'contacts' && <ContactsReview canAct={has(role, 'SECURITY')} />}
       {tab === 'security' && <SecurityTab />}
       {tab === 'support' && <SupportTab />}

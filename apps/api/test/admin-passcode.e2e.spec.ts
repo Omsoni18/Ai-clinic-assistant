@@ -50,13 +50,20 @@ describe('platform admin passcode sign-in', () => {
     expect(blocked.body.code).toBe('MFA_ENROLMENT_REQUIRED');
     const setup = await http(app, tok).post('/auth/mfa/setup').expect(200);
     await http(app, tok).post('/auth/mfa/enable').send({ code: await totpCode(setup.body.secret) }).expect(200);
+    // Then the administrator access code is issued, once (deployment bootstrap), and admin opens.
+    expect((await http(app, tok).get('/admin/clinics').expect(403)).body.code).toBe('ADMIN_ACCESS_CODE_REQUIRED');
+    const issued = await http(app, tok).post('/auth/admin/access-code/bootstrap').expect(200);
+    expect(issued.body.code).toMatch(/^ADM(-[0-9A-Z]{4}){4}$/);
     await http(app, tok).get('/admin/clinics').expect(200);
     const user = await owner.user.findUniqueOrThrow({ where: { mobile: `91${MOBILE}` } });
     expect(user.platformRole).toBe('SUPER');
     expect(await owner.platformAuditLog.count({ where: { userId: user.id, action: 'grant_admin' } })).toBe(1);
 
     // Next time the authenticator is asked for, and cannot be replaced from the web.
-    const again = await post({ mobile: MOBILE, passcode: PASS }).expect(200);
+    // The passcode alone no longer opens admin; with the administrator code it does.
+    const noCode = await post({ mobile: MOBILE, passcode: PASS }).expect(401);
+    expect(noCode.body.message).toBe('Wrong number, passcode or administrator access code.');
+    const again = await post({ mobile: MOBILE, passcode: PASS, accessCode: issued.body.code }).expect(200);
     expect(again.body).toMatchObject({ mfaRequired: true, mfaEnrolmentRequired: false });
     const t2 = again.body.token as string;
     await http(app, t2).get('/admin/clinics').expect(401);

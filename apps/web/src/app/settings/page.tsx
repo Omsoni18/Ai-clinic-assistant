@@ -27,6 +27,7 @@ export default function SettingsPage() {
           <Link href="/settings/listing" className="btn-secondary">{t('Public listing')}</Link>
           <Link href="/settings/contacts" className="btn-secondary">{t('Contact information')}</Link>
           <Link href="/settings/plan" className="btn-secondary">{t('Plan and billing')}</Link>
+          <Link href="/settings/access" className="btn-secondary">{t('Access codes')}</Link>
         </div>
       </div>
       <ErrorNote error={error} />
@@ -77,7 +78,9 @@ function ClinicProfile({ wrap, onSpecialty }: { wrap: Wrap; onSpecialty: (s: str
         <textarea className="input" rows={4} value={c.faq ?? ''} onChange={(e) => { setC({ ...c, faq: e.target.value }); setSaved(false); }} /></div>
       <button className="btn-primary" onClick={wrap(async () => {
         const body = Object.fromEntries(fields.map(([k]) => [k, c[k]]).concat([['faq', c.faq], ['specialty', c.specialty]]).filter(([, v]) => v));
-        await api('/clinic', { method: 'PATCH', json: body });
+        const r = await api<{ accessCode?: { code: string } }>('/clinic', { method: 'PATCH', json: body });
+        // Became a clinic: its first access code is shown this once.
+        if (r.accessCode) window.alert(t('Your clinic access code is {code}. Your staff need it to sign in. It is shown only now.', { code: r.accessCode.code }));
         if (c.specialty) onSpecialty(c.specialty);
         // The app's wording (patient or client, doctor or consultant) follows the kind of business.
         await refresh();

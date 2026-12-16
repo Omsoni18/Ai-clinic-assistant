@@ -557,6 +557,10 @@ model Session {
   revokedReason String? @map("revoked_reason")
   /// How this session was signed in: otp | admin_passcode. Platform admin needs admin_passcode.
   via        String?
+  /// The hospital, clinic or administrator access code this session was opened with.
+  accessCodeId     String?   @map("access_code_id") @db.Uuid
+  /// When that access code was checked. Hospital and clinic workspaces, and platform admin, need it.
+  accessVerifiedAt DateTime? @map("access_verified_at")
 
   @@index([userId])
   @@index([clinicId])
@@ -1191,4 +1195,78 @@ model ContactAudit {
   @@index([clinicId, at])
   @@index([contactId, at])
   @@map("contact_audit")
+}
+
+// ---------- Organisation and administrator access codes ----------
+
+enum AccessCodeType {
+  HOSPITAL
+  CLINIC
+  ADMIN
+}
+
+enum AccessCodeKind {
+  /// The organisation's sign-in code (HOSPITAL, CLINIC) or one administrator's own code (ADMIN).
+  LOGIN
+  /// One-time invitation that adds the person to an organisation with a role.
+  INVITE
+}
+
+/// Access codes for the Hospital, Clinic and Administrator portals. Only an HMAC-SHA256 of the
+/// code is stored (keyed with ACCESS_CODE_PEPPER); the code itself is shown once when made.
+model AccessCode {
+  id            String         @id @default(uuid()) @db.Uuid
+  type          AccessCodeType
+  kind          AccessCodeKind
+  codeHash      String         @unique @map("code_hash")
+  /// Last four characters, so people can tell codes apart in lists.
+  hint          String
+  /// Organisation (HOSPITAL and CLINIC codes).
+  clinicId      String?        @map("clinic_id") @db.Uuid
+  /// The one administrator an ADMIN code belongs to.
+  userId        String?        @map("user_id") @db.Uuid
+  /// INVITE: the mobile number it is for (91XXXXXXXXXX). Null means anyone who signs in with it.
+  inviteMobile  String?        @map("invite_mobile")
+  /// INVITE: role the person gets in the organisation.
+  inviteRole    Role?          @map("invite_role")
+  label         String?
+  expiresAt     DateTime?      @map("expires_at")
+  /// INVITE: 1. Null means no limit.
+  maxUses       Int?           @map("max_uses")
+  useCount      Int            @default(0) @map("use_count")
+  failedCount   Int            @default(0) @map("failed_count")
+  lastUsedAt    DateTime?      @map("last_used_at")
+  revokedAt     DateTime?      @map("revoked_at")
+  revokedById   String?        @map("revoked_by_id") @db.Uuid
+  /// revoked | rotated | replaced | redeemed
+  revokedReason String?        @map("revoked_reason")
+  /// The code that replaced this one when it was rotated.
+  replacedById  String?        @map("replaced_by_id") @db.Uuid
+  createdById   String?        @map("created_by_id") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  @@index([clinicId, type, kind])
+  @@index([userId])
+  @@map("access_codes")
+}
+
+/// Append-only history of every access code: made, used, failed, revoked, rotated, redeemed.
+model AccessCodeEvent {
+  id       String          @id @default(uuid()) @db.Uuid
+  codeId   String?         @map("code_id") @db.Uuid
+  type     AccessCodeType?
+  clinicId String?         @map("clinic_id") @db.Uuid
+  /// The person signing in (or the target of a membership change).
+  userId   String?         @map("user_id") @db.Uuid
+  /// Who made the change (admin or owner); null for sign-in attempts.
+  actorId  String?         @map("actor_id") @db.Uuid
+  action   String
+  ip       String?
+  meta     Json?
+  at       DateTime        @default(now())
+
+  @@index([codeId, at])
+  @@index([clinicId, at])
+  @@index([at])
+  @@map("access_code_events")
 }
