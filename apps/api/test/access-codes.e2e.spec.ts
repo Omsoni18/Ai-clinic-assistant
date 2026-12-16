@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AdminService } from '../src/admin/admin.service';
 import { PrismaService } from '../src/db/prisma.service';
-import { hashCode, normalize } from '../src/access-codes/codes';
+import { hashCode, INVALID_CODE as INVALID, normalize } from '../src/access-codes/codes';
 import {
   accessCodeFor, adminLogin, bootApp, http, issueOrgCode, login, otpLogin, owner, resetDb, seedClinic, TEST_ADMIN_PASSCODE, totpCode,
   useAdminPasscodeFor,
@@ -40,6 +40,7 @@ describe('multi-role login and separate access codes', () => {
     await owner.clinic.update({ where: { id: hospital.clinic.id }, data: { specialty: 'multispeciality', facilityType: 'hospital' } });
     await owner.clinic.update({ where: { id: company.clinic.id }, data: { specialty: 'ca' } });
     hospital.accessCode = (await issueOrgCode(hospital.clinic.id)).plain; // now a HOSPITAL code
+    company.accessCode = (await issueOrgCode(company.clinic.id)).plain; // now a CLIENT code
     ({ app } = await bootApp());
     const a = await adminLogin(app, ADMIN, 'SUPER');
     adminTok = a.token;
@@ -71,19 +72,33 @@ describe('multi-role login and separate access codes', () => {
 
   // ---------------------------------------------------------------- 2: client
 
-  it('2: client sign-in opens the client business with no access code; the server checks membership', async () => {
-    const { body, token } = await login(app, company.users.owner.mobile, 'client');
-    expect(body).toMatchObject({ workspace: 'CLINIC', clinicId: company.clinic.id, role: 'OWNER', accessCodeRequired: false });
-    expect(body.workspaces[0]).toMatchObject({ portal: 'client', needsCode: false });
-    await http(app, token).get('/client').expect(200);
-    expect((await http(app, token).get('/auth/me').expect(200)).body.portal).toBe('client');
-    // A clinic's staff choosing Client are refused, and nothing opens.
-    const r = await login(app, clinic.users.receptionist.mobile, 'client');
+  it('2: client sign-in needs the client business\'s own code; the server checks membership', async () => {
+    expect(company.accessCode).toMatch(/^CLT-/);
+    const first = await otpLogin(app, company.users.owner.mobile, 'client');
+    expect(first.body).toMatchObject({ workspace: null, accessCodeRequired: true, portalDenied: null });
+    expect(first.body.workspaces[0]).toMatchObject({ portal: 'client', needsCode: true });
+    await http(app, first.token).get('/client').expect(403); // nothing open after the OTP alone
+    expect((await http(app, first.token).post('/auth/portal').send({ portal: 'client' }).expect(400)).body.code).toBe('ACCESS_CODE_REQUIRED');
+    const ok = await http(app, first.token).post('/auth/portal').send({ portal: 'client', accessCode: company.accessCode }).expect(200);
+    expect(ok.body).toMatchObject({ workspace: 'CLINIC', clinicId: company.clinic.id, role: 'OWNER', portal: 'client' });
+    await http(app, ok.body.token).get('/client').expect(200);
+    expect((await http(app, ok.body.token).get('/auth/me').expect(200)).body.portal).toBe('client');
+    // A clinic's staff choosing Client are refused, and nothing opens: not with their clinic code, not with the client code.
+    const r = await otpLogin(app, clinic.users.receptionist.mobile, 'client');
     expect(r.body.workspace).toBeNull();
-    expect(r.body.portalDenied.message).toBe(DENIED);
+    const withClinic = await http(app, r.token).post('/auth/portal').send({ portal: 'client', accessCode: clinic.accessCode }).expect(403);
+    expect(withClinic.body.message).toBe(INVALID);
+    const withClient = await http(app, r.token).post('/auth/portal').send({ portal: 'client', accessCode: company.accessCode }).expect(403);
+    expect(withClient.body).toMatchObject({ code: 'PORTAL_DENIED', message: DENIED });
     await http(app, r.token).get('/patients').expect(403);
-    const p = await http(app, r.token).post('/auth/portal').send({ portal: 'client' }).expect(403);
-    expect(p.body).toMatchObject({ code: 'PORTAL_DENIED', message: DENIED });
+  });
+
+  it('2b: client, hospital and clinic codes never cross portals', async () => {
+    const c = await otpLogin(app, company.users.owner.mobile, 'hospital');
+    expect((await http(app, c.token).post('/auth/portal').send({ portal: 'hospital', accessCode: company.accessCode }).expect(403)).body.message).toBe(INVALID);
+    expect((await http(app, c.token).post('/auth/portal').send({ portal: 'clinic', accessCode: company.accessCode }).expect(403)).body.message).toBe(INVALID);
+    const h = await otpLogin(app, hospital.users.owner.mobile, 'client');
+    expect((await http(app, h.token).post('/auth/portal').send({ portal: 'client', accessCode: hospital.accessCode }).expect(403)).body.message).toBe(INVALID);
   });
 
   // ---------------------------------------------------------------- 3, 4: hospital and clinic
@@ -292,13 +307,14 @@ describe('multi-role login and separate access codes', () => {
     ].sort());
     // Every portal opens with its own check, and only the one asked for.
     expect((await login(app, MOBILE, 'patient')).body.workspace).toBe('PATIENT');
-    expect((await login(app, MOBILE, 'client')).body).toMatchObject({ workspace: 'CLINIC', clinicId: company.clinic.id, role: 'ACCOUNTANT' });
+    expect((await portalLogin(app, MOBILE, 'client', company.accessCode)).res.body).toMatchObject({ workspace: 'CLINIC', clinicId: company.clinic.id, role: 'ACCOUNTANT' });
     expect((await portalLogin(app, MOBILE, 'clinic', clinic.accessCode)).res.body).toMatchObject({ clinicId: clinic.clinic.id, role: 'OWNER' });
     expect((await portalLogin(app, MOBILE, 'hospital', hospital.accessCode)).res.body).toMatchObject({ clinicId: hospital.clinic.id, role: 'DOCTOR' });
     // Switching from one to another: the clinic still needs its code.
     const p = await login(app, MOBILE, 'patient');
     expect((await http(app, p.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: clinic.clinic.id }).expect(403)).body.code).toBe('ACCESS_CODE_REQUIRED');
-    await http(app, p.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: company.clinic.id }).expect(200); // client business: no code
+    expect((await http(app, p.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: company.clinic.id }).expect(403)).body.code).toBe('ACCESS_CODE_REQUIRED');
+    await http(app, p.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: company.clinic.id, accessCode: company.accessCode }).expect(200);
   });
 
   // ---------------------------------------------------------------- 14–16: direct access, logout
@@ -359,17 +375,23 @@ describe('multi-role login and separate access codes', () => {
     expect(await owner.platformAuditLog.count({ where: { action: { in: ['access_invite_created', 'membership_assigned', 'access_code_revoked'] } } })).toBeGreaterThanOrEqual(3);
   });
 
-  it('a new clinic made at sign-up gets its own code, shown once; a business that becomes a clinic gets one too', async () => {
+  it('a new clinic or client business made at sign-up gets its own code, shown once; a business that becomes a clinic gets a clinic code', async () => {
     const { token } = await login(app, '9877750000');
     const made = await http(app, token).post('/auth/clinics').send({ clinicName: 'Bright Eyes', ownerName: 'Dr Bright', specialty: 'eye' }).expect(201);
     expect(made.body.accessCode).toMatchObject({ type: 'CLINIC', code: expect.stringMatching(/^CLN-/) });
     await http(app, made.body.token).get('/patients').expect(200);
     expect((await portalLogin(app, '9877750000', 'clinic', made.body.accessCode.code)).res.status).toBe(200);
     const biz = await http(app, (await login(app, '9877750001')).token).post('/auth/clinics').send({ clinicName: 'Fit Gym', ownerName: 'Coach', specialty: 'gym' }).expect(201);
-    expect(biz.body.accessCode).toBeNull();
+    expect(biz.body.accessCode).toMatchObject({ type: 'CLIENT', code: expect.stringMatching(/^CLT-/) });
+    expect((await portalLogin(app, '9877750001', 'client', biz.body.accessCode.code)).res.status).toBe(200);
     const changed = await http(app, biz.body.token).patch('/clinic').send({ specialty: 'physiotherapy' }).expect(200);
     expect(changed.body.accessCode.code).toMatch(/^CLN-/);
     await http(app, biz.body.token).get('/patients').expect(200); // not locked out
+    // The old client code stopped working; the new clinic code opens the Clinic portal.
+    expect((await portalLogin(app, '9877750001', 'client', biz.body.accessCode.code)).res.status).toBe(403);
+    expect((await portalLogin(app, '9877750001', 'clinic', changed.body.accessCode.code)).res.status).toBe(200);
+    // A save that does not change the kind of business issues nothing new.
+    expect((await http(app, biz.body.token).patch('/clinic').send({ city: 'Surat' }).expect(200)).body.accessCode).toBeUndefined();
   });
 
   it('admin code: individually assigned, rotated by its own admin, bootstrap closed once issued', async () => {
@@ -378,5 +400,24 @@ describe('multi-role login and separate access codes', () => {
     const mine = (await http(app, adminTok).get('/admin/access/codes?type=ADMIN').expect(200)).body;
     expect(mine.filter((c: any) => c.status === 'active')).toHaveLength(1);
     await http(app, adminTok).post('/auth/admin/access-code/bootstrap').expect(403);
+  });
+
+  it('admin can give every organisation without a code its own code in one step', async () => {
+    const lone = await asOwner((tx) => tx.clinic.create({ data: { name: 'Old Firm', specialty: 'software' } }));
+    const before = (await http(app, adminTok).get('/admin/access/organisations').expect(200)).body;
+    expect(before.find((o: any) => o.id === lone.id)).toMatchObject({ portal: 'client', hasLoginCode: false });
+    const r = await http(app, adminTok).post('/admin/access/login-codes/missing').send({}).expect(200);
+    const mine = r.body.issued.find((i: any) => i.clinicId === lone.id);
+    expect(mine).toMatchObject({ portal: 'client', type: 'CLIENT', code: expect.stringMatching(/^CLT-/) });
+    // Organisations that already had a code are not touched.
+    expect(r.body.issued.find((i: any) => i.clinicId === hospital.clinic.id)).toBeUndefined();
+    const stored = await owner.accessCode.findFirstOrThrow({ where: { clinicId: lone.id } });
+    expect(stored.codeHash).toBe(hashCode(normalize(mine.code, 'CLIENT')!));
+    expect(JSON.stringify(stored)).not.toContain(mine.code.slice(4));
+    // Running it again issues nothing new.
+    expect((await http(app, adminTok).post('/admin/access/login-codes/missing').send({}).expect(200)).body.issued.find((i: any) => i.clinicId === lone.id)).toBeUndefined();
+    const support = (await adminLogin(app, '9877700009', 'SUPPORT')).token;
+    await http(app, support).post('/admin/access/login-codes/missing').send({}).expect(403);
+    await useAdminPasscodeFor(ADMIN);
   });
 });

@@ -7,13 +7,13 @@ import { specialtySchema } from '../clinics/specialties';
 import { trialDays } from '../plans/plans';
 import { PlatformRole, Role } from '../../generated/prisma/enums';
 import { AccessCodesService } from './access-codes.service';
-import { orgPortal } from './codes';
+import { codeTypeFor, orgPortal } from './codes';
 
 const STAFF_ROLES = [Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE, Role.ACCOUNTANT] as const;
 const days = z.number().int().min(1).max(730);
 
 /**
- * An organisation owner manages their own hospital's or clinic's access: the staff sign-in
+ * An organisation owner manages their own hospital's, clinic's or client business's access: the staff sign-in
  * code (rotate, revoke) and one-time staff invitations. They can never invite another owner,
  * touch another organisation's codes, see administrator codes or grant platform admin.
  */
@@ -25,7 +25,6 @@ export class OrgAccessController {
   @Get()
   async overview(@Auth() auth: AuthContext) {
     const type = await this.db.system((tx) => this.codes.typeOf(tx, auth.clinicId));
-    if (!type) return { needsCode: false, type: null, codes: [], history: [] };
     return {
       needsCode: true, type,
       codes: await this.codes.list({ clinicId: auth.clinicId }),
@@ -64,7 +63,7 @@ type Req_ = { auth: UserOnlyContext };
 const actor = (req: Req_) => ({ userId: req.auth.userId, ip: req.auth.ip });
 
 /**
- * Access management for platform admins (security role or super): hospital and clinic
+ * Access management for platform admins (security role or super): hospital, clinic and client
  * invitations, organisation sign-in codes, membership, revocation, rotation and history.
  * Plaintext codes appear only in the answer to the call that made them.
  */
@@ -80,7 +79,7 @@ export class AdminAccessController {
   @Get('codes')
   list(@Query('type') type?: string, @Query('clinicId') clinicId?: string, @Query('status') status?: string) {
     const f = parse(z.object({
-      type: z.enum(['HOSPITAL', 'CLINIC', 'ADMIN']).optional(), clinicId: z.uuid().optional(),
+      type: z.enum(['HOSPITAL', 'CLINIC', 'CLIENT', 'ADMIN']).optional(), clinicId: z.uuid().optional(),
       status: z.enum(['active', 'expired', 'revoked', 'rotated', 'used']).optional(),
     }), { type: type || undefined, clinicId: clinicId || undefined, status: status || undefined });
     return this.codes.list(f);
@@ -92,7 +91,7 @@ export class AdminAccessController {
     return this.codes.history({ ...f, limit: 200 });
   }
 
-  /** Hospitals and clinics that can be given codes, with whether each has a working sign-in code. */
+  /** Hospitals, clinics and client businesses, with whether each has a working sign-in code. */
   @Get('organisations')
   async organisations(@Query('q') q?: string) {
     const rows = await this.db.system((tx) => tx.clinic.findMany({
@@ -101,18 +100,18 @@ export class AdminAccessController {
       orderBy: { createdAt: 'desc' }, take: 200,
     }));
     return Promise.all(rows.map(async (c) => ({
-      ...c, portal: orgPortal(c), hasLoginCode: orgPortal(c) === 'client' ? null : await this.codes.hasActiveLoginCode(c.id),
+      ...c, portal: orgPortal(c), hasLoginCode: await this.codes.hasActiveLoginCode(c.id),
     })));
   }
 
   /**
-   * One-time invitation to a hospital or clinic. Either for an existing organisation, or a new
+   * One-time invitation to a hospital, clinic or client business. Either for an existing organisation, or a new
    * one created here (its first owner joins with the invitation).
    */
   @Post('invitations')
   async invite(@Req() req: Req_, @Body() body: unknown) {
     const input = parse(z.object({
-      type: z.enum(['HOSPITAL', 'CLINIC']),
+      type: z.enum(['HOSPITAL', 'CLINIC', 'CLIENT']),
       clinicId: z.uuid().optional(),
       organisation: z.object({
         name: z.string().trim().min(2).max(120), city: z.string().trim().max(80).optional(), specialty: specialtySchema.optional(),
@@ -123,7 +122,7 @@ export class AdminAccessController {
     const out = await this.db.system(async (tx) => {
       let clinicId = input.clinicId;
       if (input.organisation) {
-        const specialty = input.organisation.specialty ?? (input.type === 'HOSPITAL' ? 'multispeciality' : 'general');
+        const specialty = input.organisation.specialty ?? (input.type === 'HOSPITAL' ? 'multispeciality' : input.type === 'CLINIC' ? 'general' : 'business');
         const org = await tx.clinic.create({
           data: {
             name: input.organisation.name, city: input.organisation.city, specialty,
@@ -131,7 +130,9 @@ export class AdminAccessController {
             plan: 'clinic', trialEndsAt: new Date(Date.now() + trialDays() * 86_400_000),
           },
         });
-        if (orgPortal(org) !== (input.type === 'HOSPITAL' ? 'hospital' : 'clinic')) throw new BadRequestException('That kind of business is not a hospital or clinic.');
+        if (codeTypeFor(orgPortal(org)) !== input.type) {
+          throw new BadRequestException(input.type === 'CLIENT' ? 'That kind of business is a hospital or clinic, not a client business.' : 'That kind of business is not a hospital or clinic.');
+        }
         clinicId = org.id;
       }
       return this.codes.createInvite(actor(req), { clinicId: clinicId!, role: input.role, mobile: input.mobile, days: input.days, label: input.label, type: input.type }, {}, tx);
@@ -147,6 +148,18 @@ export class AdminAccessController {
     const out = await this.codes.rotateOrgCode(actor(req), input.clinicId, { days: input.days });
     await this.audit(req, 'access_login_code_issued', { codeId: out.id, clinicId: input.clinicId });
     return out;
+  }
+
+  /**
+   * Gives every hospital, clinic and client business that has no working sign-in code its own
+   * new code. The codes are in this answer only, to hand to each organisation's owner.
+   */
+  @Post('login-codes/missing') @HttpCode(200)
+  async issueMissing(@Req() req: Req_, @Body() body: unknown) {
+    const { days: d } = parse(z.object({ days: days.nullable().optional() }), body ?? {});
+    const issued = await this.codes.issueMissing(actor(req), { days: d });
+    await this.audit(req, 'access_login_codes_issued_missing', { count: issued.length, clinicIds: issued.map((i) => i.clinicId) });
+    return { issued };
   }
 
   @Post('codes/:id/revoke') @HttpCode(200)

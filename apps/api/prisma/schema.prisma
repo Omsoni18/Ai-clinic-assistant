@@ -1202,17 +1202,18 @@ model ContactAudit {
 enum AccessCodeType {
   HOSPITAL
   CLINIC
+  CLIENT
   ADMIN
 }
 
 enum AccessCodeKind {
-  /// The organisation's sign-in code (HOSPITAL, CLINIC) or one administrator's own code (ADMIN).
+  /// The organisation's sign-in code (HOSPITAL, CLINIC, CLIENT) or one administrator's own code (ADMIN).
   LOGIN
   /// One-time invitation that adds the person to an organisation with a role.
   INVITE
 }
 
-/// Access codes for the Hospital, Clinic and Administrator portals. Only an HMAC-SHA256 of the
+/// Access codes for the Hospital, Clinic, Client and Administrator portals. Only an HMAC-SHA256 of the
 /// code is stored (keyed with ACCESS_CODE_PEPPER); the code itself is shown once when made.
 model AccessCode {
   id            String         @id @default(uuid()) @db.Uuid
@@ -1221,7 +1222,7 @@ model AccessCode {
   codeHash      String         @unique @map("code_hash")
   /// Last four characters, so people can tell codes apart in lists.
   hint          String
-  /// Organisation (HOSPITAL and CLINIC codes).
+  /// Organisation (HOSPITAL, CLINIC and CLIENT codes).
   clinicId      String?        @map("clinic_id") @db.Uuid
   /// The one administrator an ADMIN code belongs to.
   userId        String?        @map("user_id") @db.Uuid

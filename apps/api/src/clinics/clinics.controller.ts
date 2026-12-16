@@ -95,12 +95,12 @@ export class ClinicsController {
       const { razorpaySecretEnc: _s, razorpayWebhookSecretEnc: _w, ...updated } = await tx.clinic.update({ where: { id: auth.clinicId }, data });
       return updated;
     });
-    // A business that becomes a clinic or hospital gets its access code now (shown to the owner
-    // once), and this session counts as having proved it, so the owner is not locked out.
+    // A business whose kind changed (for example a client business that becomes a clinic, or a
+    // clinic that becomes a hospital) needs a code of its new type: it gets one now, shown to the
+    // owner once, and this session counts as having proved it, so the owner is not locked out.
     if (orgNeedsCode(updated)) {
       const issued = await this.db.system(async (tx) => {
-        const session = await tx.session.findUniqueOrThrow({ where: { id: auth.sessionId }, select: { accessVerifiedAt: true } });
-        if (session.accessVerifiedAt) return null;
+        if (await this.codes.hasActiveLoginCode(auth.clinicId, tx)) return null;
         const out = await this.codes.rotateOrgCode({ userId: auth.userId, ip: auth.ip }, auth.clinicId, {}, tx);
         await tx.session.update({ where: { id: auth.sessionId }, data: { accessCodeId: out.id, accessVerifiedAt: new Date() } });
         return out;

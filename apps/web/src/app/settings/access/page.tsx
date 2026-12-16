@@ -7,11 +7,11 @@ import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
 import { CodeStatus, type CodeRow, HistoryTable, type HistoryRow, ShownOnce } from '@/components/admin/AccessManagement';
 
-interface Overview { needsCode: boolean; type: 'HOSPITAL' | 'CLINIC' | null; codes: CodeRow[]; history: HistoryRow[] }
+interface Overview { needsCode: boolean; type: 'HOSPITAL' | 'CLINIC' | 'CLIENT'; codes: CodeRow[]; history: HistoryRow[] }
 const STAFF_ROLES = ['DOCTOR', 'RECEPTIONIST', 'NURSE', 'ACCOUNTANT'] as const;
 
 /**
- * Owner: the hospital's or clinic's staff sign-in code (rotate, revoke) and one-time staff
+ * Owner: the hospital's, clinic's or client business's staff sign-in code (rotate, revoke) and one-time staff
  * invitations. Codes are shown once when made; only their last four characters afterwards.
  */
 export default function AccessPage() {
@@ -33,12 +33,11 @@ export default function AccessPage() {
       <h1 className="h1 mb-4 mt-2">{t('Access codes')}</h1>
       <ErrorNote error={error} />
       <ShownOnce code={shown} onClose={() => setShown(null)} />
-      {o && !o.needsCode && <p className="card text-sm text-slate-600">{t('Your business signs in through the Client portal, without an access code.')}</p>}
       {o?.needsCode && (
         <div className="mt-3 grid gap-4 lg:grid-cols-2">
           <section className="card space-y-3">
-            <h2 className="h2">{o.type === 'HOSPITAL' ? t('Hospital sign-in code') : t('Clinic sign-in code')}</h2>
-            <p className="text-sm text-slate-600">{o.type === 'HOSPITAL' ? t('Your staff enter this code after their SMS code in the Hospital portal.') : t('Your staff enter this code after their SMS code in the Clinic portal.')}</p>
+            <h2 className="h2">{o.type === 'HOSPITAL' ? t('Hospital sign-in code') : o.type === 'CLIENT' ? t('Client sign-in code') : t('Clinic sign-in code')}</h2>
+            <p className="text-sm text-slate-600">{o.type === 'HOSPITAL' ? t('Your staff enter this code after their SMS code in the Hospital portal.') : o.type === 'CLIENT' ? t('Your team enter this code after their SMS code in the Client portal.') : t('Your staff enter this code after their SMS code in the Clinic portal.')}</p>
             {active ? (
               <p className="text-sm"><span className="font-mono">{active.hint}</span> · <CodeStatus s={active.status} /> · {active.expiresAt ? t('expires {date}', { date: dateLabel(active.expiresAt) }) : t('Never expires')} · {t('{n} sign-ins', { n: active.useCount })}</p>
             ) : <p className="text-sm font-semibold text-red-700">{t('No working code: make one so your staff can sign in.')}</p>}

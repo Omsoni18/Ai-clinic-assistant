@@ -57,17 +57,18 @@ export async function otpLogin(app: INestApplication, mobile: string, portal?: s
 }
 
 /**
- * Signs in the way staff do: OTP, then, for someone whose only workspace is one hospital or
- * clinic, that organisation's access code (from accessCodeFor). Other cases stop after the OTP.
+ * Signs in the way staff do: OTP, then, for someone whose only workspace is one hospital, clinic
+ * or client business, that organisation's access code (from accessCodeFor), typed into the portal
+ * asked for. Other cases stop after the OTP.
  */
 export async function login(app: INestApplication, mobile: string, portal?: string): Promise<{ token: string; body: any }> {
   const first = await otpLogin(app, mobile, portal);
-  const wantsCode = portal === 'clinic' || portal === 'hospital' || portal === 'doctor';
+  const wantsCode = portal === 'clinic' || portal === 'hospital' || portal === 'client' || portal === 'doctor';
   if ((portal && !wantsCode) || first.body.workspace || first.body.mfaRequired) return first;
   const coded = (first.body.workspaces as any[]).filter((w) => w.kind === 'CLINIC' && w.needsCode);
   if ((!wantsCode && first.body.workspaces.length !== 1) || coded.length !== 1 || !ORG_CODES.has(coded[0].clinicId)) return first;
   const r = await request(app.getHttpServer()).post('/auth/portal').set('Authorization', `Bearer ${first.token}`)
-    .send({ portal: coded[0].portal, accessCode: ORG_CODES.get(coded[0].clinicId) });
+    .send({ portal: portal && portal !== 'doctor' ? portal : coded[0].portal, accessCode: await currentOrgCode(coded[0].clinicId) });
   if (r.status !== 200) return first; // e.g. a paused clinic: the test checks what happens next
   return { token: r.body.token as string, body: { ...first.body, ...r.body } };
 }
@@ -77,7 +78,7 @@ export async function loginTo(app: INestApplication, mobile: string, kind: 'PATI
   const first = await login(app, mobile);
   if (first.body.workspace === kind && (!clinicId || first.body.clinicId === clinicId)) return first;
   const r = await request(app.getHttpServer()).post('/auth/workspace')
-    .set('Authorization', `Bearer ${first.token}`).send({ kind, clinicId, accessCode: clinicId ? ORG_CODES.get(clinicId) : undefined }).expect(200);
+    .set('Authorization', `Bearer ${first.token}`).send({ kind, clinicId, accessCode: clinicId ? await currentOrgCode(clinicId) : undefined }).expect(200);
   return { token: r.body.token as string, body: { ...first.body, ...r.body } };
 }
 
@@ -85,13 +86,26 @@ export async function loginTo(app: INestApplication, mobile: string, kind: 'PATI
 export const ORG_CODES = new Map<string, string>();
 export const accessCodeFor = (clinicId: string) => ORG_CODES.get(clinicId)!;
 
+/**
+ * The organisation's code as its owner holds it now. A test that turned a clinic into a client
+ * business (or a hospital) needs a code of the new type, as the owner would be given on that change.
+ */
+export async function currentOrgCode(clinicId: string) {
+  const plain = ORG_CODES.get(clinicId);
+  if (!plain) return undefined;
+  const { orgPortal, codeTypeFor, PREFIX } = await import('../src/access-codes/codes');
+  const org = await owner.clinic.findUniqueOrThrow({ where: { id: clinicId } });
+  if (plain.startsWith(PREFIX[codeTypeFor(orgPortal(org))])) return plain;
+  return (await issueOrgCode(clinicId)).plain;
+}
+
 /** Gives an organisation a sign-in code directly in the database (as admin would), and remembers it. */
 export async function issueOrgCode(clinicId: string, opts: { days?: number } = {}) {
-  const { newCode, normalize, hashCode, orgPortal } = await import('../src/access-codes/codes');
+  const { newCode, normalize, hashCode, orgPortal, codeTypeFor } = await import('../src/access-codes/codes');
   return owner.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
     const org = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId } });
-    const type = orgPortal(org) === 'hospital' ? 'HOSPITAL' : 'CLINIC';
+    const type = codeTypeFor(orgPortal(org));
     const plain = newCode(type);
     const n = normalize(plain, type)!;
     await tx.accessCode.updateMany({ where: { clinicId, kind: 'LOGIN', revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'rotated' } });
