@@ -54,7 +54,7 @@ export const CSRF_COOKIE = 'cs_csrf';
 export const DEVICE_COOKIE = 'cs_device';
 export const CSRF_HEADER = 'x-csrf-token';
 
-const secureCookies = () => process.env.COOKIE_SECURE === 'true' || (process.env.NODE_ENV === 'production' && process.env.COOKIE_SECURE !== 'false');
+export const secureCookies = () => process.env.COOKIE_SECURE === 'true' || (process.env.NODE_ENV === 'production' && process.env.COOKIE_SECURE !== 'false');
 
 /** CSRF token for a session: derived from the session id, so nothing extra is stored. */
 export function csrfFor(sessionId: string): string {
@@ -100,7 +100,7 @@ export function deviceHashFor(req: Request, res: Response): string {
 }
 
 export interface StartOptions {
-  workspace?: Workspace | null; mfaAt?: Date | null; via?: 'otp' | 'admin_passcode';
+  workspace?: Workspace | null; mfaAt?: Date | null; via?: 'otp' | 'admin_passcode' | 'google';
   /** The hospital, clinic or administrator access code checked for this session, if any. */
   accessCodeId?: string | null;
 }

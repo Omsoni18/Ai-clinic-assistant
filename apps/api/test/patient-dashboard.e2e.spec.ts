@@ -122,8 +122,8 @@ describe('patient and client dashboard', () => {
     const conv = await owner.conversation.create({ data: { clinicId: dental.clinic.id, waId: `91${VISITOR}` } });
     await owner.message.createMany({ data: [
       { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'IN', author: 'PATIENT', content: 'Message from the old owner of this number', createdAt: new Date(user.createdAt.getTime() - 86_400_000) },
-      { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'IN', author: 'PATIENT', content: 'Can I move my appointment?' },
-      { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'OUT', author: 'AI', content: 'Sure, which day suits you?', status: 'delivered' },
+      { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'IN', author: 'PATIENT', content: 'Can I move my appointment?', createdAt: new Date(user.createdAt.getTime() + 1) },
+      { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'OUT', author: 'AI', content: 'Sure, which day suits you?', status: 'delivered', createdAt: new Date(user.createdAt.getTime() + 2) },
     ] });
     const w = (await http(app, token).get('/portal/whatsapp').expect(200)).body;
     expect(w.conversations).toHaveLength(1);

@@ -24,8 +24,12 @@ fi
 
 # Real mode needs an SMS provider, or nobody but the passcode admin can sign in. Say so in the log.
 if [ "${DEMO_MODE:-false}" != "true" ] && [ "${SMS_PROVIDER:-none}" != "msg91" ] && [ -z "${EMAIL_PROVIDER:-}" ]; then
-  echo "[security] Neither SMS (SMS_PROVIDER=msg91) nor email (EMAIL_PROVIDER) is set: sign-in codes cannot be sent," >&2
-  echo "[security] so staff and patients cannot sign in. See docs/RENDER.md, \"Sign-in codes\"." >&2
+  if [ -n "${GOOGLE_CLIENT_ID:-}" ]; then
+    echo "[security] Only Google sign-in is set. Add EMAIL_PROVIDER too: changing an email and other re-checks need a code." >&2
+  else
+    echo "[security] Neither SMS (SMS_PROVIDER=msg91) nor email (EMAIL_PROVIDER) is set: sign-in codes cannot be sent," >&2
+    echo "[security] so staff and patients cannot sign in. See docs/RENDER.md, \"Sign-in codes\"." >&2
+  fi
 fi
 
 WEB_PORT="${PORT:-10000}"

@@ -1273,4 +1273,11 @@ export const gu: Record<string, string> = {
   'For someone who cannot sign in because no email is saved for their number. Check who they are first.': 'જે વ્યક્તિ સાઇન ઇન કરી શકતી નથી કારણ કે તેના નંબર માટે કોઈ ઇમેઇલ સેવ નથી. પહેલાં તેની ઓળખ તપાસો.',
   'Save email': 'ઇમેઇલ સેવ કરો',
   'A clinic (name shown after you confirm your date of birth)': 'એક ક્લિનિક (જન્મ તારીખની પુષ્ટિ પછી નામ દેખાશે)',
+  'Continue with Google': 'Google સાથે ચાલુ રાખો',
+  'or use your mobile number': 'અથવા તમારો મોબાઇલ નંબર વાપરો',
+  'Sign-in is not set up on this server yet. Please contact support.': 'આ સર્વર પર સાઇન-ઇન હજી સેટ નથી. કૃપા કરીને સહાયનો સંપર્ક કરો.',
+  'Sign in with Google': 'Google સાથે સાઇન ઇન કરો',
+  'Google sign-in was cancelled or did not complete.': 'Google સાઇન-ઇન રદ થયું અથવા પૂરું ન થયું.',
+  'Checking with Google…': 'Google સાથે તપાસ થઈ રહી છે…',
+  'Finish setting up your account for {email}. Enter your mobile number once.': '{email} માટે તમારું ખાતું સેટ કરવાનું પૂરું કરો. એક વાર તમારો મોબાઇલ નંબર દાખલ કરો.',
 };

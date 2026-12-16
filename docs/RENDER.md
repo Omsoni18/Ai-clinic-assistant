@@ -92,6 +92,41 @@ signed in by email opens a clinic's patient records only with the date of birth 
 
 **SMS (MSG91)** takes over automatically once `SMS_PROVIDER=msg91` and its key and template are set.
 
+## Sign in with Google
+
+A "Continue with Google" button appears on `/login` once two settings are in Render. It takes about
+ten minutes in the free Google Cloud console. Anyone setting up their own copy does the same steps.
+
+1. Open console.cloud.google.com and sign in with the Google account that should own the app.
+2. At the top, click the project picker → **New project**. Name it (for example "AI Clinic Assistant")
+   and click **Create**. Make sure the new project is selected at the top.
+3. In the search bar type **Google Auth Platform** and open it. Click **Get started**.
+   - **App information**: the app name people will see ("AI Clinic Assistant") and a support email.
+   - **Audience**: choose **External**.
+   - **Contact information**: your email. Agree to the policy and click **Create**.
+4. Open **Data Access → Add or remove scopes**, tick `openid` and `.../auth/userinfo.email`, then
+   **Update** and **Save**. These need no Google review.
+5. Open **Audience**. While it says "Testing", only Gmail addresses added under **Test users** can sign
+   in. When you are ready for everyone, click **Publish app** (no review is needed for these scopes).
+6. Open **Clients → Create client**.
+   - **Application type**: Web application. **Name**: anything, for example "Render".
+   - **Authorized JavaScript origins**: `https://<your-app>.onrender.com`
+   - **Authorized redirect URIs**: `https://<your-app>.onrender.com/login/google` (exactly this, no
+     slash at the end; add your own domain's version too if you use one).
+   - Click **Create**. Copy the **Client ID** and the **Client secret** straight away: Google shows the
+     secret only once. If you lose it, add a new secret on the client and delete the old one.
+7. In Render, **clinic-app → Environment**: `GOOGLE_CLIENT_ID` = the client ID and
+   `GOOGLE_CLIENT_SECRET` = the secret. **Save, rebuild, and deploy**.
+8. Open `/login`: click **Continue with Google**, pick an account, and you are back on the site.
+
+How it matches people: Google gives the site only a verified email address. If an account already
+has that email (set in **Account**, **Settings → Staff**, or by the admin), that account opens. A new
+Google email is asked for its mobile number once, which then belongs to that email. A number that
+already has an account cannot be claimed this way: add the Gmail address to that account first.
+Access codes, roles and the admin passcode work exactly as before; Google only replaces the code.
+Keep email or SMS codes set up too, because actions that need a fresh check (like changing your
+email) still ask for a code or an authenticator.
+
 ## Going live with real patients
 
 1. Set up sign-in codes: email now ("Sign-in codes" above), and SMS once DLT is approved: register on a

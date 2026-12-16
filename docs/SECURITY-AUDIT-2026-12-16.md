@@ -78,6 +78,13 @@ in a real browser with the new headers with no blocked content.
 - An account that has only ever signed in by email has not proven it holds the mobile number, so a clinic's patient records open for it only with the date of birth on file, and clinic names stay hidden until then.
 - Codes are never logged; emails come through the provider's HTTPS API (many free hosts block SMTP).
 
+## Sign in with Google (optional)
+
+- Turned on only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. Standard authorization-code flow with PKCE: the state, nonce and verifier sit in a signed, HttpOnly, SameSite=Strict cookie that lasts 10 minutes and is cleared after one use.
+- The ID token comes straight from Google's token endpoint over TLS; its issuer, audience, expiry, nonce and `email_verified` are all checked. Only the email is used.
+- A Google email opens only the account that already has that email. A new email must give a mobile number that has no account yet, so nobody can take over an existing number through Google.
+- Google replaces the code only: access codes, roles, admin passcode plus authenticator, and step-up checks are unchanged. Start and finish are rate limited per address.
+
 ## Tests
 
-`test/hardening.e2e.spec.ts` (9 tests): link validation and the clinic map link, the WhatsApp check, the API-wide limit for addresses and sessions, security headers and CORS, and the production settings check.
+`test/hardening.e2e.spec.ts` (9 tests): link validation and the clinic map link, the WhatsApp check, the API-wide limit for addresses and sessions, security headers and CORS, and the production settings check. `test/email-sign-in.e2e.spec.ts` (10) and `test/google-sign-in.e2e.spec.ts` (5) cover the two new sign-in paths.

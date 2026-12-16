@@ -79,6 +79,9 @@ export const env = {
   get emailApiKey() { return (process.env.EMAIL_API_KEY ?? '').trim(); },
   /** Sender, e.g. "AI Clinic Assistant <codes@example.in>". With Brevo it must be a verified sender. */
   get emailFrom() { return (process.env.EMAIL_FROM ?? '').trim(); },
+  /** "Sign in with Google" (OAuth client from Google Cloud). Both empty turns it off. */
+  get googleClientId() { return (process.env.GOOGLE_CLIENT_ID ?? '').trim(); },
+  get googleClientSecret() { return (process.env.GOOGLE_CLIENT_SECRET ?? '').trim(); },
   get otpDevMode() { return process.env.OTP_DEV_MODE === 'true' && process.env.NODE_ENV !== 'production'; },
   /** Google Gemini key for the AI features. Free from aistudio.google.com. Empty turns AI off. */
   get geminiApiKey() { return (process.env.GEMINI_API_KEY ?? '').trim(); },

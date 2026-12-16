@@ -42,6 +42,12 @@ services:
         sync: false
       - key: EMAIL_FROM
         sync: false
+      # Optional "Continue with Google" on /login: the OAuth client from Google Cloud (docs/RENDER.md,
+      # "Sign in with Google"). Its redirect URI is https://<this app>.onrender.com/login/google.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
       # Platform-admin passcode sign-in (instead of an SMS code): the scrypt hash from
       # `pnpm --filter @clinic/api admin-passcode-hash`, and the one mobile number it works for.
       - key: ADMIN_PASSCODE_HASH

@@ -66,6 +66,10 @@ function Login() {
   const [email, setEmail] = useState('');
   const [needEmail, setNeedEmail] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
+  // What this server offers: Google sign-in, and how codes are sent ('none' until SMS or email is set up).
+  const [options, setOptions] = useState<{ google: boolean; codes: 'sms' | 'email' | 'dev' | 'none' } | null>(null);
+  useEffect(() => { api('/auth/options').then(setOptions).catch(() => setOptions(null)); }, []);
+  const afterGoogle = params.get('after') === 'google';
   const [resendIn, setResendIn] = useState(0);
   const [accessCode, setAccessCode] = useState('');
   const [choices, setChoices] = useState<ClinicOption[]>([]);
@@ -93,6 +97,15 @@ function Login() {
   }, [next, router]);
 
   // Coming back signed in: finish the authenticator, or choose a portal when none is open.
+  // Back from Google, signed in: continue exactly as after an SMS code (authenticator, portal, access code).
+  useEffect(() => {
+    if (!afterGoogle || !session || session.mfa.required || session.workspace) return;
+    const wasBusiness = typeof window !== 'undefined' && sessionStorage.getItem('signin-business') === '1';
+    sessionStorage.removeItem('signin-business');
+    if (wasBusiness && !session.workspaces.some((w) => w.kind === 'CLINIC')) { setStep('create'); return; }
+    if (portal) run(() => openChosen(portal));
+  }, [afterGoogle, session]);
+
   useEffect(() => {
     if (!session) return;
     if (session.mfa.required) { setStep('mfa'); return; }
@@ -148,6 +161,13 @@ function Login() {
     if (session && !session.mfa.required) { run(() => openChosen(p)); return; }
     setStep('mobile');
   };
+
+  /** "Continue with Google": the server keeps the one-time secrets in a cookie and returns Google's address. */
+  const googleSignIn = () => run(async () => {
+    if (business) sessionStorage.setItem('signin-business', '1');
+    const r = await api<{ url: string }>('/auth/google/start', { method: 'POST', json: { portal: portal ?? undefined } });
+    window.location.assign(r.url);
+  });
 
   const sendCode = () => run(async () => {
     try {
@@ -280,7 +300,18 @@ function Login() {
               </div>
             )}
 
-            {step === 'mobile' && (
+            {step === 'mobile' && options?.google && (
+              <div className="mb-4 space-y-3">
+                <button type="button" className="btn-secondary w-full justify-center gap-2 py-3 text-base" onClick={googleSignIn} disabled={busy} data-testid="google-signin">
+                  <GoogleIcon />{t('Continue with Google')}
+                </button>
+                {options.codes !== 'none' && <p className="text-center text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">{t('or use your mobile number')}</p>}
+              </div>
+            )}
+            {step === 'mobile' && options?.codes === 'none' && !options.google && (
+              <p role="alert" className="border-[0.8px] border-amber-700 bg-amber-50 p-3 text-sm text-amber-900">{t('Sign-in is not set up on this server yet. Please contact support.')}</p>
+            )}
+            {step === 'mobile' && options?.codes !== 'none' && (
               <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); sendCode(); }}>
                 <div>
                   <label className="label" htmlFor="mobile">{t('Mobile number')}</label>
@@ -436,6 +467,18 @@ function Login() {
 
 function Spinner() {
   return <span aria-hidden className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-r-transparent" />;
+}
+
+/** Google's "G" mark, drawn inline (no external image, so the page's content policy stays strict). */
+function GoogleIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 48 48" className="h-5 w-5">
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
+      <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" />
+    </svg>
+  );
 }
 
 export default function LoginPage() {

@@ -1,4 +1,5 @@
 import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
+import { GoogleAuthService } from './auth/google';
 import type { NextFunction, Request, Response } from 'express';
 import { APP_GUARD } from '@nestjs/core';
 import { AiModule } from './ai/ai.module';
@@ -85,6 +86,7 @@ import { ContactDelivery } from './contacts/contact-delivery';
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     AuthService,
+    GoogleAuthService,
     AccessCodesService,
     AdminService,
     PackagesService,

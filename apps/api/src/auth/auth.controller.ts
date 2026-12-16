@@ -1,14 +1,17 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, Param, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { specialtySchema } from '../clinics/specialties';
 import { AuthService } from './auth.service';
+import { GOOGLE_COOKIE, GoogleAuthService, type NewAccountTicket, seal, unseal } from './google';
+import { RateLimitService } from '../security/rate-limit.service';
 import {
   AllowPendingMfa, clearSessionCookies, csrfOk, deviceHashFor, peekToken, requestToken, hashDevice, Public, readCookie, DEVICE_COOKIE,
-  refuseInPatientPortal, type SessionMeta, setSessionCookies, StepUp, STEP_UP_MINUTES, UserOnly, type UserOnlyContext,
+  refuseInPatientPortal, secureCookies, type SessionMeta, setSessionCookies, StepUp, STEP_UP_MINUTES, UserOnly, type UserOnlyContext,
 } from '../common/auth';
 import { emailSchema, mobileSchema, parse } from '../common/validate';
 import { Workspace } from '../../generated/prisma/enums';
+import { env } from '../config/env';
 
 type AuthedReq = Request & { auth: UserOnlyContext };
 
@@ -35,7 +38,65 @@ function deliver<T extends { token: string; sessionId: string }>(res: Response, 
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(private readonly auth: AuthService, private readonly google: GoogleAuthService, private readonly limits: RateLimitService) {}
+
+  /** What the sign-in page can offer: Google, and how codes are sent (none: no SMS or email set up). */
+  @Public() @Get('options')
+  options() {
+    const channel = this.auth.codeChannel();
+    const codes = channel === 'sms' ? (this.auth.sender.configured ? 'sms' : 'none') : 'email';
+    return { google: this.google.enabled, codes: env.otpDevMode ? 'dev' : codes };
+  }
+
+  /** Starts "Sign in with Google": a signed cookie holds the state, nonce and PKCE verifier for 10 minutes. */
+  @Public() @Post('google/start') @HttpCode(200)
+  async googleStart(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const { portal } = parse(z.object({ portal: intentSchema }), body);
+    await this.limits.enforce(`google-start:${req.ip ?? 'unknown'}`, 60, 15 * 60_000, 'Too many tries from this network. Try again in 15 minutes.');
+    const { url, cookie } = this.google.start(portal);
+    res.cookie(GOOGLE_COOKIE, cookie, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/', maxAge: 10 * 60_000 });
+    return { url };
+  }
+
+  /**
+   * Finishes Google sign-in. First call: the code and state from Google. When the Google email has
+   * no account yet, the answer is MOBILE_REQUIRED with a signed 10-minute ticket; the second call
+   * sends that ticket with the mobile number.
+   */
+  @Public() @Post('google/verify') @HttpCode(200)
+  async googleVerify(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const input = parse(z.union([
+      z.object({ code: z.string().min(10).max(2000), state: z.string().min(10).max(200), tokenMode: z.enum(['cookie', 'bearer']).optional() }),
+      z.object({ ticket: z.string().min(10).max(2000), mobile: mobileSchema, tokenMode: z.enum(['cookie', 'bearer']).optional() }),
+    ]), body);
+    await this.limits.enforce(`google-verify:${req.ip ?? 'unknown'}`, 60, 15 * 60_000, 'Too many tries from this network. Try again in 15 minutes.');
+    let email: string;
+    let portal: string | undefined;
+    let mobile: string | undefined;
+    if ('code' in input) {
+      ({ email, portal } = await this.google.finish(input.code, input.state, readCookie(req, GOOGLE_COOKIE)));
+      res.clearCookie(GOOGLE_COOKIE, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/' });
+    } else {
+      const t = unseal<NewAccountTicket>(input.ticket);
+      if (!t) throw new BadRequestException({ message: 'That took too long. Please sign in with Google again.', code: 'GOOGLE_FAILED' });
+      ({ email, portal } = t);
+      mobile = input.mobile;
+    }
+    const m = { ...meta(req), deviceHash: deviceHashFor(req, res) };
+    const intent = intentSchema.safeParse(portal).success ? (portal as z.infer<typeof intentSchema>) : undefined;
+    try {
+      const out = await this.auth.signInWithGoogle(email, m, intent, mobile);
+      return { ...deliver(res, out, input.tokenMode === 'bearer'), portal: portal ?? null };
+    } catch (e) {
+      if ((e as { getResponse?: () => { code?: string } }).getResponse?.()?.code === 'MOBILE_REQUIRED') {
+        throw new HttpException({
+          message: 'Enter your mobile number to finish setting up your account.', code: 'MOBILE_REQUIRED',
+          ticket: seal({ email, portal, exp: Date.now() + 10 * 60_000 } satisfies NewAccountTicket), email,
+        }, HttpStatus.CONFLICT);
+      }
+      throw e;
+    }
+  }
 
   @Public() @Post('otp/request') @HttpCode(200)
   request(@Req() req: Request, @Body() body: unknown) {

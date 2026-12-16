@@ -296,17 +296,45 @@ export class AuthService {
 
   async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}, intent?: PortalIntent) {
     const otp = await this.checkOtp(mobile, code, 'login', meta);
+    return this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, 'otp');
+  }
 
+  /**
+   * Sign in with a Google account whose email Google has verified. It opens only the account that
+   * email belongs to. With no such account, a mobile number is needed once: a number nobody has
+   * gets a new account with this email; a number that already has an account is never taken over
+   * (its email has to be added by its owner, a platform admin, or the person first).
+   * Access codes, the admin passcode and roles apply exactly as after an SMS code.
+   */
+  async signInWithGoogle(email: string, meta: SessionMeta = {}, intent?: PortalIntent, mobile?: string) {
+    return this.openSignIn(async (tx) => {
+      const byEmail = await tx.user.findUnique({ where: { email } });
+      if (byEmail) {
+        return byEmail.emailVerifiedAt ? byEmail : tx.user.update({ where: { id: byEmail.id }, data: { emailVerifiedAt: new Date() } });
+      }
+      if (!mobile) throw new HttpException({ message: 'Enter your mobile number to finish setting up your account.', code: 'MOBILE_REQUIRED' }, HttpStatus.CONFLICT);
+      const byMobile = await tx.user.findUnique({ where: { mobile } });
+      if (byMobile) {
+        throw new ForbiddenException({
+          message: 'This mobile number already has an account with a different email. Ask your organisation owner or support to add this Google email to it.',
+          code: 'MOBILE_HAS_ACCOUNT',
+        });
+      }
+      return tx.user.create({ data: { mobile, email, emailVerifiedAt: new Date() } });
+    }, meta, intent, 'google');
+  }
+
+  private async openSignIn(getUser: (tx: Tx) => Promise<{ id: string; mobile: string; name: string | null; preferredWorkspace: string | null; mfaEnabledAt: Date | null }>, meta: SessionMeta, intent: PortalIntent | undefined, via: 'otp' | 'google') {
     const result = await this.db.system(async (tx) => {
-      const user = await this.signInUser(tx, mobile, otp);
+      const user = await getUser(tx);
       const workspaces = await this.workspacesFor(tx, user.id);
       const pick = this.autoPick(workspaces, intent, user.preferredWorkspace);
       const clinicId = pick?.kind === 'CLINIC' ? pick.clinicId : null;
-      const { token, sessionId } = await startSession(tx, user.id, clinicId, meta, { workspace: pick ? (pick.kind as Workspace) : null, via: 'otp' });
+      const { token, sessionId } = await startSession(tx, user.id, clinicId, meta, { workspace: pick ? (pick.kind as Workspace) : null, via });
       const assessment = await this.assessLogin(tx, user.id, meta);
       await this.events.record({
         type: 'login_success', userId: user.id, clinicId, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash,
-        meta: { workspace: pick?.kind ?? null, newDevice: assessment.newDevice },
+        meta: { workspace: pick?.kind ?? null, newDevice: assessment.newDevice, method: via },
       }, tx);
       if (assessment.suspicious) {
         await this.events.record({ type: 'suspicious_login', severity: 'warn', userId: user.id, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash, meta: { reasons: assessment.reasons } }, tx);
@@ -544,7 +572,7 @@ export class AuthService {
       const clinicId = opt.kind === 'CLINIC' ? opt.clinicId : null;
       // The authenticator check already passed on this device carries over to the new session.
       const started = await startSession(tx, userId, clinicId, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, {
-        workspace: opt.kind as Workspace, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | null) ?? undefined,
+        workspace: opt.kind as Workspace, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | 'google' | null) ?? undefined,
         // Moving to the admin workspace keeps the administrator code check of this same session.
         accessCodeId: accessCodeId ?? (opt.kind === 'ADMIN' ? old.accessCodeId : null),
       });
@@ -617,7 +645,7 @@ export class AuthService {
       const issued = await this.codes.rotateOrgCode({ userId, ip: meta.ip }, clinic.id, {}, tx);
       const old = await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'switched' } });
       const started = await startSession(tx, userId, clinic.id, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, {
-        workspace: Workspace.CLINIC, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | null) ?? undefined, accessCodeId: issued.id,
+        workspace: Workspace.CLINIC, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | 'google' | null) ?? undefined, accessCodeId: issued.id,
       });
       return { clinic, ...started, role: Role.OWNER, accessCode: { code: issued.code, type: issued.type, expiresAt: issued.expiresAt } };
     });
