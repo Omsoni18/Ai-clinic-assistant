@@ -183,7 +183,7 @@ See [docs/SECURITY-GAP-REPORT.md](docs/SECURITY-GAP-REPORT.md) for the audit and
 
 ## Sign-in portals and access codes
 
-One `/login` page for Patient, Client, Hospital, Clinic and Administrator. Hospital, clinic and administrator sign-in each need their own access code. See [docs/ACCESS_CODES.md](docs/ACCESS_CODES.md).
+One `/login` page for Patient, Client, Hospital, Clinic and Administrator. Client, hospital, clinic and administrator sign-in each need their own access code (`CLT-`, `HSP-`, `CLN-`, `ADM-`). See [docs/ACCESS_CODES.md](docs/ACCESS_CODES.md).
 
 ## Patients and platform admin
 

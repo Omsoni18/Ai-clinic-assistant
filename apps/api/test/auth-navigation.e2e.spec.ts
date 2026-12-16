@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { adminLogin, bootApp, http, login, loginTo, owner, resetDb, seedClinic } from './helpers';
-import { accessCodeFor } from './helpers';
+import { accessCodeFor, currentOrgCode } from './helpers';
 
 /**
  * Phase 16: signing out, signing in and where people may go. The browser side (redirect to the
@@ -231,12 +231,17 @@ describe('auth navigation: logout, sign-in and workspace access', () => {
 
     it('12: a remembered workspace opens straight away, and only while it is still allowed', async () => {
       const first = await login(app, multi.mobile);
-      await http(app, first.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: company.clinic.id, remember: true }).expect(200);
+      await http(app, first.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: company.clinic.id, accessCode: await currentOrgCode(company.clinic.id), remember: true }).expect(200);
 
+      // The choice is remembered, but a business still needs its access code at every sign-in.
       const next = await login(app, multi.mobile);
-      expect(next.body).toMatchObject({ workspace: 'CLINIC', clinicId: company.clinic.id, role: 'OWNER' });
+      expect(next.body.workspace).toBeNull();
       const me = await http(app, next.token).get('/auth/me').expect(200);
       expect(me.body.preferredWorkspace).toBe(`CLINIC:${company.clinic.id}`);
+      await http(app, next.token).post('/auth/workspace').send({ kind: 'PATIENT', remember: true }).expect(200);
+      const again = await login(app, multi.mobile);
+      expect(again.body.workspace).toBe('PATIENT'); // a remembered patient portal opens straight away
+      await http(app, again.token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: company.clinic.id, accessCode: await currentOrgCode(company.clinic.id), remember: true }).expect(200);
 
       // A page that asked for the patient portal still wins over the saved choice.
       const hinted = await login(app, multi.mobile, 'patient');

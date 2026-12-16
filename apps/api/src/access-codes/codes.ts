@@ -6,10 +6,11 @@ import { env } from '../config/env';
 export const PORTALS = ['patient', 'client', 'hospital', 'clinic', 'admin'] as const;
 export type Portal = (typeof PORTALS)[number];
 
-export type CodeType = 'HOSPITAL' | 'CLINIC' | 'ADMIN';
+export type CodeType = 'HOSPITAL' | 'CLINIC' | 'CLIENT' | 'ADMIN';
+export type OrgPortal = 'hospital' | 'clinic' | 'client';
 
 /** Every code starts with its type, so people can tell them apart. The type is also checked on the server. */
-export const PREFIX: Record<CodeType, string> = { HOSPITAL: 'HSP', CLINIC: 'CLN', ADMIN: 'ADM' };
+export const PREFIX: Record<CodeType, string> = { HOSPITAL: 'HSP', CLINIC: 'CLN', CLIENT: 'CLT', ADMIN: 'ADM' };
 
 /** Crockford base32: no I, L, O or U, so codes read aloud or copied by hand do not get confused. */
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -45,16 +46,22 @@ export function hashCode(normalized: string): string {
   return createHmac('sha256', env.accessCodePepper).update(`access-code:${normalized}`).digest('hex');
 }
 
-/** Which portal an organisation belongs to: hospitals and clinics need a code; other businesses are clients. */
-export function orgPortal(org: { specialty: string; facilityType: string }): 'hospital' | 'clinic' | 'client' {
+/** Which portal an organisation belongs to: hospital, clinic, or client (every other business). Each has its own code type. */
+export function orgPortal(org: { specialty: string; facilityType: string }): OrgPortal {
   const c = categoryOf(org.specialty, org.facilityType);
   return c === 'hospital' ? 'hospital' : c === 'clinic' ? 'clinic' : 'client';
 }
 
-export const codeTypeFor = (portal: 'hospital' | 'clinic'): CodeType => (portal === 'hospital' ? 'HOSPITAL' : 'CLINIC');
+export const codeTypeFor = (portal: OrgPortal): 'HOSPITAL' | 'CLINIC' | 'CLIENT' =>
+  portal === 'hospital' ? 'HOSPITAL' : portal === 'clinic' ? 'CLINIC' : 'CLIENT';
 
-/** True when staff of this organisation must enter its access code to open it. */
-export const orgNeedsCode = (org: { specialty: string; facilityType: string }) => orgPortal(org) !== 'client';
+export const portalLabel = (portal: OrgPortal) => (portal === 'hospital' ? 'hospital' : portal === 'clinic' ? 'clinic' : 'client');
+
+/**
+ * True when staff of this organisation must enter its access code to open it. Every organisation
+ * does: hospitals use a hospital code, clinics a clinic code and client businesses a client code.
+ */
+export const orgNeedsCode = (_org: { specialty: string; facilityType: string }) => true;
 
 /** The sentence shown whenever a sign-in worked but the portal asked for is not this account's. */
 export const PORTAL_DENIED = 'You do not have permission to access this portal. Please select an authorized account or contact your organization administrator.';

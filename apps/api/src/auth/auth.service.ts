@@ -15,7 +15,7 @@ import { hashRecovery, newRecoveryCodes } from '../security/mfa';
 import { createOtpSender, type OtpSender } from '../sms/otp-sender';
 import { verifyPasscode } from './admin-passcode';
 import { AccessCodesService } from '../access-codes/access-codes.service';
-import { codeTypeFor, orgPortal, PORTAL_DENIED } from '../access-codes/codes';
+import { codeTypeFor, type OrgPortal, orgPortal, PORTAL_DENIED } from '../access-codes/codes';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 /** Tries per code. */
@@ -28,12 +28,11 @@ export type OtpPurpose = 'login' | 'step_up';
  * a workspace this account really has. ('doctor' is the old name of the clinic portal.)
  */
 export type PortalIntent = 'patient' | 'client' | 'hospital' | 'clinic' | 'admin' | 'doctor';
-type OrgPortal = 'hospital' | 'clinic' | 'client';
 
 export type WorkspaceOption =
   | {
       kind: 'CLINIC'; clinicId: string; name: string; role: Role; isDoctor: boolean; suspended: boolean; specialty: string;
-      /** Which login portal opens it: hospital and clinic need the organisation's access code. */
+      /** Which login portal opens it. Every organisation needs its own access code (hospital, clinic or client). */
       portal: OrgPortal; needsCode: boolean;
     }
   | { kind: 'PATIENT'; clinics: number }
@@ -165,7 +164,7 @@ export class AuthService {
       return {
         kind: 'CLINIC', clinicId: m.clinic.id, name: m.clinic.name, role: m.role,
         isDoctor: doctorAt.has(m.clinicId), suspended: !!m.clinic.suspendedAt, specialty: m.clinic.specialty,
-        portal, needsCode: portal !== 'client',
+        portal, needsCode: true,
       };
     });
     const patientClinics = await tx.patient.groupBy({ by: ['clinicId'], where: { mobile: user.mobile, erasedAt: null } });
@@ -180,8 +179,8 @@ export class AuthService {
   /**
    * Which workspace to open straight after sign-in, if the choice is clear and needs nothing
    * more: the only one matching the portal chosen on the login page, or, with no portal chosen,
-   * the only one this account has or the one the person chose to always open. Hospital and
-   * clinic workspaces are never opened here: they need the organisation's access code first.
+   * the only one this account has or the one the person chose to always open. Hospital, clinic
+   * and client workspaces are never opened here: they need the organisation's access code first.
    * Only ever one of the workspaces just read from the database.
    */
   private autoPick(options: WorkspaceOption[], intent?: PortalIntent, preferred?: string | null): WorkspaceOption | null {
@@ -227,10 +226,10 @@ export class AuthService {
       workspaces,
       workspace: pick?.kind ?? null,
       clinics,
-      /** Hospital and clinic: the next step is the organisation's access code (POST /auth/portal). */
-      accessCodeRequired: portal === 'hospital' || portal === 'clinic',
-      /** Patient or client chosen, but this account has no such workspace. Nothing was opened. */
-      portalDenied: (portal === 'patient' || portal === 'client') && fits.length === 0 ? { message: PORTAL_DENIED } : null,
+      /** Hospital, clinic and client: the next step is the organisation's access code (POST /auth/portal). */
+      accessCodeRequired: portal === 'hospital' || portal === 'clinic' || portal === 'client',
+      /** Patient chosen, but this account has no patient workspace. Nothing was opened. */
+      portalDenied: portal === 'patient' && fits.length === 0 ? { message: PORTAL_DENIED } : null,
       /** Several workspaces fit the chosen portal: the person picks one of these. */
       choices: !pick && fits.length > 1 ? fits : [],
       platformAdmin: false, // admin opens only through the passcode sign-in
@@ -343,8 +342,8 @@ export class AuthService {
 
   /**
    * Opens the portal chosen on the login page for a person who has proved their number.
-   * Patient and client open only a workspace this account has. Hospital and clinic also need
-   * that organisation's access code (or a one-time invitation to it). Administrator is not opened
+   * Patient opens only if this account has a patient workspace. Hospital, clinic and client each
+   * need that organisation's own access code of the matching type (or a one-time invitation to it). Administrator is not opened
    * here: it has its own sign-in. When the account may not open the portal, nothing changes and
    * the person is told so; they are never moved into another portal instead.
    */
@@ -365,16 +364,9 @@ export class AuthService {
       if (!options.some((o) => o.kind === 'PATIENT')) throw await denied('no_patient_workspace');
       return { ...(await this.selectWorkspace(userId, sessionId, { kind: Workspace.PATIENT, remember: input.remember }, meta)), choices: [] };
     }
-    if (portal === 'client') {
-      const fits = options.filter((o): o is Extract<WorkspaceOption, { kind: 'CLINIC' }> => o.kind === 'CLINIC' && o.portal === 'client');
-      const pick = input.clinicId ? fits.find((o) => o.clinicId === input.clinicId) : fits.length === 1 ? fits[0] : undefined;
-      if (!pick && fits.length > 1 && !input.clinicId) return { choices: fits, workspace: null, token: undefined, sessionId: undefined };
-      if (!pick) throw await denied('no_client_workspace');
-      return { ...(await this.selectWorkspace(userId, sessionId, { kind: Workspace.CLINIC, clinicId: pick.clinicId, remember: input.remember }, meta)), choices: [] };
-    }
-    // Hospital or clinic: the code decides which organisation; membership decides whether it opens.
+    // Hospital, clinic or client: the code decides which organisation; membership decides whether it opens.
     if (!input.accessCode?.trim()) {
-      throw new BadRequestException({ message: portal === 'hospital' ? 'Enter your hospital access code.' : 'Enter your clinic access code.', code: 'ACCESS_CODE_REQUIRED' });
+      throw new BadRequestException({ message: `Enter your ${portal} access code.`, code: 'ACCESS_CODE_REQUIRED' });
     }
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } }));
     const verified = await this.codes.verify({ type: codeTypeFor(portal), code: input.accessCode, userId, mobile: user.mobile }, meta);
@@ -423,7 +415,7 @@ export class AuthService {
       const opt = (await this.workspaces(userId)).find((o) => o.kind === 'CLINIC' && o.clinicId === input.clinicId);
       if (opt?.kind === 'CLINIC' && opt.needsCode) {
         const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } }));
-        verified = await this.codes.verify({ type: codeTypeFor(opt.portal as 'hospital' | 'clinic'), code: input.accessCode, userId, mobile: user.mobile }, meta);
+        verified = await this.codes.verify({ type: codeTypeFor(opt.portal), code: input.accessCode, userId, mobile: user.mobile }, meta);
       }
     }
     const out = await this.db.system(async (tx) => {
@@ -440,7 +432,7 @@ export class AuthService {
         else if (verified) throw new ForbiddenException({ message: PORTAL_DENIED, code: 'PORTAL_DENIED' });
         else {
           throw new ForbiddenException({
-            message: opt.portal === 'hospital' ? 'Enter your hospital access code to open this hospital.' : 'Enter your clinic access code to open this clinic.',
+            message: `Enter your ${opt.portal} access code to open this ${opt.portal === 'client' ? 'business' : opt.portal}.`,
             code: 'ACCESS_CODE_REQUIRED', portal: opt.portal,
           });
         }
@@ -524,12 +516,12 @@ export class AuthService {
       await tx.user.update({ where: { id: userId }, data: { name: input.ownerName } });
       await tx.membership.create({ data: { userId, clinicId: clinic.id, role: Role.OWNER } });
       // A new clinic gets its own access code at once, shown to the owner this one time.
-      const issued = orgPortal(clinic) === 'client' ? null : await this.codes.rotateOrgCode({ userId, ip: meta.ip }, clinic.id, {}, tx);
+      const issued = await this.codes.rotateOrgCode({ userId, ip: meta.ip }, clinic.id, {}, tx);
       const old = await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'switched' } });
       const started = await startSession(tx, userId, clinic.id, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, {
-        workspace: Workspace.CLINIC, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | null) ?? undefined, accessCodeId: issued?.id ?? null,
+        workspace: Workspace.CLINIC, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | null) ?? undefined, accessCodeId: issued.id,
       });
-      return { clinic, ...started, role: Role.OWNER, accessCode: issued ? { code: issued.code, type: issued.type, expiresAt: issued.expiresAt } : null };
+      return { clinic, ...started, role: Role.OWNER, accessCode: { code: issued.code, type: issued.type, expiresAt: issued.expiresAt } };
     });
   }
 

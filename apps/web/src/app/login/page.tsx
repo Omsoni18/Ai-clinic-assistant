@@ -18,10 +18,10 @@ import { LockIcon } from '@/components/StepUp';
 type Step = 'portal' | 'mobile' | 'code' | 'mfa' | 'access' | 'choose' | 'portal-denied' | 'savecode' | 'create' | 'denied';
 type ClinicOption = Extract<WorkspaceOption, { kind: 'CLINIC' }>;
 
-/** The five portals. Each has its own sign-in; hospital and clinic also ask for their access code. */
+/** The five portals. Each has its own sign-in; client, hospital and clinic also ask for their own access code. */
 const PORTALS: { key: Portal; no: string; title: string; text: string; code?: string }[] = [
   { key: 'patient', no: '01', title: tk('Patient'), text: tk('Book and manage your appointments, records and messages.') },
-  { key: 'client', no: '02', title: tk('Client'), text: tk('Companies, finance and other businesses: services, appointments, finance and subscriptions.') },
+  { key: 'client', no: '02', title: tk('Client'), text: tk('Companies, finance and other businesses: services, appointments, finance and subscriptions.'), code: tk('Needs your client access code') },
   { key: 'hospital', no: '03', title: tk('Hospital'), text: tk('Hospital staff.'), code: tk('Needs your hospital access code') },
   { key: 'clinic', no: '04', title: tk('Clinic'), text: tk('Clinic staff.'), code: tk('Needs your clinic access code') },
   { key: 'admin', no: '05', title: tk('Administrator'), text: tk('Platform administrators only.'), code: tk('Passcode, administrator access code and authenticator') },
@@ -43,6 +43,7 @@ function Login() {
   const params = useSearchParams();
   const { refresh, session, signOut } = useSession();
   const t = useT();
+  const codeLabel = (p: Portal | null) => (p === 'hospital' ? t('Hospital access code') : p === 'client' ? t('Client access code') : t('Clinic access code'));
   const register = params.get('register') === '1';
   const business = params.get('as') === 'business';
   const next = safeNext(params.get('next'));
@@ -116,12 +117,12 @@ function Login() {
   }, [refresh, go]);
 
   /**
-   * Asks the server to open the chosen portal for this signed-in person. Patient and client open
-   * straight away when the account has them; hospital and clinic go on to the access code.
+   * Asks the server to open the chosen portal for this signed-in person. Patient opens straight
+   * away when the account has it; client, hospital and clinic go on to their own access code.
    */
   const openChosen = async (p: Portal, extra: { clinicId?: string; accessCode?: string } = {}) => {
     if (p === 'admin') { router.push('/login/admin'); return; }
-    if ((p === 'hospital' || p === 'clinic') && !extra.accessCode) { setAccessCode(''); setStep('access'); return; }
+    if ((p === 'client' || p === 'hospital' || p === 'clinic') && !extra.accessCode) { setAccessCode(''); setStep('access'); return; }
     try {
       const r = await api<{ workspace: string | null; choices?: ClinicOption[]; accessCode?: { code: string; type: string } | null }>(
         '/auth/portal', { method: 'POST', json: { portal: p, ...extra } });
@@ -205,7 +206,7 @@ function Login() {
   const heading = step === 'denied' ? t('No access to that page')
     : step === 'portal-denied' ? t('No access to this portal')
       : step === 'mfa' ? t('Two-step check')
-        : step === 'access' ? (portal === 'hospital' ? t('Hospital access code') : t('Clinic access code'))
+        : step === 'access' ? codeLabel(portal)
           : step === 'choose' ? t('Choose where to go')
             : step === 'savecode' ? t('Save your access code')
               : step === 'create' ? t('Set up your organisation')
@@ -282,7 +283,7 @@ function Login() {
                       value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus aria-describedby="mobile-help" />
                   </div>
                   <p id="mobile-help" className="mt-1.5 text-[11px] text-muted">{t('We send a 6-digit code by SMS. We never call to ask for it.')}</p>
-                  {(portal === 'hospital' || portal === 'clinic') && <p className="mt-1.5 text-[11px] text-muted">{t('After the SMS code you enter your organisation access code.')}</p>}
+                  {(portal === 'client' || portal === 'hospital' || portal === 'clinic') && <p className="mt-1.5 text-[11px] text-muted">{t('After the SMS code you enter your organisation access code.')}</p>}
                 </div>
                 <button className="btn-primary w-full py-3 text-base" disabled={busy || mobile.replace(/\D/g, '').length < 10}>
                   {busy ? <Spinner /> : null}{busy ? t('Sending…') : t('Send OTP')}
@@ -325,9 +326,9 @@ function Login() {
               <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submitAccess(); }}>
                 <p className="flex items-center gap-1.5 text-[12px] text-emerald-800"><LockIcon className="h-3 w-3" />{t('Number verified')}</p>
                 <div>
-                  <label className="label" htmlFor="access-code">{portal === 'hospital' ? t('Hospital access code') : t('Clinic access code')}</label>
+                  <label className="label" htmlFor="access-code">{codeLabel(portal)}</label>
                   <input id="access-code" className="input py-3 font-mono text-base uppercase tracking-[0.12em]" autoComplete="off" spellCheck={false} autoFocus
-                    placeholder={portal === 'hospital' ? 'HSP-XXXX-XXXX-XXXX-XXXX' : 'CLN-XXXX-XXXX-XXXX-XXXX'} value={accessCode} onChange={(e) => setAccessCode(e.target.value)} aria-describedby="access-help" />
+                    placeholder={`${portal === 'hospital' ? 'HSP' : portal === 'client' ? 'CLT' : 'CLN'}-XXXX-XXXX-XXXX-XXXX`} value={accessCode} onChange={(e) => setAccessCode(e.target.value)} aria-describedby="access-help" />
                   <p id="access-help" className="mt-1.5 text-[11px] text-muted">{t('Your organisation owner or the platform team gives you this code, or a one-time invitation code. It works only for this portal.')}</p>
                 </div>
                 <button className="btn-primary w-full py-3 text-base" disabled={busy || accessCode.replace(/[^0-9a-z]/gi, '').length < 16}>{busy ? <Spinner /> : <LockIcon />}{busy ? t('Checking…') : t('Open')}</button>
@@ -353,7 +354,7 @@ function Login() {
 
             {step === 'savecode' && newCode && (
               <div className="space-y-3">
-                <p className="text-sm text-slate-700">{newCode.type === 'HOSPITAL' ? t('This is your hospital access code. You and your staff need it to sign in to the Hospital portal.') : t('This is your clinic access code. You and your staff need it to sign in to the Clinic portal.')}</p>
+                <p className="text-sm text-slate-700">{newCode.type === 'HOSPITAL' ? t('This is your hospital access code. You and your staff need it to sign in to the Hospital portal.') : newCode.type === 'CLIENT' ? t('This is your client access code. You and your team need it to sign in to the Client portal.') : t('This is your clinic access code. You and your staff need it to sign in to the Clinic portal.')}</p>
                 <div className="break-all border-[0.8px] border-dashed border-ink bg-void px-3 py-3 text-center font-mono text-lg tracking-[0.12em]" data-testid="new-access-code">{newCode.code}</div>
                 <p className="text-[12px] text-red-800">{t('It is shown only now. Save it somewhere safe. You can make a new one later from Settings.')}</p>
                 <button className="btn-primary w-full" onClick={() => run(land)}>{t('I saved it, continue')}</button>

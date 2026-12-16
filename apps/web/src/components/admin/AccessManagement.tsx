@@ -6,7 +6,7 @@ import { ErrorNote } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
 
 export interface CodeRow {
-  id: string; type: 'HOSPITAL' | 'CLINIC' | 'ADMIN'; kind: 'LOGIN' | 'INVITE'; hint: string; clinicId: string | null;
+  id: string; type: 'HOSPITAL' | 'CLINIC' | 'CLIENT' | 'ADMIN'; kind: 'LOGIN' | 'INVITE'; hint: string; clinicId: string | null;
   inviteMobile: string | null; inviteRole: string | null; label: string | null; expiresAt: string | null; useCount: number;
   failedCount: number; lastUsedAt: string | null; createdAt: string; status: 'active' | 'expired' | 'revoked' | 'rotated' | 'used';
   organisation?: { id: string; name: string; city: string | null } | null;
@@ -65,9 +65,48 @@ export function HistoryTable({ rows }: { rows: HistoryRow[] }) {
   );
 }
 
+interface Issued { clinicId: string; name: string; city: string | null; portal: string; type: string; code: string; expiresAt: string | null }
+
+/** Codes just given to many organisations at once: shown here once, to copy or download and hand over. */
+function ShownMany({ rows, onClose }: { rows: Issued[] | null; onClose: () => void }) {
+  const t = useT();
+  if (!rows) return null;
+  const csv = ['organisation,city,portal,access code,expires', ...rows.map((r) =>
+    [r.name, r.city ?? '', r.portal, r.code, r.expiresAt ? r.expiresAt.slice(0, 10) : ''].map((v) => `"${v.replace(/"/g, '""')}"`).join(','))].join('\n');
+  return (
+    <div role="alert" className="card space-y-2 border-ink bg-pop/30">
+      <p className="text-sm font-semibold">{rows.length ? t('New sign-in codes') : t('Every organisation already has a sign-in code.')}</p>
+      {rows.length > 0 && (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-sm" data-testid="issued-codes">
+              <tbody className="divide-y divide-slate-200">
+                {rows.map((r) => (
+                  <tr key={r.clinicId}>
+                    <td className="px-2 py-1 font-medium">{r.name}<span className="text-xs text-muted"> {r.city ?? ''}</span></td>
+                    <td className="px-2 py-1 capitalize">{r.portal}</td>
+                    <td className="px-2 py-1 font-mono tracking-[0.08em]">{r.code}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-red-800">{t('They are shown only now and stored only as a hash. Download or copy them and hand each one to that organisation\'s owner directly.')}</p>
+          <div className="flex gap-2">
+            <a className="btn btn-sm" download="access-codes.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`}>{t('Download CSV')}</a>
+            <button type="button" className="btn btn-sm" onClick={() => navigator.clipboard?.writeText(rows.map((r) => `${r.name} (${r.portal}): ${r.code}`).join('\n'))}>{t('Copy all')}</button>
+          </div>
+        </>
+      )}
+      <button className="btn btn-sm" onClick={onClose}>{t('Done')}</button>
+    </div>
+  );
+}
+
 /**
- * Platform admin → Access management: hospital and clinic invitations, organisation sign-in
- * codes, membership, revoke and regenerate, status, expiry and history, and the admin's own code.
+ * Platform admin → Access management: hospital, clinic and client invitations, organisation sign-in
+ * codes (one at a time, or for every organisation without one), membership, revoke and regenerate,
+ * status, expiry and history, and the admin's own code.
  */
 export function AccessManagement({ isSuper }: { isSuper: boolean }) {
   const t = useT();
@@ -77,6 +116,7 @@ export function AccessManagement({ isSuper }: { isSuper: boolean }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState({ type: '', status: '' });
   const [shown, setShown] = useState<{ code: string; type: string; kind?: string } | null>(null);
+  const [many, setMany] = useState<Issued[] | null>(null);
   const [inv, setInv] = useState({ type: 'HOSPITAL', clinicId: '', newName: '', newCity: '', role: 'OWNER', mobile: '', days: 7 });
   const [mem, setMem] = useState({ clinicId: '', mobile: '', role: 'DOCTOR' });
   const [msg, setMsg] = useState<string | null>(null);
@@ -97,12 +137,14 @@ export function AccessManagement({ isSuper }: { isSuper: boolean }) {
     setError(null); setMsg(null);
     fn().then(() => load()).catch((e) => setError(e.message));
   };
-  const coded = orgs.filter((o) => o.portal !== 'client');
+  const coded = orgs;
+  const missing = orgs.filter((o) => !o.hasLoginCode).length;
 
   return (
     <div className="space-y-6">
       <ErrorNote error={error} />
       <ShownOnce code={shown} onClose={() => setShown(null)} />
+      <ShownMany rows={many} onClose={() => setMany(null)} />
       {msg && <p className="text-sm text-emerald-700">{msg}</p>}
 
       <section className="grid gap-4 lg:grid-cols-2">
@@ -119,7 +161,7 @@ export function AccessManagement({ isSuper }: { isSuper: boolean }) {
           <h2 className="h2">{t('Create an invitation')}</h2>
           <div className="flex gap-2">
             <select className="input" aria-label={t('Portal')} value={inv.type} onChange={(e) => setInv({ ...inv, type: e.target.value, clinicId: '' })}>
-              <option value="HOSPITAL">{t('Hospital')}</option><option value="CLINIC">{t('Clinic')}</option>
+              <option value="HOSPITAL">{t('Hospital')}</option><option value="CLINIC">{t('Clinic')}</option><option value="CLIENT">{t('Client')}</option>
             </select>
             <select className="input" aria-label={t('Role')} value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })}>
               {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
@@ -172,8 +214,11 @@ export function AccessManagement({ isSuper }: { isSuper: boolean }) {
 
       <section>
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <h2 className="h1">{t('Hospitals and clinics')}</h2>
+          <h2 className="h1">{t('Hospitals, clinics and client businesses')}</h2>
           <input className="input ml-auto w-56" placeholder={t('Search')} value={q} onChange={(e) => setQ(e.target.value)} />
+          <button className="btn-primary btn-sm" data-testid="issue-missing" onClick={() => act(async () => setMany((await api<{ issued: Issued[] }>('/admin/access/login-codes/missing', { method: 'POST' })).issued))}>
+            {t('Issue codes to all without one')}{missing ? ` (${missing})` : ''}
+          </button>
         </div>
         <div className="card overflow-x-auto p-0">
           <table className="w-full min-w-[560px] text-sm">
@@ -200,7 +245,7 @@ export function AccessManagement({ isSuper }: { isSuper: boolean }) {
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="h1">{t('Access codes')}</h2>
           <select className="input ml-auto w-auto" aria-label={t('Portal')} value={filter.type} onChange={(e) => setFilter({ ...filter, type: e.target.value })}>
-            <option value="">{t('All')}</option><option value="HOSPITAL">{t('Hospital')}</option><option value="CLINIC">{t('Clinic')}</option><option value="ADMIN">{t('Administrator')}</option>
+            <option value="">{t('All')}</option><option value="HOSPITAL">{t('Hospital')}</option><option value="CLINIC">{t('Clinic')}</option><option value="CLIENT">{t('Client')}</option><option value="ADMIN">{t('Administrator')}</option>
           </select>
           <select className="input w-auto" aria-label={t('Status')} value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}>
             <option value="">{t('All')}</option><option value="active">{t('Active')}</option><option value="expired">{t('Expired')}</option><option value="revoked">{t('Revoked')}</option><option value="used">{t('Used')}</option>

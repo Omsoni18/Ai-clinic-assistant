@@ -10,7 +10,7 @@ import { SecurityEventsService } from '../security/security-events.service';
 import { AccessCodeKind, AccessCodeType, Role } from '../../generated/prisma/enums';
 import type { AccessCode } from '../../generated/prisma/client';
 import {
-  type CodeType, hashCode, INVALID_CODE, newCode, normalize, orgPortal, PORTAL_DENIED,
+  type CodeType, codeTypeFor, hashCode, INVALID_CODE, newCode, normalize, orgPortal, PORTAL_DENIED, portalLabel,
 } from './codes';
 
 const MIN15 = 15 * 60_000;
@@ -92,17 +92,15 @@ export class AccessCodesService {
     return org;
   }
 
-  /** The code type an organisation's staff use: HOSPITAL or CLINIC. Client businesses have none. */
-  async typeOf(tx: Tx, clinicId: string): Promise<'HOSPITAL' | 'CLINIC' | null> {
-    const p = orgPortal(await this.org(tx, clinicId));
-    return p === 'hospital' ? 'HOSPITAL' : p === 'clinic' ? 'CLINIC' : null;
+  /** The code type an organisation's staff use: HOSPITAL, CLINIC or CLIENT. */
+  async typeOf(tx: Tx, clinicId: string): Promise<'HOSPITAL' | 'CLINIC' | 'CLIENT'> {
+    return codeTypeFor(orgPortal(await this.org(tx, clinicId)));
   }
 
   private async requireType(tx: Tx, clinicId: string, want?: CodeType) {
     const type = await this.typeOf(tx, clinicId);
-    if (!type) throw new BadRequestException('This organisation is a client business: its staff sign in without an access code.');
     if (want && want !== type) {
-      throw new BadRequestException(type === 'HOSPITAL' ? 'This organisation is a hospital: use a hospital code.' : 'This organisation is a clinic: use a clinic code.');
+      throw new BadRequestException(`This organisation is a ${portalLabel(orgPortal(await this.org(tx, clinicId)))}: use a ${type.toLowerCase()} code.`);
     }
     return type;
   }
@@ -281,12 +279,43 @@ export class AccessCodesService {
     await this.limits.reset(`acode-fail:${userKey(userId)}`);
   }
 
-  /** True when the organisation has a sign-in code that still works. */
-  async hasActiveLoginCode(clinicId: string) {
-    const n = await this.db.system((tx) => tx.accessCode.count({
-      where: { clinicId, kind: AccessCodeKind.LOGIN, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
-    }));
-    return n > 0;
+  /**
+   * True when the organisation has a sign-in code that still works and is of the type its staff
+   * use now (a clinic that became a hospital needs a hospital code).
+   */
+  async hasActiveLoginCode(clinicId: string, tx?: Tx) {
+    const run = async (t: Tx) => {
+      const type = await this.typeOf(t, clinicId);
+      return (await t.accessCode.count({
+        where: { clinicId, type, kind: AccessCodeKind.LOGIN, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+      })) > 0;
+    };
+    return tx ? run(tx) : this.db.system(run);
+  }
+
+  /** Organisations with no working sign-in code of their type. */
+  async orgsMissingCode() {
+    return this.db.system(async (tx) => {
+      const orgs = await tx.clinic.findMany({ select: { id: true, name: true, city: true, specialty: true, facilityType: true }, orderBy: { createdAt: 'asc' } });
+      const out: { id: string; name: string; city: string | null; portal: ReturnType<typeof orgPortal> }[] = [];
+      for (const o of orgs) if (!(await this.hasActiveLoginCode(o.id, tx))) out.push({ id: o.id, name: o.name, city: o.city, portal: orgPortal(o) });
+      return out;
+    });
+  }
+
+  /**
+   * Gives every organisation without a working sign-in code its own new one (hospital, clinic or
+   * client, by what the organisation is). Each code is returned this one time, to hand to that
+   * organisation's owner. Organisations that already have a code are left alone.
+   */
+  async issueMissing(actor: Actor, opts: { days?: number | null } = {}) {
+    const missing = await this.orgsMissingCode();
+    const issued: { clinicId: string; name: string; city: string | null; portal: string; type: string; code: string; hint: string; expiresAt: Date | null }[] = [];
+    for (const o of missing) {
+      const c = await this.rotateOrgCode(actor, o.id, opts);
+      issued.push({ clinicId: o.id, name: o.name, city: o.city, portal: o.portal, type: c.type, code: c.code, hint: c.hint, expiresAt: c.expiresAt });
+    }
+    return issued;
   }
 
   // ------------------------------------------------------------------ administrator bootstrap

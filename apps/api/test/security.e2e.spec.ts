@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { AdminService } from '../src/admin/admin.service';
 import { PrismaService } from '../src/db/prisma.service';
 import { StorageService } from '../src/storage/storage.service';
-import { adminLogin, bootApp, careLink, http, login, loginTo, owner, resetDb, seedClinic, stepUp, TEST_ADMIN_PASSCODE, totpCode, useAdminPasscodeFor } from './helpers';
+import { accessCodeFor, adminLogin, bootApp, careLink, http, login, loginTo, owner, resetDb, seedClinic, stepUp, TEST_ADMIN_PASSCODE, totpCode, useAdminPasscodeFor } from './helpers';
 
 const HOUR = 3600_000;
 const PDF = Buffer.from('%PDF-1.4\n% rx\n%%EOF');
@@ -178,10 +178,11 @@ describe('security: authentication, workspaces and authorization', () => {
     });
 
     it('clinic: the owner opens the clinic workspace with Software, Finance and Health (with the clinic code)', async () => {
-      // The Client portal is for businesses that are not hospitals or clinics: refused here, nothing opens.
+      // The Client portal is for businesses that are not hospitals or clinics: the clinic code is refused there, nothing opens.
       const asClient = await login(app, a.users.owner.mobile, 'client');
       expect(asClient.body.workspace).toBeNull();
-      expect(asClient.body.portalDenied.message).toMatch(/do not have permission to access this portal/);
+      const r = await http(app, asClient.token).post('/auth/portal').send({ portal: 'client', accessCode: accessCodeFor(a.clinic.id) }).expect(403);
+      expect(r.body.code).toBe('INVALID_ACCESS_CODE');
       const { token, body } = await login(app, a.users.owner.mobile, 'clinic');
       expect(body).toMatchObject({ workspace: 'CLINIC', role: 'OWNER' });
       const o = await http(app, token).get('/client').expect(200);
