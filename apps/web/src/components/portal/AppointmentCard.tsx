@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { BUCKET_LABEL, BUCKET_STYLE, CATEGORY_LABEL, dateLong, type PortalAppointment, telHref, time12, waHref } from '@/lib/portal';
+import { safeHref } from '@/lib/safe-url';
 
 /**
  * One appointment: provider, who and when, branch and place, status, contact options, and
@@ -60,7 +61,7 @@ export function AppointmentCard({ a, onChanged }: { a: PortalAppointment; onChan
       <div className="mt-4 flex flex-wrap gap-2">
         {tel && <a className="btn-secondary btn-sm" href={tel}>{t('Call')}</a>}
         {wa && <a className="btn-secondary btn-sm" href={wa} target="_blank" rel="noopener noreferrer">{t('WhatsApp')}</a>}
-        {a.provider.directionsUrl && <a className="btn-secondary btn-sm" href={a.provider.directionsUrl} target="_blank" rel="noopener noreferrer">{t('Directions')}</a>}
+        {safeHref(a.provider.directionsUrl) && <a className="btn-secondary btn-sm" href={safeHref(a.provider.directionsUrl)} target="_blank" rel="noopener noreferrer">{t('Directions')}</a>}
         {a.canReschedule && <button className="btn-secondary btn-sm" onClick={openMove} aria-expanded={mode === 'move'}>{t('Reschedule')}</button>}
         {a.canCancel && <button className="btn-secondary btn-sm" onClick={() => setMode(mode === 'cancel' ? 'none' : 'cancel')}>{t('Cancel')}</button>}
         <button className="btn btn-sm" onClick={() => setMode(mode === 'details' ? 'none' : 'details')} aria-expanded={mode === 'details'}>{t('View details')}</button>

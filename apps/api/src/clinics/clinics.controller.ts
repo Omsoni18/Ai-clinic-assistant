@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
+import { httpUrl } from '../common/safe-url';
 import { Auth, type AuthContext, Roles } from '../common/auth';
 import { dateSchema, mobileSchema, parse, timeSchema } from '../common/validate';
 import { PrismaService, type Tx } from '../db/prisma.service';
@@ -17,7 +18,7 @@ const clinicPatch = z.object({
   address: z.string(),
   city: z.string(),
   phone: z.string(),
-  mapUrl: z.url(),
+  mapUrl: httpUrl(),
   gstin: z.string().regex(/^[0-9A-Z]{15}$/, 'GSTIN has 15 characters'),
   specialty: specialtySchema,
   faq: z.string().max(4000),

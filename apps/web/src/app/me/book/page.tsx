@@ -10,6 +10,7 @@ import { CATEGORY_LABEL, dateLong, telHref, time12, waHref } from '@/lib/portal'
 import { ErrorNote } from '@/components/Shell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
 import { PageTitle, PortalShell, usePortal } from '@/components/portal/PortalShell';
+import { safeHref } from '@/lib/safe-url';
 
 /** What the person can book with. Each maps to a search of verified providers. */
 const KINDS: { key: string; label: string; query: string }[] = [
@@ -108,7 +109,7 @@ function Wizard() {
           <div className="border-[0.8px] border-ink p-3"><dt className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">{t('Token')}</dt><dd className="font-heavy text-2xl">{done.token}</dd></div>
         </dl>
         <div className="mt-5 flex flex-wrap justify-center gap-2">
-          {done.directionsUrl && <a href={done.directionsUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary">{t('Directions')}</a>}
+          {safeHref(done.directionsUrl) && <a href={safeHref(done.directionsUrl)} target="_blank" rel="noopener noreferrer" className="btn-secondary">{t('Directions')}</a>}
           <Link href="/me/appointments" className="btn-primary">{t('My Appointments')}</Link>
         </div>
       </div>
@@ -177,7 +178,7 @@ function Wizard() {
                   <div className="mt-2 flex flex-wrap gap-2">
                     {telHref(provider.phone) && <a className="btn-secondary btn-sm" href={telHref(provider.phone)!}>{t('Call')}</a>}
                     {provider.whatsapp && <a className="btn-secondary btn-sm" href={waHref(provider.whatsapp, t('Hello {name}, I would like to book an appointment.', { name: provider.name }))!} target="_blank" rel="noopener noreferrer">{t('WhatsApp')}</a>}
-                    {provider.directionsUrl && <a className="btn-secondary btn-sm" href={provider.directionsUrl} target="_blank" rel="noopener noreferrer">{t('Directions')}</a>}
+                    {safeHref(provider.directionsUrl) && <a className="btn-secondary btn-sm" href={safeHref(provider.directionsUrl)} target="_blank" rel="noopener noreferrer">{t('Directions')}</a>}
                     <Link className="btn btn-sm" href={`/listing/${provider.id}`}>{t('Full profile')}</Link>
                   </div>
                 </div>

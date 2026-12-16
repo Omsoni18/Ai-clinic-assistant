@@ -1,5 +1,6 @@
 import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { fromDbDate } from '../common/time';
+import { safeHttpUrl } from '../common/safe-url';
 import { RateLimitService } from '../security/rate-limit.service';
 import { SecurityEventsService } from '../security/security-events.service';
 import { PrismaService } from '../db/prisma.service';
@@ -175,10 +176,11 @@ export class PortalService {
       const name = (id: string) => list.find((p) => p.id === id)?.name ?? '';
       out.push(
         await this.db.tenant(clinicId, async (tx) => {
-          const clinic = await tx.clinic.findUniqueOrThrow({
+          const found = await tx.clinic.findUniqueOrThrow({
             where: { id: clinicId },
             select: { id: true, name: true, city: true, address: true, phone: true, mapUrl: true },
           });
+          const clinic = { ...found, mapUrl: safeHttpUrl(found.mapUrl) };
           const upcoming = await tx.appointment.findMany({
             where: { patientId: { in: ids }, status: { in: [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN] }, startsAt: { gte: new Date(now.getTime() - 2 * 3600_000) } },
             orderBy: { startsAt: 'asc' },
@@ -236,7 +238,7 @@ export class PortalService {
       id: c.id, name: c.name, category: categoryOf(c.specialty, c.facilityType), healthcare: HEALTHCARE_KINDS.has(c.specialty),
       address: [c.address, c.area, c.city, c.pincode].filter(Boolean).join(', ') || null, city: c.city,
       phone: primary.phone, whatsapp: primary.whatsapp ? primary.whatsapp.replace(/\D/g, '') : null,
-      mapUrl: c.mapUrl, directionsUrl: directionsUrl(c),
+      mapUrl: safeHttpUrl(c.mapUrl), directionsUrl: directionsUrl(c),
     };
   }
 

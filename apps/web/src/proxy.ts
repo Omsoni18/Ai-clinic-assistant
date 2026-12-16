@@ -38,10 +38,13 @@ export function proxy(req: NextRequest) {
     const to = new URL(loginUrl(`${path}${req.nextUrl.search}`), req.url);
     const res = NextResponse.redirect(to);
     res.headers.set('Cache-Control', 'no-store');
+    res.headers.set('X-Robots-Tag', 'noindex, nofollow');
     return res;
   }
   const res = NextResponse.next();
   res.headers.set('Cache-Control', 'private, no-store, max-age=0');
+  // Private pages (dashboards, admin) are never listed by search engines.
+  res.headers.set('X-Robots-Tag', 'noindex, nofollow');
   return res;
 }
 

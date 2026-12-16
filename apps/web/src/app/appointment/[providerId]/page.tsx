@@ -10,6 +10,7 @@ import { Empty, Skeleton } from '@/components/public/Cards';
 import { Icon } from '@/components/public/Icons';
 import { PublicShell } from '@/components/public/PublicShell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
+import { safeHref } from '@/lib/safe-url';
 
 interface Booked { appointmentId: string; token: number; startsAt: string; patientName: string; doctorName: string; clinicName: string; address: string | null; directionsUrl: string | null }
 
@@ -101,7 +102,7 @@ function Booking() {
             <div className="rounded-xl bg-mint p-3"><dt className="text-xs text-slate-500">Reference</dt><dd className="font-mono text-sm font-bold">{done.appointmentId.slice(0, 8).toUpperCase()}</dd></div>
           </dl>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
-            {done.directionsUrl && <a href={done.directionsUrl} target="_blank" rel="noopener noreferrer" className="pub-btn-ghost"><Icon name="directions" /> Directions</a>}
+            {safeHref(done.directionsUrl) && <a href={safeHref(done.directionsUrl)} target="_blank" rel="noopener noreferrer" className="pub-btn-ghost"><Icon name="directions" /> Directions</a>}
             <Link href="/me" className="pub-btn-primary">My appointments</Link>
           </div>
         </div>

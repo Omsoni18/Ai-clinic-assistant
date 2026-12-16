@@ -23,7 +23,10 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `TRUST_PROXY` | Rec | Which proxies' `X-Forwarded-For` to believe. Default: local and private networks. |
 | `STORAGE_DIR` | Rec | Where encrypted files are written. Must be a persistent disk. |
 | `NODE_ENV` | Req | `production` on servers. Turns off dev OTP codes and forces secure cookies. |
-| `REDIS_URL` | Opt | Listed in the example; not used by the current code. |
+| `API_RATE_LIMIT_PER_MIN` | Opt | Requests one signed-in session may make to the API per minute (default 600). Sign-in, booking, the assistant and the directory have their own tighter limits. |
+| `API_ANON_RATE_LIMIT_PER_MIN` | Opt | Requests one address may make before signing in, per minute (default 300). Webhooks and `/health` are not counted. |
+
+With `NODE_ENV=production` the API refuses to start when `JWT_SECRET` is missing, short or an example value, when `DATA_ENCRYPTION_KEY` is not 32 bytes, when `DATABASE_URL` uses the development `clinic_app` password or the owner role, when `WHATSAPP_VERIFY_TOKEN` is `change-me`, or when `WEB_ORIGIN` is `*`. It names the setting to fix. Missing `OTP_PEPPER` or `ACCESS_CODE_PEPPER` only logs a warning.
 
 ### Sign-in and sessions
 

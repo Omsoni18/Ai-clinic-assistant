@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { createHash } from 'crypto';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, istDate } from '../common/time';
+import { safeHttpUrl } from '../common/safe-url';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
 import type { Clinic } from '../../generated/prisma/client';
@@ -323,10 +324,10 @@ export class DiscoveryService {
       pincode: c.pincode,
       phone: contacts.primary.phone,
       openingHours: c.openingHours,
-      website: c.website,
+      website: safeHttpUrl(c.website),
       location: c.latitude != null && c.longitude != null ? { lat: c.latitude, lng: c.longitude } : null,
       distanceKm,
-      mapUrl: c.mapUrl,
+      mapUrl: safeHttpUrl(c.mapUrl),
       directionsUrl: directionsUrl(c),
       verifiedAt: c.directoryVerifiedAt!.toISOString(),
       specialties: [...new Set(doctors.map((d) => d.specialty))],

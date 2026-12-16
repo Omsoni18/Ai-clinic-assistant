@@ -3,7 +3,7 @@ import {
   SetMetadata, UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { createHash, createHmac, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import jwt from 'jsonwebtoken';
 import type { Request, Response } from 'express';
 import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
@@ -93,7 +93,7 @@ export function clearSessionCookies(res: Response) {
 export function deviceHashFor(req: Request, res: Response): string {
   let raw = readCookie(req, DEVICE_COOKIE);
   if (!raw || !/^[A-Za-z0-9_-]{20,64}$/.test(raw)) {
-    raw = createHash('sha256').update(`${Math.random()}${Date.now()}${process.hrtime.bigint()}`).digest('base64url').slice(0, 32);
+    raw = randomBytes(24).toString('base64url');
     res.cookie(DEVICE_COOKIE, raw, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/', maxAge: 400 * 86_400_000 });
   }
   return hashDevice(raw);

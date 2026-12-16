@@ -9,6 +9,7 @@ import { Icon } from '@/components/public/Icons';
 import { MapView } from '@/components/public/MapView';
 import { PublicShell } from '@/components/public/PublicShell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
+import { safeHref } from '@/lib/safe-url';
 
 /** Public profile of a verified clinic, hospital, company or finance office. */
 export default function ListingPage() {
@@ -59,7 +60,7 @@ function Profile({ p }: { p: ProviderPage }) {
           {nums.whatsapp && <Row icon="whatsapp" label={branch ? `WhatsApp (${branch.name})` : 'WhatsApp'}>{phoneNice(nums.whatsapp)}<NumberVerified /></Row>}
           {p.email && <Row icon="mail" label="Email"><a href={`mailto:${p.email}`} className="text-teal hover:underline">{p.email}</a></Row>}
           {p.openingHours && <Row icon="clock" label="Working hours">{p.openingHours}</Row>}
-          {p.website && <Row icon="globe" label="Website"><a href={p.website} target="_blank" rel="noopener noreferrer nofollow" className="text-teal hover:underline">{p.website.replace(/^https?:\/\//, '')}</a></Row>}
+          {safeHref(p.website) && <Row icon="globe" label="Website"><a href={safeHref(p.website)} target="_blank" rel="noopener noreferrer nofollow" className="text-teal hover:underline">{(p.website ?? '').replace(/^https?:\/\//, '')}</a></Row>}
           {p.location && <Row icon="map" label="Map coordinates">{p.location.lat.toFixed(5)}, {p.location.lng.toFixed(5)}</Row>}
         </dl>
       </header>

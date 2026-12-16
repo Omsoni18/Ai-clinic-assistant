@@ -2,6 +2,7 @@
 
 import { timeIST } from '@/lib/api';
 import { tk, useT } from '@/lib/i18n';
+import { safeHref } from '@/lib/safe-url';
 
 export interface Msg {
   id: string; direction: 'IN' | 'OUT'; author: 'PATIENT' | 'AI' | 'STAFF' | 'SYSTEM'; kind: string;
@@ -22,7 +23,7 @@ export function Thread({ messages, onChoice, patientSide = false }: { messages: 
             <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-sm ${mine ? 'rounded-br-sm bg-[#d9fdd3]' : 'rounded-bl-sm bg-white'}`}>
               {m.direction === 'OUT' && !patientSide && <div className="mb-0.5 text-[10px] font-semibold uppercase text-slate-400">{t(WHO[m.author])}</div>}
               {m.kind === 'document' ? (
-                <a href={m.payload?.url} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-lg bg-slate-100 px-2 py-2 text-slate-700 hover:bg-slate-200">
+                <a href={safeHref(m.payload?.url)} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-lg bg-slate-100 px-2 py-2 text-slate-700 hover:bg-slate-200">
                   <span className="text-lg">📄</span><span>{m.payload?.filename}</span>
                 </a>
               ) : null}

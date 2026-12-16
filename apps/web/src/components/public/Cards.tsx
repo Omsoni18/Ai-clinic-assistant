@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { addressLine, dateNice, ENQUIRY, enquiryFor, phoneNice, profileHref, pub, telLink, time12, waLink, type DoctorResult, type ProviderCard, type PublicContact } from '@/lib/directory';
 import { Icon } from './Icons';
+import { safeHref } from '@/lib/safe-url';
 
 /** Verified badge: only ever shown for listings the API returned, which are verified by definition. */
 export function VerifiedBadge({ at }: { at: string }) {
@@ -28,7 +29,7 @@ export function Actions({ p, bookHref, compact = false, enquiry }: { p: Pick<Pro
       {bookHref && <Link href={bookHref} className="pub-btn-primary !px-3 !py-1.5 !text-xs"><Icon name="calendar" /> Book Appointment</Link>}
       {tel && <a href={tel} className="pub-action"><Icon name="phone" /> Call Now</a>}
       {p.whatsapp && <button type="button" onClick={() => setWa(true)} className="pub-action"><Icon name="whatsapp" /> WhatsApp</button>}
-      {p.directionsUrl && <a href={p.directionsUrl} target="_blank" rel="noopener noreferrer" className="pub-action"><Icon name="directions" /> Get Directions</a>}
+      {safeHref(p.directionsUrl) && <a href={safeHref(p.directionsUrl)} target="_blank" rel="noopener noreferrer" className="pub-action"><Icon name="directions" /> Get Directions</a>}
       {!compact && <Link href={profileHref(p)} className="pub-action"><Icon name="arrow" /> View Details</Link>}
       {wa && p.whatsapp && <WhatsAppDialog number={p.whatsapp} initial={enquiry} onClose={() => setWa(false)} />}
     </div>
