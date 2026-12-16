@@ -9,6 +9,8 @@
 --        unlinked from the deleted accounts.
 --
 -- Safety: everything removed is first copied into schema login_backup_20261216 (see 3-undo-clear-logins.sql).
+-- In the Supabase SQL Editor, if it still asks about RLS, pick "Run without RLS" (never
+-- "Run and enable RLS", which appends statements of its own).
 -- All in one transaction: if anything fails, nothing changes. It refuses to run if no admin exists.
 BEGIN;
 SET LOCAL app.bypass_rls = 'on';
@@ -24,34 +26,41 @@ END $$;
 
 CREATE SCHEMA login_backup_20261216;
 REVOKE ALL ON SCHEMA login_backup_20261216 FROM PUBLIC;
-CREATE TEMP TABLE kept_admins ON COMMIT DROP AS SELECT id FROM users WHERE platform_admin = true;
 
 -- 1. Back up everything that will be removed or changed.
-CREATE TABLE login_backup_20261216.users              AS SELECT * FROM users WHERE id NOT IN (SELECT id FROM kept_admins);
-CREATE TABLE login_backup_20261216.memberships        AS SELECT * FROM memberships WHERE user_id NOT IN (SELECT id FROM kept_admins);
-CREATE TABLE login_backup_20261216.sessions           AS SELECT * FROM sessions WHERE user_id NOT IN (SELECT id FROM kept_admins);
-CREATE TABLE login_backup_20261216.mfa_recovery_codes AS SELECT * FROM mfa_recovery_codes WHERE user_id NOT IN (SELECT id FROM kept_admins);
-CREATE TABLE login_backup_20261216.patient_links      AS SELECT * FROM patient_links WHERE user_id NOT IN (SELECT id FROM kept_admins);
-CREATE TABLE login_backup_20261216.access_grants      AS SELECT * FROM access_grants WHERE user_id NOT IN (SELECT id FROM kept_admins);
+CREATE TABLE login_backup_20261216.users              AS SELECT * FROM users WHERE id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+CREATE TABLE login_backup_20261216.memberships        AS SELECT * FROM memberships WHERE user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+CREATE TABLE login_backup_20261216.sessions           AS SELECT * FROM sessions WHERE user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+CREATE TABLE login_backup_20261216.mfa_recovery_codes AS SELECT * FROM mfa_recovery_codes WHERE user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+CREATE TABLE login_backup_20261216.patient_links      AS SELECT * FROM patient_links WHERE user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+CREATE TABLE login_backup_20261216.access_grants      AS SELECT * FROM access_grants WHERE user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
 CREATE TABLE login_backup_20261216.otp_codes          AS SELECT * FROM otp_codes;
 CREATE TABLE login_backup_20261216.rate_limits        AS SELECT * FROM rate_limits;
-CREATE TABLE login_backup_20261216.access_codes       AS SELECT * FROM access_codes WHERE NOT (type = 'ADMIN' AND user_id IN (SELECT id FROM kept_admins));
-CREATE TABLE login_backup_20261216.access_code_events AS SELECT * FROM access_code_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM kept_admins);
-CREATE TABLE login_backup_20261216.security_events    AS SELECT * FROM security_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM kept_admins);
-CREATE TABLE login_backup_20261216.doctor_user_links  AS SELECT id, user_id FROM doctors WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM kept_admins);
+CREATE TABLE login_backup_20261216.access_codes       AS SELECT * FROM access_codes WHERE NOT (type = 'ADMIN' AND user_id IN (SELECT id FROM users WHERE platform_admin = true));
+CREATE TABLE login_backup_20261216.access_code_events AS SELECT * FROM access_code_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+CREATE TABLE login_backup_20261216.security_events    AS SELECT * FROM security_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+CREATE TABLE login_backup_20261216.doctor_user_links  AS SELECT id, user_id FROM doctors WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+
+-- Backups are private: no row-level access for Supabase's anon/authenticated keys.
+-- (This is also why the Supabase SQL Editor's RLS warning no longer appears.)
+DO $$ DECLARE t text; BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'login_backup_20261216' LOOP
+    EXECUTE format('ALTER TABLE login_backup_20261216.%I ENABLE ROW LEVEL SECURITY', t);
+  END LOOP;
+END $$;
 
 -- 2. Remove. Tables without a foreign key to users first; deleting users then cascades to
 --    memberships, sessions and MFA recovery codes, and unlinks doctors (ON DELETE SET NULL).
-DELETE FROM patient_links      WHERE user_id NOT IN (SELECT id FROM kept_admins);
-DELETE FROM access_grants      WHERE user_id NOT IN (SELECT id FROM kept_admins);
+DELETE FROM patient_links      WHERE user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+DELETE FROM access_grants      WHERE user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
 DELETE FROM otp_codes;
 DELETE FROM rate_limits;
-DELETE FROM access_codes       WHERE NOT (type = 'ADMIN' AND user_id IN (SELECT id FROM kept_admins));
-DELETE FROM access_code_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM kept_admins);
-DELETE FROM security_events    WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM kept_admins);
+DELETE FROM access_codes       WHERE NOT (type = 'ADMIN' AND user_id IN (SELECT id FROM users WHERE platform_admin = true));
+DELETE FROM access_code_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+DELETE FROM security_events    WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
 -- Admin sessions opened with a deleted organisation code lose only that link (they stay signed in).
 UPDATE sessions SET access_code_id = NULL WHERE access_code_id IS NOT NULL AND access_code_id NOT IN (SELECT id FROM access_codes);
-DELETE FROM users              WHERE id NOT IN (SELECT id FROM kept_admins);
+DELETE FROM users              WHERE id NOT IN (SELECT id FROM users WHERE platform_admin = true);
 
 -- 3. What is left.
 SELECT (SELECT count(*) FROM users) AS accounts_left,
