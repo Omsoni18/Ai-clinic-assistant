@@ -95,6 +95,13 @@ model User {
   /// Workspace this person chose to open straight after signing in ("PATIENT" or "CLINIC:<clinic id>").
   /// Only a preference: it is used only while it is still one of their workspaces.
   preferredWorkspace String? @map("preferred_workspace")
+  /// Where sign-in codes go when they are sent by email (lower case). Set only after a code sent
+  /// to it was entered, or by the person's organisation owner or a platform admin.
+  email           String?    @unique
+  emailVerifiedAt DateTime?  @map("email_verified_at")
+  /// When this person last proved they hold the mobile number (an SMS code). Null for accounts
+  /// that have only ever signed in by email: they cannot open patient records without a date of birth.
+  mobileVerifiedAt DateTime? @map("mobile_verified_at")
   createdAt     DateTime     @default(now()) @map("created_at")
   memberships   Membership[]
   doctor        Doctor[]
@@ -109,6 +116,10 @@ model OtpCode {
   mobile     String
   /// login | step_up
   purpose    String    @default("login")
+  /// sms or email: where this code was sent.
+  channel    String    @default("sms")
+  /// The email this code was sent to (new accounts and email changes); null for SMS.
+  email      String?
   ip         String?
   codeHash   String    @map("code_hash")
   expiresAt  DateTime  @map("expires_at")

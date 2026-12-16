@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { profileHref, pub, type DoctorResult, type ProviderCard, type SearchResponse } from '@/lib/directory';
 import { Icon } from './Icons';
+import { safeHref } from '@/lib/safe-url';
 
 interface Answer {
   kind: 'emergency' | 'refused' | 'results' | 'no_match' | 'need_location' | 'help';
@@ -106,7 +107,7 @@ function Results({ a }: { a: Answer }) {
           <div className="text-slate-600">{[p.address, p.city].filter(Boolean).join(', ')}</div>
           <div className="mt-1 flex flex-wrap gap-2">
             {p.phone && <a className="underline" href={`tel:${p.phone.replace(/[^\d+]/g, '')}`}>Call</a>}
-            {p.directionsUrl && <a className="underline" href={p.directionsUrl} target="_blank" rel="noopener noreferrer">Directions</a>}
+            {safeHref(p.directionsUrl) && <a className="underline" href={safeHref(p.directionsUrl)} target="_blank" rel="noopener noreferrer">Directions</a>}
             {p.bookable && <Link className="underline" href={`/appointment/${p.id}`}>Book</Link>}
           </div>
         </li>

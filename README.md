@@ -58,11 +58,11 @@ The setup lives in `.devcontainer/`. The web app forwards `/api/*` to the API, s
 
 ## Running locally
 
-Requirements: Node 22+, pnpm 10, Docker (or your own Postgres 16 and Redis 7).
+Requirements: Node 22+, pnpm 10, Docker (or your own Postgres 16).
 
 ```bash
 pnpm install
-docker compose up -d                       # Postgres (creates the clinic_app role) and Redis
+docker compose up -d                       # Postgres (creates the clinic_app role)
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env.local
 cd apps/api
@@ -179,7 +179,7 @@ One sign-in page with four portals: **Clinic / Client**, **Doctor**, **Patient**
 - **Authenticator app** (TOTP) with recovery codes, optional for staff and patients, required for platform admins.
 - **Security Center** (`/security`) for everyone: how this session was verified, devices with sign-out, sign-in history, failed attempts and alerts. Owners also see their clinic's staff sign-ins and emergency access.
 
-See [docs/SECURITY-GAP-REPORT.md](docs/SECURITY-GAP-REPORT.md) for the audit and how each gap is tested.
+See [docs/SECURITY-GAP-REPORT.md](docs/SECURITY-GAP-REPORT.md) for the audit and how each gap is tested, and [docs/SECURITY-AUDIT-2026-12-16.md](docs/SECURITY-AUDIT-2026-12-16.md) for the full-site audit (secrets, headers, XSS, rate limits, dependencies).
 
 ## Sign-in portals and access codes
 

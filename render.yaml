@@ -33,6 +33,24 @@ services:
         sync: false
       - key: MSG91_OTP_TEMPLATE_ID
         sync: false
+      # Until SMS is approved, sign-in codes go by email. Either EMAIL_PROVIDER gmail (your own Gmail
+      # through docs/gmail-sender.gs: EMAIL_SCRIPT_URL is its /exec address, EMAIL_API_KEY the script's
+      # secret), or brevo / resend (the provider's API key, and EMAIL_FROM "Name <verified@address>").
+      # SMS is used instead as soon as MSG91 is set. Steps: docs/RENDER.md, "Sign-in codes".
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: EMAIL_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_SCRIPT_URL
+        sync: false
+      # Optional "Continue with Google" on /login: the OAuth client from Google Cloud (docs/RENDER.md,
+      # "Sign in with Google"). Its redirect URI is https://<this app>.onrender.com/login/google.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
       # Platform-admin passcode sign-in (instead of an SMS code): the scrypt hash from
       # `pnpm --filter @clinic/api admin-passcode-hash`, and the one mobile number it works for.
       - key: ADMIN_PASSCODE_HASH
@@ -50,10 +68,11 @@ services:
         generateValue: true
       - key: BACKUP_ENCRYPTION_KEY
         generateValue: true
-      # true: loads the demo clinic and shows sign-in codes on screen (no SMS provider yet).
-      # Anyone with the link can then sign in, so keep real patient data out until it is false.
+      # Real mode: sign-in codes go by SMS (MSG91 settings above) or, until then, by email
+      # (EMAIL_* above), never on screen, and no demo clinic is loaded.
+      # "true" is for a throwaway trial only: it shows codes on screen, so anyone can sign in as anyone.
       - key: DEMO_MODE
-        value: "true"
+        value: "false"
       - key: WHATSAPP_MODE
         value: simulator
       # Render's proxy sets X-Forwarded-For; the web app passes it on to the API.

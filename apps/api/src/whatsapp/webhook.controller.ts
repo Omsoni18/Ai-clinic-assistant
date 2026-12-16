@@ -36,8 +36,14 @@ export class WebhookController {
 
   @Public() @Get()
   verify(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string, @Res() res: Response) {
-    if (mode === 'subscribe' && env.whatsappVerifyToken && token === env.whatsappVerifyToken) {
-      res.status(200).send(challenge);
+    // Meta's challenge is echoed back as plain text (never HTML), and only for the real token.
+    // The example value "change-me" never counts, so a forgotten setting cannot be guessed.
+    const expected = env.whatsappVerifyToken;
+    const sent = Buffer.from(typeof token === 'string' ? token : '');
+    const want = Buffer.from(expected);
+    const tokenOk = !!expected && expected !== 'change-me' && sent.length === want.length && timingSafeEqual(sent, want);
+    if (mode === 'subscribe' && tokenOk && typeof challenge === 'string' && /^[\w-]{1,200}$/.test(challenge)) {
+      res.status(200).type('text/plain').send(challenge);
       return;
     }
     res.sendStatus(403);

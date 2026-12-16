@@ -6,6 +6,7 @@ import { ErrorNote } from '@/components/Shell';
 import { LinkClinics, type Links } from '@/components/portal/LinkClinics';
 import { PageTitle, PortalShell } from '@/components/portal/PortalShell';
 import { tk, useT } from '@/lib/i18n';
+import { safeHref } from '@/lib/safe-url';
 
 interface ClinicRecords {
   clinic: { id: string; name: string; city: string | null; address: string | null; phone: string | null; mapUrl: string | null };
@@ -72,7 +73,7 @@ export function RecordsView({ invoicesOnly = false }: { invoicesOnly?: boolean }
                 <div className="flex flex-wrap gap-2">
                   <button className="btn" disabled={busy} onClick={() => act(async () => { await api(`/portal/links/${c.clinic.id}`, { method: 'DELETE' }); await load(); })}>{t('Unlink')}</button>
                   {c.clinic.phone && <a className="btn-secondary" href={`tel:${c.clinic.phone.replace(/\s/g, '')}`}>{t('Call clinic')}</a>}
-                  {c.clinic.mapUrl && <a className="btn-secondary" href={c.clinic.mapUrl} target="_blank" rel="noreferrer">{t('Map')}</a>}
+                  {safeHref(c.clinic.mapUrl) && <a className="btn-secondary" href={safeHref(c.clinic.mapUrl)} target="_blank" rel="noreferrer">{t('Map')}</a>}
                 </div>
               </div>
 

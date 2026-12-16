@@ -1,5 +1,6 @@
-import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { fromDbDate } from '../common/time';
+import { safeHttpUrl } from '../common/safe-url';
 import { RateLimitService } from '../security/rate-limit.service';
 import { SecurityEventsService } from '../security/security-events.service';
 import { PrismaService } from '../db/prisma.service';
@@ -64,10 +65,22 @@ export class PortalService {
     return { mobile, patients };
   }
 
+  /**
+   * True once this person proved they hold the mobile number (an SMS code). Accounts that only
+   * ever signed in by email have not, so a clinic's records for the number open for them only with
+   * the date of birth the clinic has on file, and clinic names stay hidden until then.
+   */
+  private async mobileVerified(userId: string) {
+    return !!(await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobileVerifiedAt: true } }))).mobileVerifiedAt;
+  }
+
   /** Clinics with records for this number: linked ones by name, others only as "can be linked". */
   async links(u: PortalUser) {
     const { mobile, patients: linked } = await this.linked(u.userId);
-    const all = await this.db.system((tx) => tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, clinicId: true, dob: true } }));
+    const verified = await this.mobileVerified(u.userId);
+    const all = (await this.db.system((tx) => tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, clinicId: true, dob: true } })))
+      // Without a proven mobile, only clinics that can check a date of birth are offered.
+      .filter((p) => verified || !!p.dob || linked.some((l) => l.id === p.id));
     const clinicIds = [...new Set(all.map((p) => p.clinicId))];
     const clinics = await this.db.system((tx) => tx.clinic.findMany({ where: { id: { in: clinicIds } }, select: { id: true, name: true, city: true } }));
     const linkedIds = new Set(linked.map((p) => p.id));
@@ -79,7 +92,7 @@ export class PortalService {
       available: clinics
         .filter((c) => all.some((p) => p.clinicId === c.id && !linkedIds.has(p.id)))
         .map((c) => ({
-          clinicId: c.id, name: c.name, city: c.city,
+          clinicId: c.id, name: verified ? c.name : null, city: verified ? c.city : null,
           records: all.filter((p) => p.clinicId === c.id && !linkedIds.has(p.id)).length,
           needsDob: all.some((p) => p.clinicId === c.id && !!p.dob),
         })),
@@ -93,6 +106,10 @@ export class PortalService {
     const mobile = await this.mobile(u.userId);
     const patients = await this.db.tenant(clinicId, (tx) => tx.patient.findMany({ where: { clinicId, mobile, erasedAt: null } }));
     if (!patients.length) throw new NotFoundException('No records for your number at this clinic');
+    const verified = await this.mobileVerified(u.userId);
+    if (!verified && !patients.some((p) => !!p.dob)) {
+      throw new ForbiddenException({ message: 'This clinic needs to confirm it is you. Ask them to add your date of birth, or sign in with an SMS code once SMS is available.', code: 'MOBILE_NOT_VERIFIED' });
+    }
     const needsDob = patients.some((p) => !!p.dob);
     if (needsDob) {
       const ok = !!input.dob && patients.some((p) => p.dob && fromDbDate(p.dob) === input.dob);
@@ -101,7 +118,7 @@ export class PortalService {
         throw new BadRequestException({ message: 'That date of birth does not match the clinic’s records.', code: 'IDENTITY_MISMATCH' });
       }
     }
-    const method = needsDob ? 'otp+dob' : 'otp';
+    const method = verified ? (needsDob ? 'otp+dob' : 'otp') : 'email+dob';
     await this.db.tenant(clinicId, async (tx) => {
       for (const p of patients) {
         const consent = await tx.consent.create({
@@ -175,10 +192,11 @@ export class PortalService {
       const name = (id: string) => list.find((p) => p.id === id)?.name ?? '';
       out.push(
         await this.db.tenant(clinicId, async (tx) => {
-          const clinic = await tx.clinic.findUniqueOrThrow({
+          const found = await tx.clinic.findUniqueOrThrow({
             where: { id: clinicId },
             select: { id: true, name: true, city: true, address: true, phone: true, mapUrl: true },
           });
+          const clinic = { ...found, mapUrl: safeHttpUrl(found.mapUrl) };
           const upcoming = await tx.appointment.findMany({
             where: { patientId: { in: ids }, status: { in: [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN] }, startsAt: { gte: new Date(now.getTime() - 2 * 3600_000) } },
             orderBy: { startsAt: 'asc' },
@@ -236,7 +254,7 @@ export class PortalService {
       id: c.id, name: c.name, category: categoryOf(c.specialty, c.facilityType), healthcare: HEALTHCARE_KINDS.has(c.specialty),
       address: [c.address, c.area, c.city, c.pincode].filter(Boolean).join(', ') || null, city: c.city,
       phone: primary.phone, whatsapp: primary.whatsapp ? primary.whatsapp.replace(/\D/g, '') : null,
-      mapUrl: c.mapUrl, directionsUrl: directionsUrl(c),
+      mapUrl: safeHttpUrl(c.mapUrl), directionsUrl: directionsUrl(c),
     };
   }
 

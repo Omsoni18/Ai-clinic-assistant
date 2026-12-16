@@ -7,8 +7,10 @@ that works from any phone or computer. It uses three free services:
 - **Render** (render.com) runs the app. The settings are in `render.yaml` and `deploy/render/`.
 - **cron-job.org** opens the app every 10 minutes so Render never puts it to sleep.
 
-It starts in **demo mode**: the demo clinic is loaded and sign-in codes are shown on screen, as in
-Codespaces. Anyone who has the link can sign in, so do not enter real patients yet.
+It runs in **real mode** (`DEMO_MODE=false`): sign-in codes are sent by SMS only, never shown on
+screen, and no demo clinic is loaded. Set up MSG91 (below) **before** deploying, or nobody except the
+passcode admin can sign in. `DEMO_MODE=true` shows codes on screen so anyone can sign in as anyone;
+use it only for a throwaway trial with no real data.
 
 ## Free-tier limits
 
@@ -48,8 +50,8 @@ Use the session pooler, not the "Direct connection": Render cannot reach Supabas
    - `DATABASE_OWNER_URL`: paste the Supabase connection string.
    - `GEMINI_API_KEY`: a free Google Gemini key for the AI features (get one at aistudio.google.com, **Get API key**), or leave it empty.
 5. Click **Apply** (or **Deploy Blueprint**). The first build takes about 10 minutes.
-6. Open **clinic-app**. The link is at the top of the page. Open it and sign in with
-   `9000000002` (doctor) or `9000000003` (receptionist); the code is shown on screen.
+6. Open **clinic-app**. The link is at the top of the page. Sign in at `/login/admin` with your admin
+   passcode, then sign up your clinic at `/login`; the code arrives by SMS.
 
 Already set up with another database? In Render open **clinic-app → Environment**, change
 `DATABASE_OWNER_URL` to the Supabase string and click **Save, rebuild, and deploy**. The demo clinic
@@ -67,11 +69,99 @@ Each check answers `{"ok":true}` when the app and the database are working.
 
 Each time a change is merged into `main`, Render rebuilds and updates the app by itself.
 
+## Sign-in codes
+
+The site sends 6-digit sign-in codes by SMS once MSG91 is set, and by email until then.
+
+**Email from your own Gmail (no email company, free, about 100 emails a day):**
+
+Render's free plan blocks normal email sending (SMTP), so a Gmail "app password" cannot work there.
+Instead a small script runs inside your Google account and sends each code from your Gmail.
+
+1. Make a secret: any long random text of at least 24 characters, for example from a password
+   manager. You will paste it in two places. Do not use your Gmail password.
+2. Open script.google.com, signed in to the Gmail that should send the codes. Click **New project**
+   and name it "Sign-in codes".
+3. Delete what is in the editor, paste the whole of `docs/gmail-sender.gs` from this repository, and
+   replace `PASTE-YOUR-SECRET-HERE` with your secret. Click the save icon.
+4. In the function list at the top choose `testSend` and click **Run**. Google asks for permission:
+   **Review permissions** → pick your account → **Advanced** → **Go to Sign-in codes (unsafe)** →
+   **Allow**. ("Unsafe" only means Google has not reviewed your own script.) A test email arrives.
+5. Click **Deploy → New deployment** → the gear icon → **Web app**. Set **Execute as: Me** and
+   **Who has access: Anyone**, then **Deploy**. Copy the **Web app URL** (it ends in `/exec`).
+6. In Render, **clinic-app → Environment**: `EMAIL_PROVIDER` = `gmail`, `EMAIL_SCRIPT_URL` = the Web app
+   URL, `EMAIL_API_KEY` = your secret, and optionally `EMAIL_FROM` = `AI Clinic Assistant` (the name
+   people see). **Save, rebuild, and deploy**.
+7. Sign in at `/login` with a new number: the page asks for an email and the code arrives there.
+   Check the spam folder the first time.
+
+If you change the script later, use **Deploy → Manage deployments → Edit → Version: New version**
+so the URL stays the same. Gmail sends about 100 of these a day; for more, use Brevo below.
+
+**Email with Brevo's free plan (300 emails a day):**
+
+1. Sign up at brevo.com.
+2. Open **Senders, Domains & Dedicated IPs → Senders → Add a sender**. Enter a name (for example
+   "AI Clinic Assistant") and an email you can open; Brevo emails it a code to confirm.
+3. Open **SMTP & API → API Keys → Generate a new API key** and copy it.
+4. In Render, **clinic-app → Environment**: `EMAIL_PROVIDER` = `brevo`, `EMAIL_API_KEY` = the key,
+   `EMAIL_FROM` = `AI Clinic Assistant <the-sender@example.com>`. **Save, rebuild, and deploy**.
+5. Sign in at `/login` with a new number: the page asks for an email and the code arrives there.
+   Check the spam folder the first time. Sending from your own domain later lands better.
+
+Who gets codes by email: a new number types its email at sign-in. An account that already exists
+without an email (staff added by an owner, or people who signed in during demo mode) needs one
+added first: the owner in **Settings → Staff → Add sign-in email**, the platform admin in
+**Admin → Security → Set a sign-in email**, or the person in **Account**. An account that has only
+signed in by email opens a clinic's patient records only with the date of birth the clinic has on file.
+
+**SMS (MSG91)** takes over automatically once `SMS_PROVIDER=msg91` and its key and template are set.
+
+## Sign in with Google
+
+A "Continue with Google" button appears on `/login` once two settings are in Render. It takes about
+ten minutes in the free Google Cloud console. Anyone setting up their own copy does the same steps.
+
+1. Open console.cloud.google.com and sign in with the Google account that should own the app.
+2. At the top, click the project picker → **New project**. Name it (for example "AI Clinic Assistant")
+   and click **Create**. Make sure the new project is selected at the top.
+3. In the search bar type **Google Auth Platform** and open it. Click **Get started**.
+   - **App information**: the app name people will see ("AI Clinic Assistant") and a support email.
+   - **Audience**: choose **External**.
+   - **Contact information**: your email. Agree to the policy and click **Create**.
+4. Open **Data Access → Add or remove scopes**, tick `openid` and `.../auth/userinfo.email`, then
+   **Update** and **Save**. These need no Google review.
+5. Open **Audience**. While it says "Testing", only Gmail addresses added under **Test users** can sign
+   in. When you are ready for everyone, click **Publish app** (no review is needed for these scopes).
+6. Open **Clients → Create client**.
+   - **Application type**: Web application. **Name**: anything, for example "Render".
+   - **Authorized JavaScript origins**: `https://<your-app>.onrender.com`
+   - **Authorized redirect URIs**: `https://<your-app>.onrender.com/login/google` (exactly this, no
+     slash at the end; add your own domain's version too if you use one).
+   - Click **Create**. Copy the **Client ID** and the **Client secret** straight away: Google shows the
+     secret only once. If you lose it, add a new secret on the client and delete the old one.
+7. In Render, **clinic-app → Environment**: `GOOGLE_CLIENT_ID` = the client ID and
+   `GOOGLE_CLIENT_SECRET` = the secret. **Save, rebuild, and deploy**.
+8. Open `/login`: click **Continue with Google**, pick an account, and you are back on the site.
+
+How it matches people: Google gives the site only a verified email address. If an account already
+has that email (set in **Account**, **Settings → Staff**, or by the admin), that account opens. A new
+Google email is asked for its mobile number once, which then belongs to that email. A number that
+already has an account cannot be claimed this way: add the Gmail address to that account first.
+Access codes, roles and the admin passcode work exactly as before; Google only replaces the code.
+Keep email or SMS codes set up too, because actions that need a fresh check (like changing your
+email) still ask for a code or an authenticator.
+
 ## Going live with real patients
 
-1. Connect an SMS provider (see "Before you start" in `docs/DEPLOY.md`).
-2. In Render, open **clinic-app → Environment** and set `DEMO_MODE` to `false`.
-3. Move to paid plans with a disk, so uploaded files are kept.
+1. Set up sign-in codes: email now ("Sign-in codes" above), and SMS once DLT is approved: register on a
+   DLT portal, get a sender ID and an OTP template with `##OTP##` approved, add them in MSG91, then set
+   `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY` and `MSG91_OTP_TEMPLATE_ID` (see `docs/DEPLOY.md`).
+2. `DEMO_MODE` is `false` in `render.yaml`. If your service was created earlier with `true`, set it to
+   `false` in **Environment**. The server then runs with `NODE_ENV=production`, which also turns on the
+   start-up check of secrets (see `docs/ENVIRONMENT_VARIABLES.md`).
+3. If the demo clinic was loaded earlier, suspend it in Admin so its made-up numbers get no codes.
+4. Move to paid plans with a disk, so uploaded files are kept.
 
 ## How it works
 

@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { safeHttpUrl } from '../common/safe-url';
 import { ThinkingLevel, type Content, type FunctionDeclaration, type Part } from '@google/genai';
 import { blockReason, GeminiService, modelTurn, textOf } from '../ai/gemini.service';
 import { describeAiError } from '../ai/ai-error';
@@ -555,7 +556,7 @@ export class BotService {
       `Clinic: ${clinic.name}${clinic.city ? `, ${clinic.city}` : ''} (${specialtyLabel(clinic.specialty)})`,
       businessNote(clinic.specialty),
       clinic.address ? `Address: ${clinic.address}` : null,
-      clinic.mapUrl ? `Map: ${clinic.mapUrl}` : null,
+      safeHttpUrl(clinic.mapUrl) ? `Map: ${safeHttpUrl(clinic.mapUrl)}` : null,
       clinic.phone ? `Phone: ${clinic.phone}` : null,
       `Doctors:`,
       ...doctors.map((d) => `- ${d.name} (id ${d.id}), ${d.specialty}, ${d.qualification}. Fee ₹${(d.feePaise / 100).toFixed(0)}. Timings: ${timing(d)}`),

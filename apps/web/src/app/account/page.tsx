@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
+import { EmailSetting } from '@/components/EmailSetting';
 import { type T, useT } from '@/lib/i18n';
 
 interface Device { id: string; ip: string | null; userAgent: string | null; createdAt: string; lastSeenAt: string; current: boolean }
@@ -58,6 +59,7 @@ export default function AccountPage() {
           <button className="btn-secondary mt-3" onClick={() => revoke('others')}>{t('Sign out all other devices')}</button>
         )}
       </section>
+      <EmailSetting />
     </Shell>
   );
 }

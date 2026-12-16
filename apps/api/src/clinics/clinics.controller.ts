@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
+import { httpUrl } from '../common/safe-url';
 import { Auth, type AuthContext, Roles } from '../common/auth';
-import { dateSchema, mobileSchema, parse, timeSchema } from '../common/validate';
+import { dateSchema, emailSchema, mobileSchema, parse, timeSchema } from '../common/validate';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { settingsOf } from '../reminders/reminders.service';
@@ -17,7 +18,7 @@ const clinicPatch = z.object({
   address: z.string(),
   city: z.string(),
   phone: z.string(),
-  mapUrl: z.url(),
+  mapUrl: httpUrl(),
   gstin: z.string().regex(/^[0-9A-Z]{15}$/, 'GSTIN has 15 characters'),
   specialty: specialtySchema,
   faq: z.string().max(4000),
@@ -138,20 +139,22 @@ export class ClinicsController {
     return this.db.tenant(auth.clinicId, async (tx) => {
       const rows = await tx.membership.findMany({ where: { clinicId: auth.clinicId }, orderBy: { createdAt: 'asc' } });
       // users is a global table; read names through a narrow select
-      const users = await tx.$queryRaw<{ id: string; mobile: string; name: string | null }[]>`
-        SELECT id::text, mobile, name FROM users WHERE id = ANY(${rows.map((r) => r.userId)}::uuid[])`;
+      const users = await tx.$queryRaw<{ id: string; mobile: string; name: string | null; email: string | null }[]>`
+        SELECT id::text, mobile, name, email FROM users WHERE id = ANY(${rows.map((r) => r.userId)}::uuid[])`;
       const byId = new Map(users.map((u) => [u.id, u]));
       return rows.map((r) => ({ ...r, user: byId.get(r.userId) }));
     });
   }
 
   @Roles() @Post('clinic/staff')
-  addStaff(@Auth() auth: AuthContext, @Body() body: unknown) {
+  async addStaff(@Auth() auth: AuthContext, @Body() body: unknown) {
     const input = parse(
-      z.object({ mobile: mobileSchema, name: z.string().min(2), role: z.enum(Role).exclude([Role.OWNER]).or(z.literal(Role.OWNER)) }),
+      z.object({ mobile: mobileSchema, name: z.string().min(2), role: z.enum(Role).exclude([Role.OWNER]).or(z.literal(Role.OWNER)), email: emailSchema.optional() }),
       body,
     );
-    return this.addMember(auth.clinicId, input.mobile, input.name, input.role);
+    const member = await this.addMember(auth.clinicId, input.mobile, input.name, input.role);
+    if (input.email) await this.setMemberEmail(auth, member.userId, input.email);
+    return member;
   }
 
   @Roles() @Patch('clinic/staff/:id')
@@ -168,6 +171,33 @@ export class ClinicsController {
       await this.auditLog.log(tx, auth, 'update', 'membership', id, data);
       return updated;
     });
+  }
+
+  /**
+   * Owner adds the email a staff member's sign-in codes go to (while codes are sent by email).
+   * Only when the person has no email yet: an owner can never move someone's existing email,
+   * because the same account may belong to other organisations. They change it themselves.
+   */
+  @Roles() @Put('clinic/staff/:id/email')
+  async staffEmail(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { email } = parse(z.object({ email: emailSchema }), body);
+    const m = await this.db.tenant(auth.clinicId, (tx) => tx.membership.findFirst({ where: { id, clinicId: auth.clinicId } }));
+    if (!m) throw new NotFoundException();
+    return this.setMemberEmail(auth, m.userId, email);
+  }
+
+  private async setMemberEmail(auth: AuthContext, userId: string, email: string) {
+    const result = await this.db.system(async (tx) => {
+      const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, email: true } });
+      if (user.email === email) return { email, changed: false };
+      if (user.email) throw new ConflictException({ message: 'This person already has an email. They can change it themselves in Account.', code: 'EMAIL_ALREADY_SET' });
+      const other = await tx.user.findUnique({ where: { email }, select: { id: true } });
+      if (other) throw new ConflictException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
+      await tx.user.update({ where: { id: userId }, data: { email, emailVerifiedAt: null } });
+      return { email, changed: true };
+    });
+    if (result.changed) await this.db.tenant(auth.clinicId, (tx) => this.auditLog.log(tx, auth, 'update', 'user_email', userId, { set: true }));
+    return result;
   }
 
   /** Owner signs a staff member out of this clinic on every device (lost phone, shared desk). */
