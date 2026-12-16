@@ -33,14 +33,17 @@ services:
         sync: false
       - key: MSG91_OTP_TEMPLATE_ID
         sync: false
-      # Until SMS is approved, sign-in codes go by email: EMAIL_PROVIDER brevo (or resend), the
-      # provider's API key, and the sender, e.g. "AI Clinic Assistant <you@gmail.com>" (with Brevo,
-      # an address verified under Senders). SMS is used instead as soon as MSG91 is set.
+      # Until SMS is approved, sign-in codes go by email. Either EMAIL_PROVIDER gmail (your own Gmail
+      # through docs/gmail-sender.gs: EMAIL_SCRIPT_URL is its /exec address, EMAIL_API_KEY the script's
+      # secret), or brevo / resend (the provider's API key, and EMAIL_FROM "Name <verified@address>").
+      # SMS is used instead as soon as MSG91 is set. Steps: docs/RENDER.md, "Sign-in codes".
       - key: EMAIL_PROVIDER
         sync: false
       - key: EMAIL_API_KEY
         sync: false
       - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_SCRIPT_URL
         sync: false
       # Optional "Continue with Google" on /login: the OAuth client from Google Cloud (docs/RENDER.md,
       # "Sign in with Google"). Its redirect URI is https://<this app>.onrender.com/login/google.

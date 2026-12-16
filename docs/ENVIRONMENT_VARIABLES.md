@@ -37,9 +37,10 @@ With `NODE_ENV=production` the API refuses to start when `JWT_SECRET` is missing
 | `SMS_PROVIDER` | **Req** | `msg91` to send sign-in codes by SMS. Anything else: production answers 503 "not set up" instead of pretending a code was sent. |
 | `MSG91_AUTH_KEY` | **Req** with msg91 | MSG91 account auth key. |
 | `MSG91_OTP_TEMPLATE_ID` | **Req** with msg91 | DLT-approved MSG91 OTP template; its text must contain `##OTP##`. |
-| `EMAIL_PROVIDER` | Opt | Sign-in codes by email while no SMS provider is set: `brevo` or `resend`. A new number gives its email at sign-in; an existing account needs an email first (added by its owner in Settings → Staff, by a platform admin, or by the person in Account). Accounts that only ever signed in by email open patient records only with the date of birth the clinic has on file. |
-| `EMAIL_API_KEY` | With email | The provider's API key (Brevo: SMTP & API → API keys; Resend: API Keys). |
-| `EMAIL_FROM` | With email | Sender, e.g. `AI Clinic Assistant <codes@example.in>`. With Brevo it must be a verified sender; Resend needs a verified domain. |
+| `EMAIL_PROVIDER` | Opt | Sign-in codes by email while no SMS provider is set: `gmail` (your own Gmail through `docs/gmail-sender.gs`, no email company), `brevo` or `resend`. A new number gives its email at sign-in; an existing account needs an email first (added by its owner in Settings → Staff, by a platform admin, or by the person in Account). Accounts that only ever signed in by email open patient records only with the date of birth the clinic has on file. |
+| `EMAIL_API_KEY` | With email | The provider's API key (Brevo: SMTP & API → API keys; Resend: API Keys). With `gmail`: the shared secret also pasted into the script, at least 24 characters. |
+| `EMAIL_FROM` | With email | Sender, e.g. `AI Clinic Assistant <codes@example.in>`. With Brevo it must be a verified sender; Resend needs a verified domain. With `gmail` it only sets the display name; mail comes from the script owner's Gmail. |
+| `EMAIL_SCRIPT_URL` | With `gmail` | The Apps Script Web app address, `https://script.google.com/macros/s/…/exec`. Any other address is refused. |
 | `GOOGLE_CLIENT_ID` | Opt | Turns on "Continue with Google" at `/login`. A Web application OAuth client from Google Cloud with the redirect URI `PUBLIC_BASE_URL/login/google` (see `docs/RENDER.md`). Google only proves the email; access codes, roles and the admin passcode still apply. |
 | `GOOGLE_CLIENT_SECRET` | With Google | That client's secret. Keep it in the host's secret settings, never in git. |
 | `MSG91_CONTACT_TEMPLATE_ID` | Opt | DLT template for provider phone verification codes. Empty uses the sign-in OTP template. |

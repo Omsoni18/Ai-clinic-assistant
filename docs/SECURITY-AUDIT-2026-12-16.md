@@ -77,6 +77,7 @@ in a real browser with the new headers with no blocked content.
 - An existing account without an email needs one added by its organisation owner (only if it has none), a platform admin (audited; replacing an email signs the person out everywhere), or the person themselves (code sent to the new address; replacing an existing email needs a fresh check first).
 - An account that has only ever signed in by email has not proven it holds the mobile number, so a clinic's patient records open for it only with the date of birth on file, and clinic names stay hidden until then.
 - Codes are never logged; emails come through the provider's HTTPS API (many free hosts block SMTP).
+- `EMAIL_PROVIDER=gmail` sends from the owner's Gmail through their own Apps Script. Only a `https://script.google.com/macros/s/…/exec` address is accepted, a secret of at least 24 characters is required, and the script sends only the fixed six-digit-code email, so a leaked secret cannot send other content.
 
 ## Sign in with Google (optional)
 

@@ -74,6 +74,57 @@ export class HttpEmailSender implements EmailCodeSender {
   }
 }
 
+/** The Apps Script web app address: https://script.google.com/macros/s/<id>/exec (no other host). */
+export function isAppsScriptUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' && u.hostname === 'script.google.com' && /^\/macros\/s\/[\w-]{10,}\/exec$/.test(u.pathname) && !u.search;
+  } catch { return false; }
+}
+
+/**
+ * Email from your own Gmail, with no email company: a small Google Apps Script (docs/gmail-sender.gs)
+ * runs in your Google account and sends the code with MailApp. We call it over HTTPS, because
+ * Render's free plan blocks SMTP, so a Gmail app password cannot work there.
+ * The script only ever sends the fixed sign-in-code email, and only with the shared secret, so even a
+ * leaked secret cannot be used to send other content. Gmail allows about 100 emails a day this way.
+ */
+export class GmailScriptSender implements EmailCodeSender {
+  readonly configured = true;
+  private readonly log = new Logger('EmailCodeSender');
+
+  constructor(
+    private readonly scriptUrl: string,
+    private readonly secret: string,
+    private readonly name: string,
+    private readonly fetchFn: typeof fetch = (...a) => fetch(...a),
+  ) {}
+
+  async send(to: string, code: string): Promise<void> {
+    let res: Response;
+    try {
+      // Apps Script answers a POST with a redirect to its result; fetch follows it.
+      res = await this.fetchFn(this.scriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ secret: this.secret, to, code, name: this.name }),
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (e) {
+      this.log.error(`gmail script unreachable for ${maskEmail(to)}: ${(e as Error).name}`);
+      throw new ServiceUnavailableException(FAILED);
+    }
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+    if (!res.ok || body?.ok !== true) {
+      // "forbidden" means EMAIL_API_KEY differs from the script's SECRET; an HTML page means the
+      // deployment is not "Anyone" or the address is not the /exec one. Never contains the code.
+      this.log.error(`gmail script refused the email to ${maskEmail(to)}: HTTP ${res.status} ${body ? String(body.error ?? '').slice(0, 120) : 'not JSON (check the deployment access and address)'}`);
+      throw new ServiceUnavailableException(FAILED);
+    }
+  }
+}
+
 export class MissingEmailSender implements EmailCodeSender {
   readonly configured = false;
   async send(): Promise<void> {
@@ -83,6 +134,15 @@ export class MissingEmailSender implements EmailCodeSender {
 
 export function createEmailSender(): EmailCodeSender {
   const from = parseFrom(env.emailFrom);
+  if (env.emailProvider === 'gmail') {
+    if (isAppsScriptUrl(env.emailScriptUrl) && env.emailApiKey.length >= 24) {
+      // Gmail always sends from the script owner's address; EMAIL_FROM only sets the display name.
+      const name = from?.name ?? (env.emailFrom.replace(/[<>"]/g, '').trim() || 'AI Clinic Assistant');
+      return new GmailScriptSender(env.emailScriptUrl, env.emailApiKey, name);
+    }
+    new Logger('EmailCodeSender').error('EMAIL_PROVIDER=gmail needs EMAIL_SCRIPT_URL (https://script.google.com/macros/s/…/exec) and EMAIL_API_KEY of at least 24 characters.');
+    return new MissingEmailSender();
+  }
   if ((env.emailProvider === 'brevo' || env.emailProvider === 'resend') && env.emailApiKey && from) {
     return new HttpEmailSender(env.emailProvider, env.emailApiKey, from);
   }

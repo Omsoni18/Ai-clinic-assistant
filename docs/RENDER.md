@@ -73,7 +73,32 @@ Each time a change is merged into `main`, Render rebuilds and updates the app by
 
 The site sends 6-digit sign-in codes by SMS once MSG91 is set, and by email until then.
 
-**Email (no DLT needed), with Brevo's free plan (300 emails a day):**
+**Email from your own Gmail (no email company, free, about 100 emails a day):**
+
+Render's free plan blocks normal email sending (SMTP), so a Gmail "app password" cannot work there.
+Instead a small script runs inside your Google account and sends each code from your Gmail.
+
+1. Make a secret: any long random text of at least 24 characters, for example from a password
+   manager. You will paste it in two places. Do not use your Gmail password.
+2. Open script.google.com, signed in to the Gmail that should send the codes. Click **New project**
+   and name it "Sign-in codes".
+3. Delete what is in the editor, paste the whole of `docs/gmail-sender.gs` from this repository, and
+   replace `PASTE-YOUR-SECRET-HERE` with your secret. Click the save icon.
+4. In the function list at the top choose `testSend` and click **Run**. Google asks for permission:
+   **Review permissions** → pick your account → **Advanced** → **Go to Sign-in codes (unsafe)** →
+   **Allow**. ("Unsafe" only means Google has not reviewed your own script.) A test email arrives.
+5. Click **Deploy → New deployment** → the gear icon → **Web app**. Set **Execute as: Me** and
+   **Who has access: Anyone**, then **Deploy**. Copy the **Web app URL** (it ends in `/exec`).
+6. In Render, **clinic-app → Environment**: `EMAIL_PROVIDER` = `gmail`, `EMAIL_SCRIPT_URL` = the Web app
+   URL, `EMAIL_API_KEY` = your secret, and optionally `EMAIL_FROM` = `AI Clinic Assistant` (the name
+   people see). **Save, rebuild, and deploy**.
+7. Sign in at `/login` with a new number: the page asks for an email and the code arrives there.
+   Check the spam folder the first time.
+
+If you change the script later, use **Deploy → Manage deployments → Edit → Version: New version**
+so the URL stays the same. Gmail sends about 100 of these a day; for more, use Brevo below.
+
+**Email with Brevo's free plan (300 emails a day):**
 
 1. Sign up at brevo.com.
 2. Open **Senders, Domains & Dedicated IPs → Senders → Add a sender**. Enter a name (for example

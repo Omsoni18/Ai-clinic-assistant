@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { AuthService } from '../src/auth/auth.service';
 import { AdminService } from '../src/admin/admin.service';
 import { PrismaService } from '../src/db/prisma.service';
-import { MissingEmailSender, maskEmail, parseFrom, type EmailCodeSender } from '../src/email/email-sender';
+import { GmailScriptSender, MissingEmailSender, createEmailSender, isAppsScriptUrl, maskEmail, parseFrom, type EmailCodeSender } from '../src/email/email-sender';
 import { bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
 
 /** Captures emailed codes instead of sending them. */
@@ -46,6 +46,38 @@ describe('sign-in codes by email (until SMS is set up)', () => {
     expect(parseFrom('codes@example.in')).toEqual({ name: 'AI Clinic Assistant', email: 'codes@example.in' });
     expect(parseFrom('not an address')).toBeNull();
     expect(maskEmail('om@example.com')).toBe('o•••@example.com');
+  });
+
+  it('gmail: posts only the secret, address and code to the Apps Script, and fails safely', async () => {
+    const URL_OK = 'https://script.google.com/macros/s/AKfycbx_example-ID_123/exec';
+    expect(isAppsScriptUrl(URL_OK)).toBe(true);
+    for (const bad of ['http://script.google.com/macros/s/AKfycbx_example-ID_123/exec', 'https://evil.example/macros/s/AKfycbx_example-ID_123/exec',
+      'https://script.google.com/macros/s/AKfycbx_example-ID_123/dev', `${URL_OK}?x=1`, 'not a url']) expect(isAppsScriptUrl(bad)).toBe(false);
+
+    const calls: { url: string; init: RequestInit }[] = [];
+    const reply = (status: number, body: unknown) => async (url: any, init: any) => {
+      calls.push({ url, init });
+      return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+    };
+    const secret = 'x'.repeat(32);
+    await new GmailScriptSender(URL_OK, secret, 'AI Clinic', reply(200, { ok: true }) as typeof fetch).send('om@example.com', '123456');
+    expect(calls[0].url).toBe(URL_OK);
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ secret, to: 'om@example.com', code: '123456', name: 'AI Clinic' });
+    await expect(new GmailScriptSender(URL_OK, secret, 'A', reply(200, { ok: false, error: 'forbidden' }) as typeof fetch).send('om@example.com', '123456')).rejects.toMatchObject({ status: 503 });
+    await expect(new GmailScriptSender(URL_OK, secret, 'A', reply(200, '<html>Sign in</html>') as typeof fetch).send('om@example.com', '123456')).rejects.toMatchObject({ status: 503 });
+    await expect(new GmailScriptSender(URL_OK, secret, 'A', (async () => { throw new TypeError('fetch failed'); }) as typeof fetch).send('om@example.com', '123456')).rejects.toMatchObject({ status: 503 });
+
+    const saved = { ...process.env };
+    try {
+      Object.assign(process.env, { EMAIL_PROVIDER: 'gmail', EMAIL_SCRIPT_URL: URL_OK, EMAIL_API_KEY: secret, EMAIL_FROM: 'AI Clinic Assistant' });
+      expect(createEmailSender()).toBeInstanceOf(GmailScriptSender);
+      process.env.EMAIL_API_KEY = 'short';
+      expect(createEmailSender().configured).toBe(false);
+      Object.assign(process.env, { EMAIL_API_KEY: secret, EMAIL_SCRIPT_URL: 'https://evil.example/exec' });
+      expect(createEmailSender().configured).toBe(false);
+    } finally {
+      for (const k of ['EMAIL_PROVIDER', 'EMAIL_SCRIPT_URL', 'EMAIL_API_KEY', 'EMAIL_FROM']) { if (k in saved) process.env[k] = saved[k]; else delete process.env[k]; }
+    }
   });
 
   it('uses email only while no SMS provider is set, and refuses when neither is', async () => {

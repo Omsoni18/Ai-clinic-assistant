@@ -74,11 +74,13 @@ export const env = {
   get accessCodeIpTriesPer15Min() { return Number(process.env.ACCESS_CODE_IP_TRIES_PER_15_MIN ?? 60); },
   /** Wrong access codes one account may enter in 15 minutes before it is locked out for the rest of the window. */
   get accessCodeFailuresBeforeLock() { return Number(process.env.ACCESS_CODE_FAILURES_BEFORE_LOCK ?? 5); },
-  /** Email for sign-in codes when no SMS provider is set: 'brevo', 'resend' or 'none'. */
+  /** Email for sign-in codes when no SMS provider is set: 'gmail', 'brevo', 'resend' or 'none'. */
   get emailProvider() { return (process.env.EMAIL_PROVIDER ?? 'none').trim().toLowerCase(); },
   get emailApiKey() { return (process.env.EMAIL_API_KEY ?? '').trim(); },
   /** Sender, e.g. "AI Clinic Assistant <codes@example.in>". With Brevo it must be a verified sender. */
   get emailFrom() { return (process.env.EMAIL_FROM ?? '').trim(); },
+  /** EMAIL_PROVIDER=gmail: the web app address of the Google Apps Script that sends from your Gmail. */
+  get emailScriptUrl() { return (process.env.EMAIL_SCRIPT_URL ?? '').trim(); },
   /** "Sign in with Google" (OAuth client from Google Cloud). Both empty turns it off. */
   get googleClientId() { return (process.env.GOOGLE_CLIENT_ID ?? '').trim(); },
   get googleClientSecret() { return (process.env.GOOGLE_CLIENT_SECRET ?? '').trim(); },
