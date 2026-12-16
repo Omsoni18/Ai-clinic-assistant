@@ -7,8 +7,10 @@ that works from any phone or computer. It uses three free services:
 - **Render** (render.com) runs the app. The settings are in `render.yaml` and `deploy/render/`.
 - **cron-job.org** opens the app every 10 minutes so Render never puts it to sleep.
 
-It starts in **demo mode**: the demo clinic is loaded and sign-in codes are shown on screen, as in
-Codespaces. Anyone who has the link can sign in, so do not enter real patients yet.
+It runs in **real mode** (`DEMO_MODE=false`): sign-in codes are sent by SMS only, never shown on
+screen, and no demo clinic is loaded. Set up MSG91 (below) **before** deploying, or nobody except the
+passcode admin can sign in. `DEMO_MODE=true` shows codes on screen so anyone can sign in as anyone;
+use it only for a throwaway trial with no real data.
 
 ## Free-tier limits
 
@@ -48,8 +50,8 @@ Use the session pooler, not the "Direct connection": Render cannot reach Supabas
    - `DATABASE_OWNER_URL`: paste the Supabase connection string.
    - `GEMINI_API_KEY`: a free Google Gemini key for the AI features (get one at aistudio.google.com, **Get API key**), or leave it empty.
 5. Click **Apply** (or **Deploy Blueprint**). The first build takes about 10 minutes.
-6. Open **clinic-app**. The link is at the top of the page. Open it and sign in with
-   `9000000002` (doctor) or `9000000003` (receptionist); the code is shown on screen.
+6. Open **clinic-app**. The link is at the top of the page. Sign in at `/login/admin` with your admin
+   passcode, then sign up your clinic at `/login`; the code arrives by SMS.
 
 Already set up with another database? In Render open **clinic-app → Environment**, change
 `DATABASE_OWNER_URL` to the Supabase string and click **Save, rebuild, and deploy**. The demo clinic
@@ -69,9 +71,14 @@ Each time a change is merged into `main`, Render rebuilds and updates the app by
 
 ## Going live with real patients
 
-1. Connect an SMS provider (see "Before you start" in `docs/DEPLOY.md`).
-2. In Render, open **clinic-app → Environment** and set `DEMO_MODE` to `false`.
-3. Move to paid plans with a disk, so uploaded files are kept.
+1. Connect an SMS provider: register on a DLT portal, get a sender ID and an OTP template with
+   `##OTP##` approved, add them in MSG91, then set `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY` and
+   `MSG91_OTP_TEMPLATE_ID` in **clinic-app → Environment** (see "Before you start" in `docs/DEPLOY.md`).
+2. `DEMO_MODE` is `false` in `render.yaml`. If your service was created earlier with `true`, set it to
+   `false` in **Environment**. The server then runs with `NODE_ENV=production`, which also turns on the
+   start-up check of secrets (see `docs/ENVIRONMENT_VARIABLES.md`).
+3. If the demo clinic was loaded earlier, suspend it in Admin so its made-up numbers get no codes.
+4. Move to paid plans with a disk, so uploaded files are kept.
 
 ## How it works
 

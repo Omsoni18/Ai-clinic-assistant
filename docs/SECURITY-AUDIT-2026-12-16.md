@@ -20,7 +20,7 @@ in a real browser with the new headers with no blocked content.
 | WhatsApp webhook check | Echoed the challenge as HTML, accepted the example token `change-me`, compared it in variable time. | **Fixed** |
 | Admin pages | Already locked on the server (passcode + authenticator + administrator code). Admin and sign-in pages could still be listed by search engines. | **Fixed**: kept out of search results |
 | Dependencies | One high-severity advisory (`effect`, via Prisma), several patch releases behind. Two unused packages (`bullmq`, `ioredis`) and an unused Redis container open on the network. | **Fixed** (one dev-only moderate advisory remains, see below) |
-| Debug mode | Production ignores the dev sign-in code switch. **The Render blueprint runs in demo mode**, see "Your action" below. | Needs your decision |
+| Debug mode | Production ignores the dev sign-in code switch. The Render blueprint ran in demo mode (codes on screen). | **Fixed**: `DEMO_MODE=false`; needs MSG91 set first, see below |
 
 ## What already held up (checked, not changed)
 
@@ -67,7 +67,7 @@ in a real browser with the new headers with no blocked content.
 
 ## Your action
 
-1. **Render demo mode (`DEMO_MODE=true` in `render.yaml`) shows the sign-in code on screen, so anyone can sign in as any mobile number.** The access codes still protect clinic workspaces and the admin needs its passcode, but the patient portal for any number is open. Keep real patients off the Render link until an SMS provider (MSG91) is set and `DEMO_MODE` is `false`.
+1. **Render demo mode is now off in `render.yaml` (`DEMO_MODE=false`).** Demo mode showed the sign-in code on screen, so anyone could sign in as any mobile number. In real mode codes go by SMS only, so set up MSG91 (`SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`) before this deploys, or only the passcode admin can sign in. The start-up log says so when SMS is missing.
 2. On any production server, make sure `OTP_PEPPER` and `ACCESS_CODE_PEPPER` have their own long random values (Render generates `ACCESS_CODE_PEPPER` already).
 
 ## Tests

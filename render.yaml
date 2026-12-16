@@ -50,10 +50,11 @@ services:
         generateValue: true
       - key: BACKUP_ENCRYPTION_KEY
         generateValue: true
-      # true: loads the demo clinic and shows sign-in codes on screen (no SMS provider yet).
-      # Anyone with the link can then sign in, so keep real patient data out until it is false.
+      # Real mode: sign-in codes go by SMS only (set SMS_PROVIDER, MSG91_AUTH_KEY and
+      # MSG91_OTP_TEMPLATE_ID above), never on screen, and no demo clinic is loaded.
+      # "true" is for a throwaway trial only: it shows codes on screen, so anyone can sign in as anyone.
       - key: DEMO_MODE
-        value: "true"
+        value: "false"
       - key: WHATSAPP_MODE
         value: simulator
       # Render's proxy sets X-Forwarded-For; the web app passes it on to the API.

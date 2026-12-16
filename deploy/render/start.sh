@@ -22,6 +22,12 @@ if [ "${DEMO_MODE:-false}" = "true" ]; then
   node_modules/.bin/ts-node --transpile-only prisma/seed.ts
 fi
 
+# Real mode needs an SMS provider, or nobody but the passcode admin can sign in. Say so in the log.
+if [ "${DEMO_MODE:-false}" != "true" ] && [ "${SMS_PROVIDER:-none}" != "msg91" ]; then
+  echo "[security] SMS_PROVIDER is not msg91: sign-in codes cannot be sent, so staff and patients cannot sign in." >&2
+  echo "[security] Set SMS_PROVIDER=msg91, MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID in Render (docs/RENDER.md)." >&2
+fi
+
 WEB_PORT="${PORT:-10000}"
 (
   export DATABASE_URL="$APP_URL" PORT=4000
