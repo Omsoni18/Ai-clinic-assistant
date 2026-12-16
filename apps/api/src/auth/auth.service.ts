@@ -13,6 +13,7 @@ import { RateLimitService } from '../security/rate-limit.service';
 import { maskMobile, SecurityEventsService } from '../security/security-events.service';
 import { hashRecovery, newRecoveryCodes } from '../security/mfa';
 import { createOtpSender, type OtpSender } from '../sms/otp-sender';
+import { createEmailSender, type EmailCodeSender, maskEmail } from '../email/email-sender';
 import { verifyPasscode } from './admin-passcode';
 import { AccessCodesService } from '../access-codes/access-codes.service';
 import { codeTypeFor, type OrgPortal, orgPortal, PORTAL_DENIED } from '../access-codes/codes';
@@ -22,7 +23,7 @@ const OTP_TTL_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const MIN15 = 15 * 60 * 1000;
 
-export type OtpPurpose = 'login' | 'step_up';
+export type OtpPurpose = 'login' | 'step_up' | 'email_change';
 /**
  * Which portal the person chose on the login page. A request, never proof: the server opens only
  * a workspace this account really has. ('doctor' is the old name of the clinic portal.)
@@ -53,6 +54,44 @@ export class AuthService {
   private readonly log = new Logger(AuthService.name);
   /** SMS sender for sign-in codes (src/sms). Replaceable in tests. */
   sender: OtpSender = createOtpSender();
+  /** Sign-in codes by email, used when no SMS provider is set. Replaceable in tests. */
+  emailSender: EmailCodeSender = createEmailSender();
+
+  /** Where sign-in codes go: SMS once a provider is set, otherwise email if that is set up. */
+  codeChannel(): 'sms' | 'email' {
+    return this.sender.configured || !this.emailSender.configured ? 'sms' : 'email';
+  }
+
+  /**
+   * The email a code goes to. An account's own email always wins over anything typed. A typed
+   * email is used only to open a brand-new account (or to change one's own email), and never one
+   * another account uses. An existing account without an email cannot get codes by email: someone
+   * who could prove it is them (their organisation owner, or platform support) must add it first.
+   */
+  private async emailTarget(mobile: string, purpose: OtpPurpose, typed?: string): Promise<string> {
+    const user = await this.db.system((tx) => tx.user.findUnique({ where: { mobile }, select: { id: true, email: true } }));
+    const takenByOther = async (email: string) => {
+      const other = await this.db.system((tx) => tx.user.findUnique({ where: { email }, select: { id: true } }));
+      return !!other && other.id !== user?.id;
+    };
+    if (purpose === 'email_change') {
+      if (!typed) throw new BadRequestException({ message: 'Enter your email address.', code: 'EMAIL_REQUIRED' });
+      if (await takenByOther(typed)) throw new BadRequestException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
+      return typed;
+    }
+    if (user?.email) return user.email;
+    if (user) {
+      throw new ForbiddenException({
+        message: 'No email is saved for this number yet. Ask your organisation owner to add your email, or contact support.',
+        code: 'EMAIL_NOT_SET',
+      });
+    }
+    if (purpose !== 'login' || !typed) {
+      throw new BadRequestException({ message: 'Enter your email address. We send your sign-in code there.', code: 'EMAIL_REQUIRED' });
+    }
+    if (await takenByOther(typed)) throw new BadRequestException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
+    return typed;
+  }
 
   constructor(
     private readonly db: PrismaService,
@@ -79,12 +118,16 @@ export class AuthService {
    * Sends a code. The answer is the same whether or not the number has an account, so the
    * login page cannot be used to find out who is registered.
    */
-  async requestOtp(mobile: string, meta: SessionMeta = {}, purpose: OtpPurpose = 'login') {
+  async requestOtp(mobile: string, meta: SessionMeta = {}, purpose: OtpPurpose = 'login', typedEmail?: string) {
     await this.limits.enforce(`otp-req-ip:${meta.ip ?? 'unknown'}`, env.otpIpRequestsPer15Min, MIN15,
       'Too many codes requested from this network. Try again in 15 minutes.');
     await this.assertNotLocked(mobile);
-    // Without an SMS provider (outside dev mode) refuse before making a code nobody will receive.
-    if (!env.otpDevMode && !this.sender.configured) await this.sender.send(mobile, '');
+    // Email changes always go to the new email; otherwise SMS, or email until SMS is set up.
+    const channel = purpose === 'email_change' ? 'email' : this.codeChannel();
+    // Without a way to deliver (outside dev mode) refuse before making a code nobody will receive.
+    if (!env.otpDevMode && channel === 'sms' && !this.sender.configured) await this.sender.send(mobile, '');
+    if (!env.otpDevMode && channel === 'email' && !this.emailSender.configured) await this.emailSender.send('', '');
+    const email = channel === 'email' ? await this.emailTarget(mobile, purpose, typedEmail) : null;
     const { recent, last } = await this.db.system(async (tx) => ({
       recent: await tx.otpCode.count({ where: { mobile, purpose, createdAt: { gt: new Date(Date.now() - MIN15) } } }),
       last: await tx.otpCode.findFirst({ where: { mobile, purpose }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
@@ -102,12 +145,16 @@ export class AuthService {
     const code = String(randomInt(100000, 1000000));
     await this.db.system((tx) =>
       tx.otpCode.create({
-        data: { mobile, purpose, ip: meta.ip?.slice(0, 64), codeHash: hmac(purpose, mobile, code), expiresAt: new Date(Date.now() + OTP_TTL_MS) },
+        data: { mobile, purpose, channel, email, ip: meta.ip?.slice(0, 64), codeHash: hmac(purpose, mobile, code), expiresAt: new Date(Date.now() + OTP_TTL_MS) },
       }),
     );
-    const out = { sent: true as const, expiresInSeconds: OTP_TTL_MS / 1000, resendAfterSeconds: env.otpResendSeconds };
+    const out = {
+      sent: true as const, expiresInSeconds: OTP_TTL_MS / 1000, resendAfterSeconds: env.otpResendSeconds,
+      channel, sentTo: email ? maskEmail(email) : null,
+    };
     if (env.otpDevMode) return { ...out, devCode: code };
-    await this.sender.send(mobile, code);
+    if (email) await this.emailSender.send(email, code);
+    else await this.sender.send(mobile, code);
     return out;
   }
 
@@ -146,6 +193,57 @@ export class AuthService {
     const consumed = await this.db.system((tx) => tx.otpCode.updateMany({ where: { id: otp.id, consumedAt: null }, data: { consumedAt: new Date() } }));
     if (consumed.count !== 1) throw new BadRequestException({ message: WRONG_CODE, code: 'INVALID_OTP' });
     await this.limits.reset(this.lockKey(mobile));
+    return otp;
+  }
+
+  /**
+   * The account a correct code opens. An SMS code proves the mobile number. An email code opens
+   * only the account that email belongs to, or creates a new account for a number nobody has, with
+   * that email; it never attaches an email to someone else's existing account.
+   */
+  private async signInUser(tx: Tx, mobile: string, otp: { channel: string; email: string | null }) {
+    const now = new Date();
+    if (otp.channel !== 'email') {
+      return tx.user.upsert({ where: { mobile }, create: { mobile, mobileVerifiedAt: now }, update: { mobileVerifiedAt: now } });
+    }
+    const user = await tx.user.findUnique({ where: { mobile } });
+    if (!otp.email) throw new BadRequestException({ message: WRONG_CODE, code: 'INVALID_OTP' });
+    if (!user) {
+      if (await tx.user.findUnique({ where: { email: otp.email }, select: { id: true } })) {
+        throw new BadRequestException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
+      }
+      return tx.user.create({ data: { mobile, email: otp.email, emailVerifiedAt: now } });
+    }
+    if (user.email !== otp.email) {
+      throw new ForbiddenException({ message: 'The email for this number has changed. Ask for a new code.', code: 'EMAIL_CHANGED' });
+    }
+    return user.emailVerifiedAt ? user : tx.user.update({ where: { id: user.id }, data: { emailVerifiedAt: now } });
+  }
+
+  // ---------------------------------------------------------------- Email on the account
+
+  /** Sends a code to a new email for the signed-in person. Replacing an email they already have needs a fresh step-up (controller). */
+  async emailChangeRequest(userId: string, email: string, meta: SessionMeta = {}) {
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
+    if (user.email === email) throw new BadRequestException({ message: 'That is already your email.', code: 'SAME_EMAIL' });
+    return this.requestOtp(user.mobile, meta, 'email_change', email);
+  }
+
+  async currentEmail(userId: string) {
+    return (await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } }))).email;
+  }
+
+  async emailChangeVerify(userId: string, code: string, meta: SessionMeta = {}) {
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
+    const otp = await this.checkOtp(user.mobile, code, 'email_change', meta, userId);
+    const email = otp.email!;
+    await this.db.system(async (tx) => {
+      const other = await tx.user.findUnique({ where: { email }, select: { id: true } });
+      if (other && other.id !== userId) throw new BadRequestException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
+      await tx.user.update({ where: { id: userId }, data: { email, emailVerifiedAt: new Date() } });
+    });
+    await this.events.record({ type: 'email_changed', severity: user.email ? 'warn' : 'info', userId, ip: meta.ip, userAgent: meta.userAgent, meta: { had: !!user.email } });
+    return { email };
   }
 
   // ---------------------------------------------------------------- Workspaces
@@ -197,10 +295,10 @@ export class AuthService {
   }
 
   async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}, intent?: PortalIntent) {
-    await this.checkOtp(mobile, code, 'login', meta);
+    const otp = await this.checkOtp(mobile, code, 'login', meta);
 
     const result = await this.db.system(async (tx) => {
-      const user = await tx.user.upsert({ where: { mobile }, create: { mobile }, update: {} });
+      const user = await this.signInUser(tx, mobile, otp);
       const workspaces = await this.workspacesFor(tx, user.id);
       const pick = this.autoPick(workspaces, intent, user.preferredWorkspace);
       const clinicId = pick?.kind === 'CLINIC' ? pick.clinicId : null;
@@ -654,7 +752,9 @@ export class AuthService {
       const prole = user.platformRole ?? (user.platformAdmin ? PlatformRole.SUPER : null);
       const open = workspace === Workspace.CLINIC ? workspaces.find((w) => w.kind === 'CLINIC' && w.clinicId === session.clinicId) : null;
       return {
-        user: { id: user.id, mobile: user.mobile, name: user.name },
+        user: { id: user.id, mobile: user.mobile, name: user.name, email: user.email },
+        /** How sign-in codes are sent right now (sms, or email until SMS is set up). */
+        codeChannel: this.codeChannel(),
         workspaces,
         workspace,
         clinics: workspaces.flatMap((w) => (w.kind === 'CLINIC' ? [{ id: w.clinicId, name: w.name, role: w.role, suspended: w.suspended, specialty: w.specialty }] : [])),

@@ -69,11 +69,34 @@ Each check answers `{"ok":true}` when the app and the database are working.
 
 Each time a change is merged into `main`, Render rebuilds and updates the app by itself.
 
+## Sign-in codes
+
+The site sends 6-digit sign-in codes by SMS once MSG91 is set, and by email until then.
+
+**Email (no DLT needed), with Brevo's free plan (300 emails a day):**
+
+1. Sign up at brevo.com.
+2. Open **Senders, Domains & Dedicated IPs → Senders → Add a sender**. Enter a name (for example
+   "AI Clinic Assistant") and an email you can open; Brevo emails it a code to confirm.
+3. Open **SMTP & API → API Keys → Generate a new API key** and copy it.
+4. In Render, **clinic-app → Environment**: `EMAIL_PROVIDER` = `brevo`, `EMAIL_API_KEY` = the key,
+   `EMAIL_FROM` = `AI Clinic Assistant <the-sender@example.com>`. **Save, rebuild, and deploy**.
+5. Sign in at `/login` with a new number: the page asks for an email and the code arrives there.
+   Check the spam folder the first time. Sending from your own domain later lands better.
+
+Who gets codes by email: a new number types its email at sign-in. An account that already exists
+without an email (staff added by an owner, or people who signed in during demo mode) needs one
+added first: the owner in **Settings → Staff → Add sign-in email**, the platform admin in
+**Admin → Security → Set a sign-in email**, or the person in **Account**. An account that has only
+signed in by email opens a clinic's patient records only with the date of birth the clinic has on file.
+
+**SMS (MSG91)** takes over automatically once `SMS_PROVIDER=msg91` and its key and template are set.
+
 ## Going live with real patients
 
-1. Connect an SMS provider: register on a DLT portal, get a sender ID and an OTP template with
-   `##OTP##` approved, add them in MSG91, then set `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY` and
-   `MSG91_OTP_TEMPLATE_ID` in **clinic-app → Environment** (see "Before you start" in `docs/DEPLOY.md`).
+1. Set up sign-in codes: email now ("Sign-in codes" above), and SMS once DLT is approved: register on a
+   DLT portal, get a sender ID and an OTP template with `##OTP##` approved, add them in MSG91, then set
+   `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY` and `MSG91_OTP_TEMPLATE_ID` (see `docs/DEPLOY.md`).
 2. `DEMO_MODE` is `false` in `render.yaml`. If your service was created earlier with `true`, set it to
    `false` in **Environment**. The server then runs with `NODE_ENV=production`, which also turns on the
    start-up check of secrets (see `docs/ENVIRONMENT_VARIABLES.md`).

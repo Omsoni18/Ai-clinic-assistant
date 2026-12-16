@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import { PlatformAdmin, type UserOnlyContext } from '../common/auth';
-import { dateSchema, mobileSchema, parse } from '../common/validate';
+import { dateSchema, emailSchema, mobileSchema, parse } from '../common/validate';
 import { PLAN_CODES } from '../plans/plans';
 import { PlatformRole } from '../../generated/prisma/enums';
 import { AdminService } from './admin.service';
@@ -85,6 +85,16 @@ export class AdminController {
   revokeSessions(@Req() req: Req_, @Body() body: unknown) {
     const { mobile, reason } = parse(z.object({ mobile: mobileSchema, reason: z.string().trim().min(3).max(300) }), body);
     return this.svc.revokeUserSessions(actor(req), mobile, reason);
+  }
+
+  /**
+   * Sets the email a person's sign-in codes go to (while codes are sent by email), for someone who
+   * cannot sign in yet. Replacing an existing email signs them out everywhere. Audited.
+   */
+  @PlatformAdmin(SECURITY) @Post('users/email') @HttpCode(200)
+  setUserEmail(@Req() req: Req_, @Body() body: unknown) {
+    const input = parse(z.object({ mobile: mobileSchema, email: emailSchema, reason: z.string().trim().min(3).max(300) }), body);
+    return this.svc.setUserEmail(actor(req), input.mobile, input.email, input.reason);
   }
 
   // ----- Support -----

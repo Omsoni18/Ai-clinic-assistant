@@ -92,8 +92,10 @@ function ClinicProfile({ wrap, onSpecialty }: { wrap: Wrap; onSpecialty: (s: str
 
 function Staff({ wrap }: { wrap: Wrap }) {
   const [rows, setRows] = useState<any[]>([]);
-  const [f, setF] = useState({ name: '', mobile: '', role: 'RECEPTIONIST' });
+  const [f, setF] = useState({ name: '', mobile: '', role: 'RECEPTIONIST', email: '' });
   const [note, setNote] = useState<string | null>(null);
+  // Adding a sign-in email for someone who has none (codes go by email until SMS is set up).
+  const [emailFor, setEmailFor] = useState<{ id: string; email: string } | null>(null);
   const t = useT();
   const load = useCallback(() => api('/clinic/staff').then(setRows), []);
   useEffect(() => { load(); }, [load]);
@@ -103,7 +105,16 @@ function Staff({ wrap }: { wrap: Wrap }) {
       <ul className="divide-y divide-slate-100 text-sm">
         {rows.map((m) => (
           <li key={m.id} className="flex items-center justify-between py-2">
-            <span>{m.user?.name ?? '—'} <span className="text-slate-400">+{m.user?.mobile}</span></span>
+            <span>{m.user?.name ?? '—'} <span className="text-slate-400">+{m.user?.mobile}</span>
+              {m.user?.email ? <span className="block text-xs text-slate-400">{m.user.email}</span>
+                : emailFor?.id === m.id ? (
+                  <span className="mt-1 flex gap-1">
+                    <input type="email" className="input py-1 text-xs" placeholder="name@example.com" aria-label={t('Email address')} autoFocus
+                      value={emailFor?.email ?? ''} onChange={(e) => setEmailFor({ id: m.id, email: e.target.value })} />
+                    <button className="btn-secondary btn-sm" onClick={wrap(async () => { await api(`/clinic/staff/${m.id}/email`, { method: 'PUT', json: { email: (emailFor?.email ?? '').trim() } }); setEmailFor(null); load(); })}>{t('Save')}</button>
+                  </span>
+                ) : <button className="block text-xs text-teal hover:underline" onClick={() => setEmailFor({ id: m.id, email: '' })}>{t('Add sign-in email')}</button>}
+            </span>
             <span className="flex items-center gap-2">
               <span className="badge bg-slate-100 text-slate-600">{t(ROLE_LABEL[m.role])}</span>
               {!m.active && <span className="badge bg-red-50 text-red-600">{t('removed')}</span>}
@@ -113,12 +124,13 @@ function Staff({ wrap }: { wrap: Wrap }) {
           </li>
         ))}
       </ul>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <input className="input" placeholder={t('Name')} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <input className="input" placeholder={t('Mobile')} value={f.mobile} onChange={(e) => setF({ ...f, mobile: e.target.value })} />
         <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map((r) => <option key={r} value={r}>{t(ROLE_LABEL[r])}</option>)}</select>
+        <input type="email" className="input" placeholder={t('Email address')} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
       </div>
-      <button className="btn-secondary" onClick={wrap(async () => { await api('/clinic/staff', { method: 'POST', json: f }); setF({ name: '', mobile: '', role: 'RECEPTIONIST' }); load(); })}>{t('Add staff member')}</button>
+      <button className="btn-secondary" onClick={wrap(async () => { await api('/clinic/staff', { method: 'POST', json: { ...f, email: f.email.trim() || undefined } }); setF({ name: '', mobile: '', role: 'RECEPTIONIST', email: '' }); load(); })}>{t('Add staff member')}</button>
       {note && <p className="text-xs text-emerald-700">{note}</p>}
       <p className="text-xs text-slate-500">{t('They sign in with their own mobile number and an OTP. Removing someone signs them out at once. Add doctors below so they get a doctor profile.')}</p>
     </section>

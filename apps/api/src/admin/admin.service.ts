@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
 import { enrolMfa } from '../security/mfa';
@@ -211,6 +211,26 @@ export class AdminService {
       await tx.platformAuditLog.create({ data: { userId: actor.userId, action: 'revoke_sessions', ip: actor.ip, meta: { targetUserId: user.id, reason, count } } });
       await tx.securityEvent.create({ data: { userId: user.id, type: 'session_revoked', severity: 'warn', ip: actor.ip, meta: { by: 'platform', reason, count } } });
       return { signedOut: count };
+    });
+  }
+
+  async setUserEmail(actor: AdminActor, mobile: string, email: string, reason: string) {
+    return this.db.system(async (tx) => {
+      const other = await tx.user.findUnique({ where: { email }, select: { id: true, mobile: true } });
+      if (other && other.mobile !== mobile) throw new ConflictException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
+      const before = await tx.user.findUnique({ where: { mobile } });
+      // A number nobody has signed in with yet gets an account, so its owner can sign in.
+      const user = before
+        ? await tx.user.update({ where: { id: before.id }, data: { email, emailVerifiedAt: null } })
+        : await tx.user.create({ data: { mobile, email } });
+      const replaced = !!before?.email && before.email !== email;
+      let signedOut = 0;
+      if (replaced) {
+        signedOut = (await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'admin_email_change' } })).count;
+      }
+      await tx.platformAuditLog.create({ data: { userId: actor.userId, action: 'set_user_email', ip: actor.ip, meta: { targetUserId: user.id, reason, replaced, created: !before } } });
+      await tx.securityEvent.create({ data: { userId: user.id, type: 'email_changed', severity: 'warn', ip: actor.ip, meta: { by: 'platform', reason, replaced } } });
+      return { mobile, email, created: !before, replaced, signedOut };
     });
   }
 

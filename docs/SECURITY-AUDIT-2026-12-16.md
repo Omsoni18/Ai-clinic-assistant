@@ -67,8 +67,16 @@ in a real browser with the new headers with no blocked content.
 
 ## Your action
 
-1. **Render demo mode is now off in `render.yaml` (`DEMO_MODE=false`).** Demo mode showed the sign-in code on screen, so anyone could sign in as any mobile number. In real mode codes go by SMS only, so set up MSG91 (`SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID`) before this deploys, or only the passcode admin can sign in. The start-up log says so when SMS is missing.
+1. **Render demo mode is now off in `render.yaml` (`DEMO_MODE=false`).** Demo mode showed the sign-in code on screen, so anyone could sign in as any mobile number. Until SMS (DLT) is approved, codes go by email: set `EMAIL_PROVIDER`, `EMAIL_API_KEY` and `EMAIL_FROM` (Brevo's free plan works without a domain) before this deploys, or only the passcode admin can sign in. See `docs/RENDER.md`, "Sign-in codes".
 2. On any production server, make sure `OTP_PEPPER` and `ACCESS_CODE_PEPPER` have their own long random values (Render generates `ACCESS_CODE_PEPPER` already).
+
+## Sign-in codes by email (until SMS is approved)
+
+- Codes go by email only while no SMS provider is set; SMS takes over by itself once MSG91 is configured.
+- An existing account always gets codes at its own saved email; a typed email is used only to open a brand-new number, and never one another account already uses. Nobody can attach their email to someone else's existing account by signing in.
+- An existing account without an email needs one added by its organisation owner (only if it has none), a platform admin (audited; replacing an email signs the person out everywhere), or the person themselves (code sent to the new address; replacing an existing email needs a fresh check first).
+- An account that has only ever signed in by email has not proven it holds the mobile number, so a clinic's patient records open for it only with the date of birth on file, and clinic names stay hidden until then.
+- Codes are never logged; emails come through the provider's HTTPS API (many free hosts block SMTP).
 
 ## Tests
 

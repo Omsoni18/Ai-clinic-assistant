@@ -6,7 +6,7 @@ import { useT } from '@/lib/i18n';
 
 export interface Links {
   linked: { clinicId: string; name: string; city: string | null }[];
-  available: { clinicId: string; name: string; city: string | null; records: number; needsDob: boolean }[];
+  available: { clinicId: string; name: string | null; city: string | null; records: number; needsDob: boolean }[];
 }
 
 /**
@@ -37,7 +37,7 @@ export function LinkClinics({ available, onLinked }: { available: Links['availab
         {available.map((c) => (
           <li key={c.clinicId} className="border-[0.8px] border-ink/60 bg-void p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div><div className="font-semibold">{c.name}</div><div className="text-xs text-muted">{[c.city, t('{n} records', { n: c.records })].filter(Boolean).join(' · ')}</div></div>
+              <div><div className="font-semibold">{c.name ?? t('A clinic (name shown after you confirm your date of birth)')}</div><div className="text-xs text-muted">{[c.city, t('{n} records', { n: c.records })].filter(Boolean).join(' · ')}</div></div>
               {open !== c.clinicId && <button className="btn-secondary btn-sm" onClick={() => { setOpen(c.clinicId); setError(null); }}>{t('Link')}</button>}
             </div>
             {open === c.clinicId && (

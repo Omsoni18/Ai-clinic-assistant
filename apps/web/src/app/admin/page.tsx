@@ -191,6 +191,7 @@ function SecurityTab() {
   const [ev, setEv] = useState<{ last24h: Record<string, number>; events: SecEvent[] } | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [revoke, setRevoke] = useState({ mobile: '', reason: '' });
+  const [mail, setMail] = useState({ mobile: '', email: '', reason: '' });
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -260,6 +261,17 @@ function SecurityTab() {
               <input className="input" placeholder={t('Reason')} value={revoke.reason} onChange={(e) => setRevoke({ ...revoke, reason: e.target.value })} />
               <button className="btn-danger btn-sm" disabled={revoke.mobile.replace(/\D/g, '').length < 10 || revoke.reason.trim().length < 3}>{t('Sign out everywhere')}</button>
               {msg && <p className="text-sm text-emerald-700">{msg}</p>}
+            </form>
+            <form className="card space-y-2" data-testid="admin-set-email" onSubmit={(e) => { e.preventDefault(); setError(null); setMsg(null);
+              api('/admin/users/email', { method: 'POST', json: { mobile: `91${mail.mobile.replace(/\D/g, '').slice(-10)}`, email: mail.email.trim(), reason: mail.reason } })
+                .then((r) => { setMsg(r.replaced ? t('Email replaced. They were signed out of {n} sessions.', { n: r.signedOut }) : t('Email saved. Sign-in codes now go there.')); setMail({ mobile: '', email: '', reason: '' }); })
+                .catch((e) => setError(e.message)); }}>
+              <h2 className="h2">{t('Set a sign-in email')}</h2>
+              <p className="text-xs text-muted">{t('For someone who cannot sign in because no email is saved for their number. Check who they are first.')}</p>
+              <input className="input" inputMode="numeric" placeholder={t('Mobile number')} value={mail.mobile} onChange={(e) => setMail({ ...mail, mobile: e.target.value })} />
+              <input className="input" type="email" placeholder={t('Email address')} value={mail.email} onChange={(e) => setMail({ ...mail, email: e.target.value })} />
+              <input className="input" placeholder={t('Reason')} value={mail.reason} onChange={(e) => setMail({ ...mail, reason: e.target.value })} />
+              <button className="btn-secondary btn-sm" disabled={mail.mobile.replace(/\D/g, '').length < 10 || !/^\S+@\S+\.\S+$/.test(mail.email.trim()) || mail.reason.trim().length < 3}>{t('Save email')}</button>
             </form>
           </div>
         </section>

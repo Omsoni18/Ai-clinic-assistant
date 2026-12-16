@@ -33,6 +33,15 @@ services:
         sync: false
       - key: MSG91_OTP_TEMPLATE_ID
         sync: false
+      # Until SMS is approved, sign-in codes go by email: EMAIL_PROVIDER brevo (or resend), the
+      # provider's API key, and the sender, e.g. "AI Clinic Assistant <you@gmail.com>" (with Brevo,
+      # an address verified under Senders). SMS is used instead as soon as MSG91 is set.
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: EMAIL_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
       # Platform-admin passcode sign-in (instead of an SMS code): the scrypt hash from
       # `pnpm --filter @clinic/api admin-passcode-hash`, and the one mobile number it works for.
       - key: ADMIN_PASSCODE_HASH
@@ -50,8 +59,8 @@ services:
         generateValue: true
       - key: BACKUP_ENCRYPTION_KEY
         generateValue: true
-      # Real mode: sign-in codes go by SMS only (set SMS_PROVIDER, MSG91_AUTH_KEY and
-      # MSG91_OTP_TEMPLATE_ID above), never on screen, and no demo clinic is loaded.
+      # Real mode: sign-in codes go by SMS (MSG91 settings above) or, until then, by email
+      # (EMAIL_* above), never on screen, and no demo clinic is loaded.
       # "true" is for a throwaway trial only: it shows codes on screen, so anyone can sign in as anyone.
       - key: DEMO_MODE
         value: "false"

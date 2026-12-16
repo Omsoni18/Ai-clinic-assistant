@@ -5,9 +5,9 @@ import { specialtySchema } from '../clinics/specialties';
 import { AuthService } from './auth.service';
 import {
   AllowPendingMfa, clearSessionCookies, csrfOk, deviceHashFor, peekToken, requestToken, hashDevice, Public, readCookie, DEVICE_COOKIE,
-  refuseInPatientPortal, type SessionMeta, setSessionCookies, StepUp, UserOnly, type UserOnlyContext,
+  refuseInPatientPortal, type SessionMeta, setSessionCookies, StepUp, STEP_UP_MINUTES, UserOnly, type UserOnlyContext,
 } from '../common/auth';
-import { mobileSchema, parse } from '../common/validate';
+import { emailSchema, mobileSchema, parse } from '../common/validate';
 import { Workspace } from '../../generated/prisma/enums';
 
 type AuthedReq = Request & { auth: UserOnlyContext };
@@ -39,8 +39,9 @@ export class AuthController {
 
   @Public() @Post('otp/request') @HttpCode(200)
   request(@Req() req: Request, @Body() body: unknown) {
-    const { mobile } = parse(z.object({ mobile: mobileSchema, portal: intentSchema }), body);
-    return this.auth.requestOtp(mobile, meta(req));
+    const { mobile, email } = parse(z.object({ mobile: mobileSchema, portal: intentSchema, email: emailSchema.optional() }), body);
+    // email: only used while codes go by email, and only to open a brand-new account.
+    return this.auth.requestOtp(mobile, meta(req), 'login', email);
   }
 
   /** The portal picked on the login page is only a hint for which workspace to open; it grants nothing. */
@@ -197,6 +198,24 @@ export class AuthController {
   mfaDisable(@Req() req: AuthedReq, @Body() body: unknown) {
     const { code } = parse(z.object({ code: codeSchema }), body);
     return this.auth.mfaDisable(req.auth.userId, code, meta(req));
+  }
+
+  // ----- Email for sign-in codes -----
+
+  /** Sends a code to a new email. Replacing an email already on the account needs a fresh step-up. */
+  @UserOnly() @Post('email/request') @HttpCode(200)
+  async emailRequest(@Req() req: AuthedReq, @Body() body: unknown) {
+    const { email } = parse(z.object({ email: emailSchema }), body);
+    const current = await this.auth.currentEmail(req.auth.userId);
+    const fresh = req.auth.stepUpAt && req.auth.stepUpAt.getTime() > Date.now() - STEP_UP_MINUTES() * 60_000;
+    if (current && !fresh) throw new ForbiddenException({ message: 'Confirm it is you to continue', code: 'STEP_UP_REQUIRED' });
+    return this.auth.emailChangeRequest(req.auth.userId, email, meta(req));
+  }
+
+  @UserOnly() @Post('email/verify') @HttpCode(200)
+  emailVerify(@Req() req: AuthedReq, @Body() body: unknown) {
+    const { code } = parse(z.object({ code: codeSchema }), body);
+    return this.auth.emailChangeVerify(req.auth.userId, code, meta(req));
   }
 
   // ----- Step-up before sensitive actions -----

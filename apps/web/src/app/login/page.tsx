@@ -62,6 +62,10 @@ function Login() {
   const [code, setCode] = useState('');
   const [codeBad, setCodeBad] = useState(false);
   const [devCode, setDevCode] = useState<string | null>(null);
+  // While sign-in codes go by email: a brand-new number gives its email, and the code step says where it went.
+  const [email, setEmail] = useState('');
+  const [needEmail, setNeedEmail] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [resendIn, setResendIn] = useState(0);
   const [accessCode, setAccessCode] = useState('');
   const [choices, setChoices] = useState<ClinicOption[]>([]);
@@ -147,8 +151,9 @@ function Login() {
 
   const sendCode = () => run(async () => {
     try {
-      const r = await api('/auth/otp/request', { method: 'POST', json: { mobile, portal: portal ?? undefined } });
+      const r = await api('/auth/otp/request', { method: 'POST', json: { mobile, portal: portal ?? undefined, email: needEmail && email.trim() ? email.trim() : undefined } });
       setDevCode(r.devCode ?? null);
+      setSentTo(r.sentTo ?? null);
       setResendIn(r.resendAfterSeconds ?? 30);
       setCode('');
       setCodeBad(false);
@@ -156,6 +161,8 @@ function Login() {
     } catch (e) {
       const retry = ((e as { body?: { retryAfter?: number } }).body?.retryAfter) ?? 0;
       if (errorCode(e) === 'RESEND_COOLDOWN' && step === 'code') { setResendIn(retry); return; }
+      // A new number while codes go by email: ask for the email and send again.
+      if (errorCode(e) === 'EMAIL_REQUIRED' && !needEmail) { setNeedEmail(true); return; }
       throw e;
     }
   });
@@ -282,10 +289,18 @@ function Login() {
                     <input id="mobile" className="input rounded-none py-3 text-base tracking-wider" inputMode="tel" autoComplete="tel-national" placeholder="98765 43210"
                       value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus aria-describedby="mobile-help" />
                   </div>
-                  <p id="mobile-help" className="mt-1.5 text-[11px] text-muted">{t('We send a 6-digit code by SMS. We never call to ask for it.')}</p>
-                  {(portal === 'client' || portal === 'hospital' || portal === 'clinic') && <p className="mt-1.5 text-[11px] text-muted">{t('After the SMS code you enter your organisation access code.')}</p>}
+                  <p id="mobile-help" className="mt-1.5 text-[11px] text-muted">{t('We send a 6-digit code by SMS or email. We never call to ask for it.')}</p>
+                  {(portal === 'client' || portal === 'hospital' || portal === 'clinic') && <p className="mt-1.5 text-[11px] text-muted">{t('After the sign-in code you enter your organisation access code.')}</p>}
                 </div>
-                <button className="btn-primary w-full py-3 text-base" disabled={busy || mobile.replace(/\D/g, '').length < 10}>
+                {needEmail && (
+                  <div>
+                    <label className="label" htmlFor="email">{t('Email address')}</label>
+                    <input id="email" type="email" className="input py-3 text-base" autoComplete="email" placeholder="you@example.com"
+                      value={email} onChange={(e) => setEmail(e.target.value)} autoFocus aria-describedby="email-help" />
+                    <p id="email-help" className="mt-1.5 text-[11px] text-muted">{t('This number is new here. We send your sign-in code to this email.')}</p>
+                  </div>
+                )}
+                <button className="btn-primary w-full py-3 text-base" disabled={busy || mobile.replace(/\D/g, '').length < 10 || (needEmail && !/^\S+@\S+\.\S+$/.test(email.trim()))}>
                   {busy ? <Spinner /> : null}{busy ? t('Sending…') : t('Send OTP')}
                 </button>
                 {!business && <button type="button" className="w-full text-[11px] font-semibold uppercase tracking-[0.1em] hover:underline" onClick={() => setStep('portal')}>{t('Change portal')}</button>}
@@ -295,13 +310,15 @@ function Login() {
             {step === 'code' && (
               <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (code.length === 6) verify(); }}>
                 <div>
-                  <p className="label">{t('Enter the 6-digit code sent to {mobile}', { mobile: `+91 ${mobile.replace(/\D/g, '').slice(-10)}` })}</p>
+                  <p className="label">{sentTo
+                    ? t('Enter the 6-digit code sent to {email}', { email: sentTo })
+                    : t('Enter the 6-digit code sent to {mobile}', { mobile: `+91 ${mobile.replace(/\D/g, '').slice(-10)}` })}</p>
                   <CodeInput value={code} onChange={(v) => { setCode(v); setCodeBad(false); }} onComplete={(v) => verify(v)} disabled={busy} invalid={codeBad} label={t('Verification code')} />
                 </div>
                 {devCode && <p className="text-xs text-amber-700">{t('Dev mode: your code is')} <b>{devCode}</b></p>}
                 <button className="btn-primary w-full py-3 text-base" disabled={busy || code.length !== 6}>{busy ? <Spinner /> : <LockIcon />}{busy ? t('Checking…') : t('Verify')}</button>
                 <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.1em]">
-                  <button type="button" className="hover:underline" onClick={() => { setStep('mobile'); setCode(''); }}>{t('Change number')}</button>
+                  <button type="button" className="hover:underline" onClick={() => { setStep('mobile'); setCode(''); setNeedEmail(false); setSentTo(null); }}>{t('Change number')}</button>
                   <button type="button" className="hover:underline disabled:text-muted disabled:no-underline" disabled={busy || resendIn > 0} onClick={sendCode}>
                     {resendIn > 0 ? t('Resend in {s}s', { s: resendIn }) : t('Resend code')}
                   </button>
