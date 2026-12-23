@@ -15,5 +15,11 @@ INSERT INTO rate_limits        SELECT * FROM login_backup_20261216.rate_limits O
 INSERT INTO access_codes       SELECT * FROM login_backup_20261216.access_codes;
 INSERT INTO access_code_events SELECT * FROM login_backup_20261216.access_code_events;
 INSERT INTO security_events    SELECT * FROM login_backup_20261216.security_events;
+-- Admin sessions' links to restored codes (backups made before this table was added don't have it).
+DO $$ BEGIN
+  IF to_regclass('login_backup_20261216.admin_session_links') IS NOT NULL THEN
+    UPDATE sessions s SET access_code_id = b.access_code_id FROM login_backup_20261216.admin_session_links b WHERE s.id = b.id;
+  END IF;
+END $$;
 UPDATE doctors d SET user_id = b.user_id FROM login_backup_20261216.doctor_user_links b WHERE d.id = b.id;
 COMMIT;

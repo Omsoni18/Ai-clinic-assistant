@@ -101,16 +101,21 @@ export class AdminService {
   /** Deleted organisations, newest first, without their contents. */
   async deletedOrganisations() {
     return this.db.system(async (tx) => {
-      const rows = await tx.deletedOrganisation.findMany({
-        orderBy: { deletedAt: 'desc' }, take: 100,
-        select: { id: true, clinicId: true, name: true, reason: true, counts: true, deletedAt: true, deletedBy: true, restoredAt: true },
-      });
+      // Every organisation that can still be restored, however old, then the latest restored ones.
+      const select = { id: true, clinicId: true, name: true, reason: true, counts: true, deletedAt: true, deletedBy: true, restoredAt: true } as const;
+      const rows = [
+        ...await tx.deletedOrganisation.findMany({ where: { restoredAt: null }, orderBy: { deletedAt: 'desc' }, select }),
+        ...await tx.deletedOrganisation.findMany({ where: { restoredAt: { not: null } }, orderBy: { deletedAt: 'desc' }, take: 50, select }),
+      ];
       const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.deletedBy ? [r.deletedBy] : [])) } }, select: { id: true, name: true, mobile: true } });
       return rows.map(({ deletedBy, ...r }) => ({ ...r, deletedBy: users.find((u) => u.id === deletedBy) ?? null }));
     });
   }
 
-  /** Puts a deleted organisation back as it was (still paused). Old sign-ins are not restored. */
+  /**
+   * Puts a deleted organisation back as it was, still paused. Old sign-ins are not restored and its
+   * access codes come back revoked: issue the organisation a new sign-in code from Access management.
+   */
   async restoreOrganisation(actor: AdminActor, deletionId: string) {
     return this.db.system(async (tx) => {
       const d = await tx.deletedOrganisation.findUnique({ where: { id: deletionId }, select: { clinicId: true, name: true, restoredAt: true } });

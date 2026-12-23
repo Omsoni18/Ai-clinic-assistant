@@ -16,9 +16,10 @@ CREATE TABLE "deleted_organisations" (
   "restored_by" UUID
 );
 CREATE INDEX "deleted_organisations_deleted_at_idx" ON "deleted_organisations" ("deleted_at");
--- The app reads the list; only the functions below write it.
+-- The app reads the list but never the snapshot (patient and billing rows); only the functions below write it.
 REVOKE ALL ON "deleted_organisations" FROM clinic_app;
-GRANT SELECT ON "deleted_organisations" TO clinic_app;
+GRANT SELECT ("id", "clinic_id", "name", "reason", "counts", "deleted_by", "deleted_at", "restored_at", "restored_by")
+  ON "deleted_organisations" TO clinic_app;
 
 -- Every table that holds an organisation's rows, parents first. Deleting runs it backwards.
 CREATE OR REPLACE FUNCTION org_tables() RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
@@ -31,7 +32,7 @@ CREATE OR REPLACE FUNCTION org_tables() RETURNS text[] LANGUAGE sql IMMUTABLE AS
 $$;
 
 CREATE OR REPLACE FUNCTION admin_delete_organisation(p_clinic uuid, p_actor uuid, p_reason text)
-RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
   tbls text[] := org_tables();
   t text; k text; rows jsonb; n bigint;
@@ -40,38 +41,36 @@ DECLARE
   out_id uuid := gen_random_uuid();
 BEGIN
   PERFORM set_config('app.bypass_rls', 'on', true);
-  SELECT id, name, suspended_at INTO c FROM clinics WHERE id = p_clinic FOR UPDATE;
+  SELECT id, name, suspended_at INTO c FROM public.clinics WHERE id = p_clinic FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'organisation_not_found'; END IF;
   IF c.suspended_at IS NULL THEN RAISE EXCEPTION 'organisation_not_paused'; END IF;
 
-  FOREACH t IN ARRAY tbls LOOP
+  -- Children first. Each table's copy is taken from its own DELETE, so the snapshot is exactly
+  -- what was removed, even if something else changes those rows while this runs.
+  FOR i IN REVERSE array_length(tbls, 1) .. 1 LOOP
+    t := tbls[i];
     k := CASE WHEN t = 'clinics' THEN 'id' ELSE 'clinic_id' END;
-    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(x)), ''[]'') FROM %I x WHERE %I = $1', t, k) INTO rows USING p_clinic;
+    EXECUTE format('WITH d AS (DELETE FROM public.%I WHERE %I = $1 RETURNING *) SELECT coalesce(jsonb_agg(to_jsonb(d)), ''[]'') FROM d', t, k)
+      INTO rows USING p_clinic;
     snap := snap || jsonb_build_object(t, rows);
     IF jsonb_array_length(rows) > 0 THEN cnt := cnt || jsonb_build_object(t, jsonb_array_length(rows)); END IF;
   END LOOP;
 
-  FOR i IN REVERSE array_length(tbls, 1) .. 1 LOOP
-    t := tbls[i];
-    k := CASE WHEN t = 'clinics' THEN 'id' ELSE 'clinic_id' END;
-    EXECUTE format('DELETE FROM %I WHERE %I = $1', t, k) USING p_clinic;
-  END LOOP;
-
-  INSERT INTO deleted_organisations (id, clinic_id, name, reason, counts, snapshot, deleted_by)
+  INSERT INTO public.deleted_organisations (id, clinic_id, name, reason, counts, snapshot, deleted_by)
   VALUES (out_id, p_clinic, c.name, p_reason, cnt, snap, p_actor);
   RETURN out_id;
 END $$;
 
 CREATE OR REPLACE FUNCTION admin_restore_organisation(p_id uuid, p_actor uuid)
-RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
   d record; t text; rows jsonb;
 BEGIN
   PERFORM set_config('app.bypass_rls', 'on', true);
-  SELECT * INTO d FROM deleted_organisations WHERE id = p_id FOR UPDATE;
+  SELECT * INTO d FROM public.deleted_organisations WHERE id = p_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'deletion_not_found'; END IF;
   IF d.restored_at IS NOT NULL THEN RAISE EXCEPTION 'already_restored'; END IF;
-  IF EXISTS (SELECT 1 FROM clinics WHERE id = d.clinic_id) THEN RAISE EXCEPTION 'already_restored'; END IF;
+  IF EXISTS (SELECT 1 FROM public.clinics WHERE id = d.clinic_id) THEN RAISE EXCEPTION 'already_restored'; END IF;
   FOREACH t IN ARRAY org_tables() LOOP
     -- Old sign-ins are not brought back. Accounts deleted since then: their staff roles are left
     -- out and their doctor profiles come back unlinked.
@@ -79,14 +78,24 @@ BEGIN
     rows := coalesce(d.snapshot -> t, '[]');
     IF t = 'memberships' THEN
       SELECT coalesce(jsonb_agg(e), '[]') INTO rows FROM jsonb_array_elements(rows) e
-       WHERE EXISTS (SELECT 1 FROM users u WHERE u.id = (e ->> 'user_id')::uuid);
+       WHERE EXISTS (SELECT 1 FROM public.users u WHERE u.id = (e ->> 'user_id')::uuid);
+    ELSIF t = 'clinics' THEN
+      -- A WhatsApp number another organisation took meanwhile stays with that organisation.
+      SELECT coalesce(jsonb_agg(
+               e || CASE WHEN EXISTS (SELECT 1 FROM public.clinics o WHERE o.whatsapp_number = e ->> 'whatsapp_number'
+                                         OR o.whatsapp_phone_number_id = e ->> 'whatsapp_phone_number_id')
+                         THEN '{"whatsapp_number": null, "whatsapp_phone_number_id": null}'::jsonb ELSE '{}'::jsonb END), '[]')
+        INTO rows FROM jsonb_array_elements(rows) e;
     ELSIF t = 'doctors' THEN
-      SELECT coalesce(jsonb_agg(CASE WHEN e ->> 'user_id' IS NULL OR EXISTS (SELECT 1 FROM users u WHERE u.id = (e ->> 'user_id')::uuid)
+      SELECT coalesce(jsonb_agg(CASE WHEN e ->> 'user_id' IS NULL OR EXISTS (SELECT 1 FROM public.users u WHERE u.id = (e ->> 'user_id')::uuid)
                                      THEN e ELSE e || '{"user_id": null}' END), '[]') INTO rows FROM jsonb_array_elements(rows) e;
     END IF;
-    EXECUTE format('INSERT INTO %I SELECT * FROM jsonb_populate_recordset(NULL::%I, $1)', t, t) USING rows;
+    EXECUTE format('INSERT INTO public.%I SELECT * FROM jsonb_populate_recordset(NULL::public.%I, $1)', t, t) USING rows;
   END LOOP;
-  UPDATE deleted_organisations SET restored_at = CURRENT_TIMESTAMP, restored_by = p_actor WHERE id = p_id;
+  -- Codes are never brought back to life: the admin issues the organisation a new sign-in code.
+  UPDATE public.access_codes SET revoked_at = CURRENT_TIMESTAMP, revoked_reason = 'revoked'
+   WHERE clinic_id = d.clinic_id AND revoked_at IS NULL;
+  UPDATE public.deleted_organisations SET restored_at = CURRENT_TIMESTAMP, restored_by = p_actor WHERE id = p_id;
   RETURN d.clinic_id;
 END $$;
 

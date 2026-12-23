@@ -24,6 +24,11 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+-- Hold off sign-ins until COMMIT, so nothing is written between a backup copy and its delete
+-- (reads still work).
+LOCK TABLE users, memberships, sessions, mfa_recovery_codes, patient_links, access_grants, otp_codes,
+  rate_limits, access_codes, access_code_events, security_events, doctors IN SHARE ROW EXCLUSIVE MODE;
+
 CREATE SCHEMA login_backup_20261216;
 REVOKE ALL ON SCHEMA login_backup_20261216 FROM PUBLIC;
 
@@ -39,6 +44,8 @@ CREATE TABLE login_backup_20261216.rate_limits        AS SELECT * FROM rate_limi
 CREATE TABLE login_backup_20261216.access_codes       AS SELECT * FROM access_codes WHERE NOT (type = 'ADMIN' AND user_id IN (SELECT id FROM users WHERE platform_admin = true));
 CREATE TABLE login_backup_20261216.access_code_events AS SELECT * FROM access_code_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
 CREATE TABLE login_backup_20261216.security_events    AS SELECT * FROM security_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+CREATE TABLE login_backup_20261216.admin_session_links AS SELECT id, access_code_id FROM sessions
+  WHERE user_id IN (SELECT id FROM users WHERE platform_admin = true) AND access_code_id IS NOT NULL;
 CREATE TABLE login_backup_20261216.doctor_user_links  AS SELECT id, user_id FROM doctors WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
 
 -- Backups are private: no row-level access for Supabase's anon/authenticated keys.

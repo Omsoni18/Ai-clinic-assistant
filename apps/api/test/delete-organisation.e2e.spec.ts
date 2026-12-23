@@ -36,6 +36,12 @@ describe('platform admin deletes and restores an organisation', () => {
     await http(app, adminTok).post(`/admin/clinics/${a.clinic.id}/delete`).send({ confirmName: 'Alpha Dental', reason: '' }).expect(400);
   });
 
+  it('the app role can list deletions but never read their contents', async () => {
+    const { PrismaService } = await import('../src/db/prisma.service');
+    const db = app.get(PrismaService);
+    await expect(db.system((tx) => tx.$queryRaw`SELECT snapshot FROM deleted_organisations`)).rejects.toThrow(/permission denied/);
+  });
+
   it('clinic staff cannot delete organisations', async () => {
     const ownerTok = (await login(app, b.users.owner.mobile)).token;
     await http(app, ownerTok).post(`/admin/clinics/${a.clinic.id}/delete`).send({ confirmName: 'Alpha Dental', reason: 'Test account' }).expect(403);
@@ -79,6 +85,10 @@ describe('platform admin deletes and restores an organisation', () => {
     }));
     expect(back).toMatchObject({ clinic: { name: 'Alpha Dental' }, patients: 2, prescriptions: 1, members: 5 });
     expect(back.clinic?.suspendedAt).not.toBeNull();
+    // Its old access code does not come back to life.
+    const codes = await asOwner((tx) => tx.accessCode.findMany({ where: { clinicId: a.clinic.id }, select: { revokedAt: true } }));
+    expect(codes.length).toBeGreaterThan(0);
+    expect(codes.every((c) => c.revokedAt)).toBe(true);
     await http(app, adminTok).post(`/admin/deleted-organisations/${deletionId}/restore`).expect(409);
   });
 });
