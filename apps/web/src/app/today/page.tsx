@@ -364,7 +364,7 @@ function Rail({ label, children }: { label: string; children: React.ReactNode })
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
   return (
-    <div ref={ref} role="group" aria-label={label} tabIndex={0} className="-mx-4 flex snap-x scroll-px-4 [mask-image:linear-gradient(90deg,black_88%,transparent)] gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={ref} role="group" aria-label={label} tabIndex={0} className="-mx-4 flex scroll-px-4 pointer-coarse:snap-x sm:scroll-px-6 [mask-image:linear-gradient(90deg,black_88%,transparent)] gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {children}
     </div>
   );
