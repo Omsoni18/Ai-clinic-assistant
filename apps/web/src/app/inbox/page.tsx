@@ -13,7 +13,7 @@ interface Conv {
 
 export default function InboxPage() {
   const t = useT();
-  const [list, setList] = useState<Conv[]>([]);
+  const [list, setList] = useState<Conv[] | null>(null);
   const [open, setOpen] = useState<Conv | null>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -39,8 +39,9 @@ export default function InboxPage() {
       <div className="mt-3 grid h-[calc(100vh-12rem)] gap-4 lg:grid-cols-[22rem_1fr]">
         {/* Phones show either the list or the open chat; larger screens show both. */}
         <div className={`card overflow-y-auto p-0 ${open ? 'max-lg:hidden' : ''}`}>
-          {list.length === 0 && <p className="p-6 text-sm text-slate-500">{t('No chats yet. Try the Simulator.')}</p>}
-          {list.map((c) => (
+          {list === null && !error && <p role="status" className="p-6 text-sm text-slate-500">{t('Loading…')}</p>}
+          {list?.length === 0 && <p className="p-6 text-sm text-slate-500">{t('No chats yet. Try the Simulator.')}</p>}
+          {list?.map((c) => (
             <button key={c.id} onClick={() => loadOpen(c.id)}
               className={`block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${open?.id === c.id ? 'bg-brand-50' : ''}`}>
               <div className="flex items-center justify-between">

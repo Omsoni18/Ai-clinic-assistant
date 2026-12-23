@@ -115,7 +115,7 @@ function Body() {
             <div className="grid grid-cols-2 gap-2">
               {QUICK.map((q) => (
                 <Link key={q.href} href={q.href} className="group flex items-center justify-between gap-2 border-[0.8px] border-ink/50 bg-surface px-3 py-2.5 text-[12px] font-semibold transition hover:border-ink hover:bg-pop">
-                  <span>{t(q.label)}</span><span aria-hidden className="font-mono text-[10px] text-ink/50">{q.no}</span>
+                  <span>{t(q.label)}</span><span aria-hidden className="font-mono text-[10px] text-ink/70">{q.no}</span>
                 </Link>
               ))}
             </div>

@@ -1,10 +1,11 @@
-'use client';
-
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PublicShell } from '@/components/public/PublicShell';
 import { Icon } from '@/components/public/Icons';
 
 /** Platform contact. The address is set with NEXT_PUBLIC_SUPPORT_EMAIL; nothing is shown until it is. */
+export const metadata: Metadata = { title: 'Contact us' };
+
 export default function Contact() {
   const email = process.env.NEXT_PUBLIC_SUPPORT_EMAIL;
   const phone = process.env.NEXT_PUBLIC_SUPPORT_PHONE;

@@ -22,7 +22,7 @@
   --color-mint: #e3f4ee;
   --color-mint-strong: #9fe3cf;
   --color-dusk: #5b7fa6;
-  --color-lavender: #8b74d6;
+  --color-lavender: #7257c9;
   --color-lavender-soft: #efeafc;
 
   --color-brand-50: #fbf3da;
@@ -53,8 +53,9 @@
   --color-slate-100: #e6e3dc;
   --color-slate-200: #d6d2c9;
   --color-slate-300: #bdb8ae;
-  --color-slate-400: #8f8a80;
-  --color-slate-500: #6e6a62;
+  /* 400 and 500 are used for small text: both keep 4.5:1 on every paper tone above. */
+  --color-slate-400: #66635c;
+  --color-slate-500: #5f5b54;
   --color-slate-600: #4b4842;
   --color-slate-700: #374151;
   --color-slate-800: #1f1f1d;
@@ -236,6 +237,19 @@ select option { background: #f3f1ec; color: #0a0a0a; }
 :lang(hi) :is(.kicker, .h2, .label, .btn, [class*="btn-"], [class*="tracking-"]):not(input),
 :lang(gu) :is(.kicker, .h2, .label, .btn, [class*="btn-"], [class*="tracking-"]):not(input) { letter-spacing: 0; }
 :lang(hi) :is(.font-display, .font-heavy), :lang(gu) :is(.font-display, .font-heavy) { letter-spacing: 0; }
+
+/*
+ * Fingers need bigger targets than a mouse. On touch screens every button grows to 44px high, and
+ * small text buttons get room around them (`tap`) without changing how they look.
+ */
+@utility tap {
+  @media (pointer: coarse) {
+    @apply inline-flex min-h-11 min-w-11 items-center justify-center;
+  }
+}
+@media (pointer: coarse) {
+  :is(.btn, [class*="btn-"], .pub-action) { min-height: 2.75rem; }
+}
 
 /* ---------- public website ---------- */
 @utility pub-btn-primary {

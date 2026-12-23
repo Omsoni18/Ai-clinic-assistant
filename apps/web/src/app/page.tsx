@@ -154,7 +154,7 @@ export default function Home() {
             ['calendar', 'Book a time', 'Pick an open slot and confirm with your mobile number.'],
           ].map(([icon, t, d], i) => (
             <li key={t} className="pub-card p-5">
-              <div className="flex items-center gap-3"><span className="text-3xl font-black text-mint-strong">0{i + 1}</span><Icon name={icon} className="h-6 w-6 text-teal" /></div>
+              <div className="flex items-center gap-3"><span className="text-3xl font-black text-teal">0{i + 1}</span><Icon name={icon} className="h-6 w-6 text-teal" /></div>
               <h3 className="mt-3 font-bold">{t}</h3>
               <p className="mt-1 text-sm text-slate-600">{d}</p>
             </li>

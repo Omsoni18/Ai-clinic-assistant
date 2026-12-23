@@ -147,14 +147,14 @@ function Footer() {
         <div>
           <Brand light />
           <p className="mt-4 max-w-sm text-sm text-white/70">Find verified doctors, clinics, hospitals, companies and finance offices, contact them directly and book appointments.</p>
-          <p className="mt-4 max-w-sm text-xs text-white/50">Our assistant helps you find and contact providers. It does not give medical advice, diagnoses or prescriptions. In an emergency call 108 or 112.</p>
+          <p className="mt-4 max-w-sm text-xs text-white/70">Our assistant helps you find and contact providers. It does not give medical advice, diagnoses or prescriptions. In an emergency call 108 or 112.</p>
         </div>
         <FooterCol title="Discover" links={[['Find Doctors', '/doctors'], ['Hospitals', '/hospitals'], ['Clinics', '/clinics'], ['Companies', '/companies'], ['Finance Offices', '/finance'], ['Nearby Services', '/nearby']]} />
         <FooterCol title="For organizations" links={[['List Your Organization', '/list-your-organization'], ['Login', '/login'], ['Register', '/login?register=1&as=business']]} />
         <FooterCol title="Platform" links={[['About', '/about'], ['Contact', '/contact'], ['Search', '/search'], ['Terms', '/terms'], ['Privacy', '/privacy']]} />
       </div>
       <div className="border-t border-white/10">
-        <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-2 px-4 py-5 text-xs text-white/50 sm:px-6">
+        <div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-2 px-4 py-5 text-xs text-white/70 sm:px-6">
           <span>© {new Date().getFullYear()} AI Clinic Assistant</span>
           <span>Listings are shown only after verification by the platform.</span>
         </div>

@@ -157,8 +157,8 @@ export default function CalendarPage() {
                   <ul className="space-y-1.5">
                     {list.map((a) => (
                       <li key={a.id} className={`rounded border-l-4 px-2 py-1.5 text-xs ${STATUS[a.status].cls}`}>
-                        <div className="flex justify-between gap-2"><b>{timeIST(a.startsAt)}</b><span className="text-slate-500">#{a.token}</span></div>
-                        <Link href={`/patients/${a.patient.id}`} className="block truncate font-semibold hover:underline">{a.patient.name}</Link>
+                        <div className="flex justify-between gap-2"><b>{timeIST(a.startsAt)}</b>{view === 'week' && <span className="sr-only">{t(STATUS[a.status].label)}</span>}<span className="text-slate-500">#{a.token}</span></div>
+                        <Link href={`/patients/${a.patient.id}`} className="block truncate font-semibold hover:underline pointer-coarse:py-2">{a.patient.name}</Link>
                         {!doctorId && <div className="truncate text-slate-500">{a.doctor.name}</div>}
                         {view === 'day' && <div className="text-slate-500">{t(STATUS[a.status].label)}</div>}
                       </li>
@@ -169,6 +169,11 @@ export default function CalendarPage() {
             );
           })}
         </div>
+      )}
+      {view === 'week' && (
+        <ul aria-label={t('What the colours mean')} className="mt-4 flex flex-wrap gap-2 text-xs">
+          {Object.values(STATUS).map((s) => <li key={s.label} className={`rounded border-l-4 px-2 py-1 ${s.cls}`}>{t(s.label)}</li>)}
+        </ul>
       )}
       <p className="mt-4 text-xs text-slate-500">{t('To check in, move or cancel an appointment, open it from Today on that date.')} <Link href="/today" className="underline">{t('Open Today')}</Link></p>
     </Shell>

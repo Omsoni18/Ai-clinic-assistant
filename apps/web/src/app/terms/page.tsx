@@ -1,9 +1,10 @@
-'use client';
-
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PublicShell } from '@/components/public/PublicShell';
 
 /** How the platform works, in plain words. The operator should have it reviewed before launch. */
+export const metadata: Metadata = { title: 'Terms' };
+
 export default function Terms() {
   return (
     <PublicShell>

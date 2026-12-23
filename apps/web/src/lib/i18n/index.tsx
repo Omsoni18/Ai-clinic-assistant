@@ -116,7 +116,7 @@ export function LangSwitch({ className = '', tone = 'light' }: { className?: str
     <div className={`flex gap-0.5 rounded-full p-0.5 text-xs font-semibold ${box} ${className}`} role="group" aria-label="Language">
       {LANGS.map((l) => (
         <button key={l.code} title={l.name} aria-pressed={lang === l.code} onClick={() => setLang(l.code)}
-          className={`rounded-full px-2.5 py-1 transition ${lang === l.code
+          className={`tap rounded-full px-2.5 py-1 transition ${lang === l.code
             ? 'bg-ink text-void'
             : 'text-muted hover:text-ink'}`}>
           {l.label}
