@@ -245,13 +245,13 @@ function Login() {
     <div className="relative min-h-screen">
       <DotField className="fixed inset-0 h-full w-full opacity-60" />
       <div className="relative mx-auto flex min-h-screen w-full max-w-md flex-col px-5 pt-6 pb-10">
-        <div className="flex items-center justify-between gap-4">
+        <header className="flex items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-3" aria-label={t('AI Clinic Assistant home')}>
             <Logo />
             <span className="font-heavy text-lg leading-none">AI Clinic Assistant</span>
           </Link>
           <LangSwitch tone="sky" />
-        </div>
+        </header>
         <div className="rule-plus mt-5" />
 
         <main className="mt-10 flex-1">
@@ -266,10 +266,10 @@ function Login() {
             )}
 
             {step === 'portal' && (
-              <div className="space-y-2" role="list" aria-label={t('Portals')}>
+              <div className="space-y-2" role="group" aria-label={t('Portals')}>
                 {session && <p className="flex items-center gap-1.5 text-[12px] text-emerald-800"><LockIcon className="h-3 w-3" />{t('Signed in as {mobile}. Choose the portal to open.', { mobile: `+91 ••••••${session.user.mobile.slice(-4)}` })}</p>}
                 {PORTALS.map((p) => (
-                  <button key={p.key} role="listitem" onClick={() => choosePortal(p.key)} disabled={busy} data-portal={p.key}
+                  <button key={p.key} onClick={() => choosePortal(p.key)} disabled={busy} data-portal={p.key}
                     className="group flex w-full items-start gap-3 border-[0.8px] border-ink/60 bg-surface p-3 text-left transition hover:-translate-y-0.5 hover:border-ink hover:shadow-[4px_4px_0_0_#0a0a0a] disabled:opacity-50">
                     <span className="mt-0.5 font-mono text-[11px] text-muted">{p.no}</span>
                     <span className="min-w-0 flex-1">

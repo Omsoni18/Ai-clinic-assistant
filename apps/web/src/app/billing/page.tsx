@@ -57,7 +57,7 @@ export default function BillingPage() {
           {filter !== 'OPEN' && (
             <>
               <button className="btn-secondary" onClick={() => setDate(addDays(date, -1))} aria-label={t('Previous day')}>‹</button>
-              <input type="date" className="input w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
+              <input type="date" aria-label={t('Date')} className="input w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
               <button className="btn-secondary" onClick={() => setDate(addDays(date, 1))} aria-label={t('Next day')}>›</button>
             </>
           )}

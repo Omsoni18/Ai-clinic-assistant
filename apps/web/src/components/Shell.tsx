@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, dateLabel, type Role } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { LangSwitch, tk, useT } from '@/lib/i18n';
+import { usePageTitle } from '@/lib/page-title';
 import { Logo } from './InkHelix';
 import { DotField } from './Paper';
 import { LockIcon } from './StepUp';
@@ -46,6 +47,10 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
     return () => clearInterval(t);
   }, [role]);
 
+  // Each page names itself in the browser tab, so several open tabs can be told apart.
+  const section = NAV.filter((n) => path.startsWith(n.href)).sort((a, b) => b.href.length - a.href.length)[0];
+  usePageTitle(section ? t(section.label) : null, clinic?.name);
+
   if (!session?.clinicId) return null;
   if (clinic?.suspended) {
     return (
@@ -81,9 +86,11 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
       </header>
       <div className="relative z-10 mx-auto mt-5 max-w-7xl px-4 sm:px-6 print:hidden"><div className="rule-plus" /></div>
       <NavLinks items={items} activeHref={activeHref} alerts={alerts} />
-      <div className="relative z-10 mt-4"><PlanBanner /></div>
-      {hero && <div className="relative z-10 mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">{hero}</div>}
-      <main className={`relative z-10 mx-auto max-w-7xl px-4 pb-16 sm:px-6 print:p-0 ${hero ? 'pt-10' : 'pt-6'}`}>{children}</main>
+      <main className="relative z-10">
+        <div className="mt-4"><PlanBanner /></div>
+        {hero && <div className="mx-auto max-w-7xl px-4 pt-4 sm:px-6 sm:pt-10">{hero}</div>}
+        <div className={`mx-auto max-w-7xl px-4 pb-16 sm:px-6 print:p-0 ${hero ? 'pt-6 sm:pt-10' : 'pt-6'}`}>{children}</div>
+      </main>
     </div>
   );
 }
@@ -103,13 +110,13 @@ function NavLinks({ items, activeHref, alerts }: { items: typeof NAV; activeHref
     if (el && bar.current) bar.current.scrollLeft = Math.max(0, el.offsetLeft - 16);
   }, [activeHref]);
   return (
-    <nav className="relative z-10 mt-5 bg-ink text-void print:hidden">
+    <nav aria-label={t('Menu')} className="relative z-10 mt-5 bg-ink text-void print:hidden">
       <div ref={bar} className="mx-auto flex max-w-7xl overflow-x-auto px-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden">
         {items.map((n, i) => {
           const active = n.href === activeHref;
           return (
             <Link key={n.href} href={n.href} aria-current={active ? 'page' : undefined}
-              className={`group relative flex shrink-0 items-center gap-2 whitespace-nowrap px-4 py-3.5 text-[11px] font-bold uppercase tracking-[0.14em] transition-colors md:flex-1 md:justify-center ${active ? 'text-pop' : 'text-void/80 hover:text-void'}`}>
+              className={`group relative flex shrink-0 items-center gap-2 whitespace-nowrap px-4 py-3.5 text-[11px] font-bold uppercase tracking-[0.14em] transition-colors md:flex-1 md:justify-center xl:gap-1.5 xl:px-1.5 xl:tracking-[0.08em] ${active ? 'text-pop' : 'text-void/80 hover:text-void'}`}>
               {i > 0 && <span aria-hidden className="absolute top-1/2 left-0 h-3.5 w-px -translate-y-1/2 bg-void/25" />}
               <span aria-hidden className={`h-1.5 w-1.5 transition ${active ? 'bg-pop' : 'bg-void/0 group-hover:bg-void/60'}`} />
               {t(n.label)}
@@ -148,6 +155,7 @@ function PlanBanner() {
 export function PlainShell({ title, children }: { title: string; children: React.ReactNode }) {
   const { session, signOut } = useSession();
   const t = useT();
+  usePageTitle(title);
   if (!session) return null;
   return (
     <div className="relative min-h-screen overflow-x-clip">

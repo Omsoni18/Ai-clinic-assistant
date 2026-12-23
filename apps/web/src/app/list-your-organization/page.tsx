@@ -1,5 +1,4 @@
-'use client';
-
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PublicShell } from '@/components/public/PublicShell';
 import { Icon } from '@/components/public/Icons';
@@ -11,6 +10,8 @@ const KINDS = [
   ['briefcase', 'Companies', 'Software, technology and professional services.'],
   ['wallet', 'Finance offices', 'Chartered accountants, tax consultants, accounting and advisory firms.'],
 ];
+
+export const metadata: Metadata = { title: 'List your organization' };
 
 export default function ListYourOrganization() {
   return (

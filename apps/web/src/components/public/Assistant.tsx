@@ -44,9 +44,9 @@ export function Assistant() {
 
   return (
     <>
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls="assistant"
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-lavender px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:brightness-110 print:hidden">
-        <Icon name={open ? 'close' : 'spark'} className="h-5 w-5" /> {open ? 'Close' : 'Ask the assistant'}
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls="assistant" aria-label={open ? 'Close the assistant' : 'Ask the assistant'}
+        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-lavender p-3.5 text-sm font-semibold text-white shadow-lg sm:px-4 sm:py-3 transition hover:brightness-110 print:hidden">
+        <Icon name={open ? 'close' : 'spark'} className="h-5 w-5" /> <span className="hidden sm:inline">{open ? 'Close' : 'Ask the assistant'}</span>
       </button>
       {open && (
         <section id="assistant" aria-label="Search assistant" className="fixed bottom-20 right-3 z-40 flex h-[min(560px,75vh)] w-[min(400px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-lavender/30 bg-white shadow-2xl">

@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { LangSwitch, tk, useT } from '@/lib/i18n';
 import type { PortalProfile } from '@/lib/portal';
+import { usePageTitle } from '@/lib/page-title';
 import { Logo } from '@/components/InkHelix';
 import { DotField } from '@/components/Paper';
 import { FloatingWhatsApp, WhatsAppTargetProvider } from '@/components/FloatingWhatsApp';
@@ -55,6 +56,10 @@ export function PortalShell({ children, hero }: { children: React.ReactNode; her
   const reload = useCallback(() => api<PortalProfile>('/portal/profile').then(setProfile).catch(() => undefined), []);
   useEffect(() => { if (session?.workspace === 'PATIENT') reload(); }, [session?.workspace, reload]);
 
+  const section = (profile?.audience === 'client' ? CLIENT_NAV : PATIENT_NAV)
+    .filter((n) => !n.href.includes('?') && (n.exact ? path === n.href : path.startsWith(n.href)))[0];
+  usePageTitle(section ? t(section.label) : null);
+
   if (!session || session.workspace !== 'PATIENT') return null;
   const nav = profile?.audience === 'client' ? CLIENT_NAV : PATIENT_NAV;
   const search = typeof window !== 'undefined' ? window.location.search : '';
@@ -91,8 +96,10 @@ export function PortalShell({ children, hero }: { children: React.ReactNode; her
           </header>
           <div className="relative z-10 mx-auto mt-5 max-w-7xl px-4 sm:px-6 print:hidden"><div className="rule-plus" /></div>
           <PortalNav items={nav} active={active} />
-          {hero && <div className="relative z-10 mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">{hero}</div>}
-          <main className={`relative z-10 mx-auto max-w-7xl px-4 pb-24 sm:px-6 ${hero ? 'pt-8' : 'pt-6'}`}>{children}</main>
+          <main className="relative z-10">
+            {hero && <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">{hero}</div>}
+            <div className={`mx-auto max-w-7xl px-4 pb-24 sm:px-6 ${hero ? 'pt-8' : 'pt-6'}`}>{children}</div>
+          </main>
           <FloatingWhatsApp
             label={(p) => (p ? t('WhatsApp {name}', { name: p.name }) : t('WhatsApp support'))}
             providerText={(name) => t('Hello {name}, I have a question about my appointment.', { name })}
@@ -124,7 +131,7 @@ function PortalNav({ items, active }: { items: Item[]; active: (n: Item) => bool
           const on = n.href === current;
           return (
             <Link key={n.href} href={n.href} aria-current={on ? 'page' : undefined}
-              className={`group relative flex shrink-0 items-center gap-2 whitespace-nowrap px-4 py-3.5 text-[11px] font-bold uppercase tracking-[0.14em] transition-colors ${on ? 'text-pop' : 'text-void/80 hover:text-void'}`}>
+              className={`group relative flex shrink-0 items-center gap-2 whitespace-nowrap px-4 py-3.5 text-[11px] font-bold uppercase tracking-[0.14em] transition-colors xl:flex-1 xl:justify-center xl:gap-1.5 xl:px-1.5 xl:tracking-[0.06em] ${on ? 'text-pop' : 'text-void/80 hover:text-void'}`}>
               {i > 0 && <span aria-hidden className="absolute top-1/2 left-0 h-3.5 w-px -translate-y-1/2 bg-void/25" />}
               <span aria-hidden className={`h-1.5 w-1.5 transition ${on ? 'bg-pop' : 'bg-void/0 group-hover:bg-void/60'}`} />
               {t(n.label)}

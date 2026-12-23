@@ -96,13 +96,14 @@ function Browser({ category, nearby }: { category?: Category; nearby: boolean })
         <span className="pub-chip"><Icon name="shield" className="h-3.5 w-3.5" /> Verified listings only</span>
         <div className="ml-auto inline-flex rounded-full border border-ink/10 bg-white p-1" role="tablist" aria-label="View">
           {(['list', 'map'] as const).map((v) => (
-            <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${view === v ? 'bg-teal text-white' : 'text-slate-600'}`}>
+            <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold pointer-coarse:min-h-11 ${view === v ? 'bg-teal text-white' : 'text-slate-600'}`}>
               <Icon name={v} className="h-3.5 w-3.5" /> {v === 'list' ? 'List' : 'Map'}
             </button>
           ))}
         </div>
       </div>
 
+      <h2 className="sr-only">Results</h2>
       <div className="mt-6">
         {nearby && !here && !params.get('city') && !params.get('pincode') ? (
           <Empty title="Where are you?">

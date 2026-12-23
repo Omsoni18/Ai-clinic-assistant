@@ -8,6 +8,7 @@ import { ErrorNote, Shell } from '@/components/Shell';
 import { VisitCard } from '@/components/VisitCard';
 import { PatientFiles } from '@/components/PatientFiles';
 import { tk, useT } from '@/lib/i18n';
+import { usePageTitle } from '@/lib/page-title';
 
 interface Med {
   name: string; strength: string | null; form: string | null; dose: string | null; frequency: string | null;
@@ -28,6 +29,7 @@ export default function ConsultPage() {
   const { session } = useSession();
   const router = useRouter();
   const t = useT();
+  usePageTitle(t('Consultation'), session?.clinics.find((c) => c.id === session.clinicId)?.name);
   const [visit, setVisit] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const isDoctor = session?.doctorId && visit?.doctorId === session.doctorId;
@@ -42,7 +44,15 @@ export default function ConsultPage() {
   }, [appointmentId, clinical]);
   useEffect(() => { load(); }, [load]);
 
-  if (!visit) return <Shell><ErrorNote error={error} /><p className="text-sm text-slate-500">{t('Opening visit…')}</p></Shell>;
+  if (!visit) return (
+    <Shell>
+      <h1 className="h1 mb-4">{t('Consultation')}</h1>
+      <ErrorNote error={error} />
+      {error
+        ? <button className="btn-secondary mt-4" onClick={() => router.push('/today')}>{t('Back to queue')}</button>
+        : <p role="status" className="text-sm text-slate-500">{t('Opening visit…')}</p>}
+    </Shell>
+  );
   const p = visit.patient;
   return (
     <Shell>
@@ -88,8 +98,8 @@ function Vitals({ visitId, initial, onError }: { visitId: string; initial: Recor
       <h2 className="h2 mb-2">{t('Vitals')}</h2>
       <div className="grid grid-cols-4 gap-2">
         {fields.map(([k, label]) => (
-          <div key={k}><label className="label">{t(label)}</label>
-            <input className="input px-2" inputMode="decimal" value={v[k]} onChange={(e) => { setV({ ...v, [k]: e.target.value }); setSaved(false); }} /></div>
+          <div key={k}><label className="label" htmlFor={`vital-${k}`}>{t(label)}</label>
+            <input id={`vital-${k}`} className="input px-2" inputMode="decimal" value={v[k]} onChange={(e) => { setV({ ...v, [k]: e.target.value }); setSaved(false); }} /></div>
         ))}
       </div>
       <button className="btn-secondary btn-sm mt-3" onClick={async () => {
@@ -149,7 +159,8 @@ function Prescription({ visitId, initial, onError }: { visitId: string; initial:
   const persist = (next: Rx): Promise<Rx> =>
     api(`/prescriptions/${next.id}`, { method: 'PATCH', json: {
       complaints: next.complaints, findings: next.findings, diagnosis: next.diagnosis, advice: next.advice,
-      tests: next.tests, followUpDate: next.followUpDate?.slice(0, 10) ?? null,
+      // Tidied only when saving: trimming while typing would eat spaces and new lines.
+      tests: next.tests.map((line) => line.trim()).filter(Boolean), followUpDate: next.followUpDate?.slice(0, 10) ?? null,
       medicines: next.medicines.filter((m) => m.name.trim()).map(({ generic: _g, ...m }) => m),
     } });
   const save = (next: Rx) => run('Saving…', async () => { setRx(await persist(next)); });
@@ -179,7 +190,7 @@ function Prescription({ visitId, initial, onError }: { visitId: string; initial:
           </button>
           <p className="self-center text-xs text-slate-500">{t('Speak in English, Hindi or Gujarati. Or type below.')}</p>
         </div>
-        <textarea className="input mt-2" rows={3} placeholder="e.g. Teen din se right side niche dard. Deep caries 46. Tab Zerodol-P 1-0-1 after food 5 days, Hexidine mouthwash twice daily 7 days. IOPA 46. Review after a week."
+        <textarea aria-label={t('Dictate')} className="input mt-2" rows={3} placeholder="e.g. Teen din se right side niche dard. Deep caries 46. Tab Zerodol-P 1-0-1 after food 5 days, Hexidine mouthwash twice daily 7 days. IOPA 46. Review after a week."
           value={transcript} onChange={(e) => setTranscript(e.target.value)} />
         <div className="mt-2 flex gap-2">
           <button className="btn-primary" disabled={!!busy || transcript.trim().length < 5} onClick={draft}>
@@ -203,23 +214,23 @@ function Prescription({ visitId, initial, onError }: { visitId: string; initial:
           )}
           <div className="grid gap-2 sm:grid-cols-3">
             {(['complaints', 'findings', 'diagnosis'] as const).map((k) => (
-              <div key={k}><label className="label">{t(FIELD_LABEL[k])}</label>
-                <textarea className="input" rows={2} value={rx[k] ?? ''} onChange={(e) => set({ [k]: e.target.value || null })} /></div>
+              <div key={k}><label className="label" htmlFor={`rx-${k}`}>{t(FIELD_LABEL[k])}</label>
+                <textarea id={`rx-${k}`} className="input" rows={2} value={rx[k] ?? ''} onChange={(e) => set({ [k]: e.target.value || null })} /></div>
             ))}
           </div>
           <div>
-            <label className="label">{t('Medicines')}</label>
+            <h3 className="label">{t('Medicines')}</h3>
             <div className="space-y-2">
               {rx.medicines.map((m, i) => <MedRow key={i} m={m} onChange={(patch) => setMed(i, patch)} onRemove={() => set({ medicines: rx.medicines.filter((_, j) => j !== i) })} />)}
             </div>
             <button className="mt-2 text-sm font-medium text-brand-700" onClick={() => set({ medicines: [...rx.medicines, { ...EMPTY_MED }] })}>{t('+ Add medicine')}</button>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
-            <div><label className="label">{t('Advice')}</label><textarea className="input" rows={2} value={rx.advice ?? ''} onChange={(e) => set({ advice: e.target.value || null })} /></div>
-            <div><label className="label">{t('Tests (one per line)')}</label><textarea className="input" rows={2} value={rx.tests.join('\n')} onChange={(e) => set({ tests: e.target.value.split('\n').map((line) => line.trim()).filter(Boolean) })} /></div>
+            <div><label className="label" htmlFor="rx-advice">{t('Advice')}</label><textarea id="rx-advice" className="input" rows={2} value={rx.advice ?? ''} onChange={(e) => set({ advice: e.target.value || null })} /></div>
+            <div><label className="label" htmlFor="rx-tests">{t('Tests (one per line)')}</label><textarea id="rx-tests" className="input" rows={2} value={rx.tests.join('\n')} onChange={(e) => set({ tests: e.target.value.split('\n') })} /></div>
           </div>
-          <div className="max-w-xs"><label className="label">{t('Follow-up date')}</label>
-            <input type="date" className="input" value={rx.followUpDate?.slice(0, 10) ?? ''} onChange={(e) => set({ followUpDate: e.target.value || null })} /></div>
+          <div className="max-w-xs"><label className="label" htmlFor="rx-followup">{t('Follow-up date')}</label>
+            <input id="rx-followup" type="date" className="input" value={rx.followUpDate?.slice(0, 10) ?? ''} onChange={(e) => set({ followUpDate: e.target.value || null })} /></div>
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
             <button className="btn-secondary" disabled={!!busy} onClick={() => save(rx)}>{t('Save changes')}</button>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />{t('I have reviewed this prescription')}</label>
@@ -252,22 +263,22 @@ function MedRow({ m, onChange, onRemove }: { m: Med; onChange: (p: Partial<Med>)
   return (
     <div className="grid grid-cols-12 gap-1.5 rounded-lg bg-slate-50 p-2">
       <div className="col-span-12 sm:col-span-4">
-        <input className="input" list={listId} placeholder={t('Medicine')} value={m.name} onChange={(e) => {
+        <input className="input" list={listId} aria-label={t('Medicine')} placeholder={t('Medicine')} value={m.name} onChange={(e) => {
           const hit = options.find((o) => o.brand === e.target.value);
           onChange(hit ? { name: hit.brand, strength: hit.strength, form: hit.form } : { name: e.target.value });
         }} />
         <datalist id={listId}>{options.map((o) => <option key={o.id} value={o.brand}>{o.generic} {o.strength ?? ''}</option>)}</datalist>
         {m.generic && <p className="mt-0.5 text-xs italic text-slate-500">{m.generic}</p>}
       </div>
-      <input className="input col-span-4 sm:col-span-2" placeholder={t('Strength')} value={m.strength ?? ''} onChange={(e) => onChange({ strength: e.target.value || null })} />
-      <input className="input col-span-4 sm:col-span-2" placeholder={t('Dose')} value={m.dose ?? ''} onChange={(e) => onChange({ dose: e.target.value || null })} />
-      <input className="input col-span-4 sm:col-span-2" placeholder="1-0-1" value={m.frequency ?? ''} onChange={(e) => onChange({ frequency: e.target.value || null })} />
-      <input className="input col-span-4 sm:col-span-2" placeholder={t('5 days')} value={m.duration ?? ''} onChange={(e) => onChange({ duration: e.target.value || null })} />
-      <select className="input col-span-4 sm:col-span-3" value={m.timing ?? 'any'} onChange={(e) => onChange({ timing: e.target.value })}>
+      <input className="input col-span-4 sm:col-span-2" aria-label={t('Strength')} placeholder={t('Strength')} value={m.strength ?? ''} onChange={(e) => onChange({ strength: e.target.value || null })} />
+      <input className="input col-span-4 sm:col-span-2" aria-label={t('Dose')} placeholder={t('Dose')} value={m.dose ?? ''} onChange={(e) => onChange({ dose: e.target.value || null })} />
+      <input className="input col-span-4 sm:col-span-2" aria-label={t('How often')} placeholder="1-0-1" value={m.frequency ?? ''} onChange={(e) => onChange({ frequency: e.target.value || null })} />
+      <input className="input col-span-4 sm:col-span-2" aria-label={t('For how long')} placeholder={t('5 days')} value={m.duration ?? ''} onChange={(e) => onChange({ duration: e.target.value || null })} />
+      <select aria-label={t('When to take it')} className="input col-span-4 sm:col-span-3" value={m.timing ?? 'any'} onChange={(e) => onChange({ timing: e.target.value })}>
         {TIMINGS.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
       </select>
-      <input className="input col-span-4 sm:col-span-8" placeholder={t('Instructions')} value={m.instructions ?? ''} onChange={(e) => onChange({ instructions: e.target.value || null })} />
-      <button className="btn-danger btn-sm col-span-12 sm:col-span-1" onClick={onRemove}>✕</button>
+      <input className="input col-span-4 sm:col-span-8" aria-label={t('Instructions')} placeholder={t('Instructions')} value={m.instructions ?? ''} onChange={(e) => onChange({ instructions: e.target.value || null })} />
+      <button className="btn-danger btn-sm col-span-12 sm:col-span-1" aria-label={`${t('Remove')}: ${m.name || t('Medicine')}`} onClick={onRemove}>✕</button>
     </div>
   );
 }

@@ -1,9 +1,10 @@
-'use client';
-
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PublicShell } from '@/components/public/PublicShell';
 
 /** What the platform does with personal data, as the app actually works. */
+export const metadata: Metadata = { title: 'Privacy' };
+
 export default function Privacy() {
   return (
     <PublicShell>

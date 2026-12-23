@@ -88,7 +88,7 @@ function NewBill() {
               </div>
             ) : (
               <>
-                <input className="input" placeholder={t('Search name or mobile')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+                <input className="input" aria-label={t('Search name or mobile')} placeholder={t('Search name or mobile')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
                 {results.length > 0 && (
                   <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">
                     {results.map((p) => (
@@ -108,15 +108,15 @@ function NewBill() {
             <h2 className="h2 mb-2">{t('Items')}</h2>
             <div className="space-y-2">
               {lines.map((l, i) => (
-                <div key={i} className="grid grid-cols-[1fr_4rem_6rem] gap-2 sm:grid-cols-[1fr_4rem_7rem_6rem_2rem]">
-                  <input className="input col-span-3 sm:col-span-1" placeholder={t('Treatment or item')} value={l.description} onChange={(e) => set(i, { description: e.target.value })} aria-label={t('Description')} />
+                <div key={i} className="grid grid-cols-[3.5rem_1fr_7rem_2.75rem] gap-2 sm:grid-cols-[1fr_4rem_7rem_6rem_2rem]">
+                  <input className="input col-span-4 sm:col-span-1" placeholder={t('Treatment or item')} value={l.description} onChange={(e) => set(i, { description: e.target.value })} aria-label={t('Description')} />
                   <input className="input" inputMode="numeric" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} aria-label={t('Quantity')} />
                   <input className="input" inputMode="decimal" placeholder={t('₹ each')} value={l.rupees} onChange={(e) => set(i, { rupees: e.target.value })} aria-label={t('Price in rupees')} />
                   <select className="input" value={l.gstRate} disabled={!gstin} onChange={(e) => set(i, { gstRate: Number(e.target.value) })} aria-label={t('GST')}
                     title={gstin ? t('GST rate') : t('Add the clinic GSTIN in Settings to charge GST')}>
                     {GST_RATES.map((r) => <option key={r} value={r}>{r === 0 ? t('No GST') : `GST ${r}%`}</option>)}
                   </select>
-                  <button className="text-slate-400 hover:text-red-600 disabled:opacity-30" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label={t('Remove line')}>✕</button>
+                  <button className="min-h-10 text-slate-500 hover:text-red-600 disabled:opacity-30" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label={t('Remove line')}>✕</button>
                 </div>
               ))}
             </div>

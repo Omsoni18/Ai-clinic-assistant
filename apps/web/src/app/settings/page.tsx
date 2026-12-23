@@ -69,13 +69,13 @@ function ClinicProfile({ wrap, onSpecialty }: { wrap: Wrap; onSpecialty: (s: str
         <div className="col-span-2"><label className="label" htmlFor="clinic-type">{t('Type of business')}</label>
           <BusinessTypeSelect id="clinic-type" value={c.specialty ?? 'general'} onChange={(specialty) => { setC({ ...c, specialty }); setSaved(false); }} /></div>
         {fields.map(([k, label, hint]) => (
-          <div key={k} className={k === 'address' ? 'col-span-2' : ''}><label className="label">{t(label)}</label>
-            <input className="input" value={c[k] ?? ''} onChange={(e) => { setC({ ...c, [k]: e.target.value }); setSaved(false); }} />
+          <div key={k} className={k === 'address' ? 'col-span-2' : ''}><label className="label" htmlFor={`clinic-${k}`}>{t(label)}</label>
+            <input id={`clinic-${k}`} className="input" value={c[k] ?? ''} onChange={(e) => { setC({ ...c, [k]: e.target.value }); setSaved(false); }} />
             {hint && <p className="mt-0.5 text-[11px] text-slate-400">{t(hint)}</p>}</div>
         ))}
       </div>
-      <div><label className="label">{t('Answers for the AI receptionist (parking, payments, common questions)')}</label>
-        <textarea className="input" rows={4} value={c.faq ?? ''} onChange={(e) => { setC({ ...c, faq: e.target.value }); setSaved(false); }} /></div>
+      <div><label className="label" htmlFor="clinic-faq">{t('Answers for the AI receptionist (parking, payments, common questions)')}</label>
+        <textarea id="clinic-faq" className="input" rows={4} value={c.faq ?? ''} onChange={(e) => { setC({ ...c, faq: e.target.value }); setSaved(false); }} /></div>
       <button className="btn-primary" onClick={wrap(async () => {
         const body = Object.fromEntries(fields.map(([k]) => [k, c[k]]).concat([['faq', c.faq], ['specialty', c.specialty]]).filter(([, v]) => v));
         const r = await api<{ accessCode?: { code: string } }>('/clinic', { method: 'PATCH', json: body });
@@ -113,22 +113,22 @@ function Staff({ wrap }: { wrap: Wrap }) {
                       value={emailFor?.email ?? ''} onChange={(e) => setEmailFor({ id: m.id, email: e.target.value })} />
                     <button className="btn-secondary btn-sm" onClick={wrap(async () => { await api(`/clinic/staff/${m.id}/email`, { method: 'PUT', json: { email: (emailFor?.email ?? '').trim() } }); setEmailFor(null); load(); })}>{t('Save')}</button>
                   </span>
-                ) : <button className="block text-xs text-teal hover:underline" onClick={() => setEmailFor({ id: m.id, email: '' })}>{t('Add sign-in email')}</button>}
+                ) : <button className="block text-xs text-teal hover:underline pointer-coarse:py-3" onClick={() => setEmailFor({ id: m.id, email: '' })}>{t('Add sign-in email')}</button>}
             </span>
             <span className="flex items-center gap-2">
               <span className="badge bg-slate-100 text-slate-600">{t(ROLE_LABEL[m.role])}</span>
               {!m.active && <span className="badge bg-red-50 text-red-600">{t('removed')}</span>}
-              {m.role !== 'OWNER' && m.active && <button className="whitespace-nowrap text-xs text-slate-500 hover:text-slate-800" title={t('Ends their sessions on every device')} onClick={wrap(async () => { const r = await api(`/clinic/staff/${m.id}/sign-out`, { method: 'POST' }); setNote(t('{name} signed out of {n} device(s).', { name: m.user?.name ?? t('Staff member'), n: r.signedOut })); })}>{t('Sign out')}</button>}
-              {m.role !== 'OWNER' && <button className="text-xs text-slate-500 hover:text-red-600" onClick={wrap(async () => { await api(`/clinic/staff/${m.id}`, { method: 'PATCH', json: { active: !m.active } }); load(); })}>{m.active ? t('Remove') : t('Restore')}</button>}
+              {m.role !== 'OWNER' && m.active && <button className="tap whitespace-nowrap text-xs text-slate-500 hover:text-slate-800" title={t('Ends their sessions on every device')} onClick={wrap(async () => { const r = await api(`/clinic/staff/${m.id}/sign-out`, { method: 'POST' }); setNote(t('{name} signed out of {n} device(s).', { name: m.user?.name ?? t('Staff member'), n: r.signedOut })); })}>{t('Sign out')}</button>}
+              {m.role !== 'OWNER' && <button className="tap text-xs text-slate-500 hover:text-red-600" onClick={wrap(async () => { await api(`/clinic/staff/${m.id}`, { method: 'PATCH', json: { active: !m.active } }); load(); })}>{m.active ? t('Remove') : t('Restore')}</button>}
             </span>
           </li>
         ))}
       </ul>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <input className="input" placeholder={t('Name')} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <input className="input" placeholder={t('Mobile')} value={f.mobile} onChange={(e) => setF({ ...f, mobile: e.target.value })} />
-        <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map((r) => <option key={r} value={r}>{t(ROLE_LABEL[r])}</option>)}</select>
-        <input type="email" className="input" placeholder={t('Email address')} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+        <input className="input" aria-label={t('Name')} placeholder={t('Name')} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <input className="input" inputMode="tel" aria-label={t('Mobile')} placeholder={t('Mobile')} value={f.mobile} onChange={(e) => setF({ ...f, mobile: e.target.value })} />
+        <select className="input" aria-label={t('Role')} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map((r) => <option key={r} value={r}>{t(ROLE_LABEL[r])}</option>)}</select>
+        <input type="email" className="input" aria-label={t('Email address')} placeholder={t('Email address')} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
       </div>
       <button className="btn-secondary" onClick={wrap(async () => { await api('/clinic/staff', { method: 'POST', json: { ...f, email: f.email.trim() || undefined } }); setF({ name: '', mobile: '', role: 'RECEPTIONIST', email: '' }); load(); })}>{t('Add staff member')}</button>
       {note && <p className="text-xs text-emerald-700">{note}</p>}
@@ -159,7 +159,7 @@ function Doctors({ wrap, specialty }: { wrap: Wrap; specialty: string | null }) 
           <div key={d.id} className="rounded-lg border border-slate-200 p-3 text-sm">
             <div className="flex items-center justify-between">
               <div><b>{d.name}</b> · {[d.specialty, d.qualification, d.registrationNumber && `${t('Reg')} ${d.registrationNumber}`, rupees(d.feePaise), t('{n} min slots', { n: d.slotMinutes })].filter(Boolean).join(' · ')}</div>
-              <button className="text-sm text-brand-700" onClick={() => setEditing(editing === d.id ? null : d.id)}>{editing === d.id ? t('Close') : t('Edit timings')}</button>
+              <button className="tap shrink-0 text-sm text-brand-700" onClick={() => setEditing(editing === d.id ? null : d.id)}>{editing === d.id ? t('Close') : t('Edit timings')}</button>
             </div>
             <div className="mt-1 text-xs text-slate-500">
               {d.schedules.length ? DAYS.map((day, w) => {
@@ -177,7 +177,7 @@ function Doctors({ wrap, specialty }: { wrap: Wrap; specialty: string | null }) 
           {([['name', tk('Name')], ['qualification', tk('Qualification')], ['specialty', clinical ? tk('Specialty') : tk('Role or title')], ['registrationNumber', tk('Registration no.')], ['registrationCouncil', tk('Council')], ['fee', tk('Fee ₹')], ['slotMinutes', tk('Slot minutes')], ['mobile', tk('Doctor’s mobile (to sign in)')]] as const)
             // Medical registration is only for clinics.
             .filter(([k]) => clinical || (k !== 'registrationNumber' && k !== 'registrationCouncil')).map(([k, l]) => (
-            <div key={k}><label className="label">{t(l)}</label><input className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></div>
+            <div key={k}><label className="label" htmlFor={`doctor-${k}`}>{t(l)}</label><input id={`doctor-${k}`} className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></div>
           ))}
         </div>
         <button className="btn-primary mt-3" onClick={wrap(async () => {
@@ -206,9 +206,9 @@ function TimingsEditor({ doctor, onSaved, wrap }: { doctor: any; onSaved: () => 
           <span className="w-10 text-xs font-medium">{t(day)}</span>
           {blocks.map((b, i) => b.weekday !== w ? null : (
             <span key={i} className="flex items-center gap-1">
-              <input type="time" className="input w-28 px-2 py-1" value={b.startTime} onChange={(e) => setBlocks(blocks.map((x, j) => j === i ? { ...x, startTime: e.target.value } : x))} />–
-              <input type="time" className="input w-28 px-2 py-1" value={b.endTime} onChange={(e) => setBlocks(blocks.map((x, j) => j === i ? { ...x, endTime: e.target.value } : x))} />
-              <button className="text-xs text-slate-400 hover:text-red-600" onClick={() => setBlocks(blocks.filter((_, j) => j !== i))}>✕</button>
+              <input type="time" aria-label={`${t(day)}: ${t('From')}`} className="input w-28 px-2 py-1" value={b.startTime} onChange={(e) => setBlocks(blocks.map((x, j) => j === i ? { ...x, startTime: e.target.value } : x))} />–
+              <input type="time" aria-label={`${t(day)}: ${t('To')}`} className="input w-28 px-2 py-1" value={b.endTime} onChange={(e) => setBlocks(blocks.map((x, j) => j === i ? { ...x, endTime: e.target.value } : x))} />
+              <button aria-label={`${t('Remove')}: ${t(day)} ${b.startTime}–${b.endTime}`} className="tap text-xs text-slate-400 hover:text-red-600" onClick={() => setBlocks(blocks.filter((_, j) => j !== i))}>✕</button>
             </span>
           ))}
           <button className="text-xs text-brand-700" onClick={() => setBlocks([...blocks, { weekday: w, startTime: '10:00', endTime: '13:00' }])}>{t('+ add')}</button>
@@ -235,14 +235,14 @@ function Holidays({ wrap }: { wrap: Wrap }) {
         {rows.map((h) => (
           <li key={h.id} className="flex justify-between py-1">
             <span>{dateLabel(h.date.slice(0, 10))}{h.reason ? ` · ${h.reason}` : ''}{h.doctorId ? ` (${t('one doctor')})` : ''}</span>
-            <button className="text-xs text-slate-400 hover:text-red-600" onClick={wrap(async () => { await api(`/holidays/${h.id}`, { method: 'DELETE' }); load(); })}>{t('Remove')}</button>
+            <button className="tap text-xs text-slate-400 hover:text-red-600" onClick={wrap(async () => { await api(`/holidays/${h.id}`, { method: 'DELETE' }); load(); })}>{t('Remove')}</button>
           </li>
         ))}
         {rows.length === 0 && <li className="text-slate-500">{t('No upcoming holidays.')}</li>}
       </ul>
       <div className="flex gap-2">
-        <input type="date" className="input w-auto" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-        <input className="input" placeholder={t('Reason (optional)')} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
+        <input type="date" aria-label={t('Date')} className="input w-auto" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+        <input className="input" aria-label={t('Reason (optional)')} placeholder={t('Reason (optional)')} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
         <button className="btn-secondary" onClick={wrap(async () => { await api('/holidays', { method: 'POST', json: { date: f.date, ...(f.reason ? { reason: f.reason } : {}) } }); setF({ date: '', reason: '' }); load(); })}>{t('Add')}</button>
       </div>
     </section>
@@ -355,7 +355,7 @@ function Packages({ wrap, specialty }: { wrap: Wrap; specialty: string | null })
             <span className={p.active ? '' : 'text-slate-400 line-through'}>
               {p.name} · {t('{n} sittings', { n: p.sittings })} · {inr(p.pricePaise)}{p.gstRate ? ` + ${p.gstRate}% GST` : ''}
             </span>
-            <button className="text-xs text-slate-500 hover:text-slate-800" onClick={wrap(async () => { await api(`/packages/${p.id}`, { method: 'PATCH', json: { active: !p.active } }); await load(); })}>
+            <button className="tap text-xs text-slate-500 hover:text-slate-800" onClick={wrap(async () => { await api(`/packages/${p.id}`, { method: 'PATCH', json: { active: !p.active } }); await load(); })}>
               {p.active ? t('Stop offering') : t('Offer again')}
             </button>
           </li>

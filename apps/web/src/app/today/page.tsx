@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { addDays, api, dateLabel, openPdf, timeIST, todayIST } from '@/lib/api';
 import { can, useBusiness, useSession } from '@/lib/session';
 import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell';
@@ -16,6 +16,8 @@ interface Appt {
   doctor: { id: string; name: string };
   visit: { id: string; prescription: { id: string; status: string } | null } | null;
 }
+
+const STAGE: Record<string, number> = { IN_CONSULTATION: 0, CHECKED_IN: 1, BOOKED: 2, DONE: 3, NO_SHOW: 4, CANCELLED: 5 };
 
 /** Browser's online/offline state. */
 function useOnline() {
@@ -36,9 +38,11 @@ export default function TodayPage() {
   const [date, setDate] = useState(todayIST());
   const [doctors, setDoctors] = useState<{ id: string; name: string }[]>([]);
   const [doctorId, setDoctorId] = useState('');
-  const [rows, setRows] = useState<Appt[]>([]);
+  const [rows, setRows] = useState<Appt[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  // Cancelling cannot be undone, so the row asks first.
+  const [cancelling, setCancelling] = useState<string | null>(null);
   const role = session?.role;
   const t = useT();
   // Clinics open the consultation screen (vitals, prescription). Other businesses just start and finish.
@@ -84,7 +88,8 @@ export default function TodayPage() {
     catch (e) { setError((e as Error).message); }
   };
 
-  const live = rows.filter((r) => r.status !== 'CANCELLED');
+  const all = rows ?? [];
+  const live = all.filter((r) => r.status !== 'CANCELLED');
   const counts = {
     total: live.length,
     waiting: live.filter((r) => r.status === 'CHECKED_IN').length,
@@ -100,17 +105,22 @@ export default function TodayPage() {
 
   const current = live.find((r) => r.status === 'IN_CONSULTATION');
 
+  // People still to be seen come first (with the doctor, waiting, booked), finished ones after them.
+  // Inside each group the server's token order is kept.
+  const ordered = [...all].sort((a, b) => STAGE[a.status] - STAGE[b.status]);
+  const firstClosed = ordered.findIndex((a) => STAGE[a.status] >= STAGE.DONE);
+
   const hero = (
-    <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)] lg:items-start">
+    <div className="grid gap-6 sm:gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)] lg:items-start">
       <div>
         <div className="kicker">{dateLabel(date)}</div>
-        <h1 className="mt-5 font-display text-[3.4rem] leading-[0.95] sm:text-7xl lg:text-[5.6rem]">
+        <h1 className="mt-3 font-display text-[2.6rem] leading-[0.95] sm:mt-5 sm:text-7xl lg:text-[5.6rem]">
           {isToday && userName ? <Greeting name={firstName(userName)} /> : <span className="animate-blur-in inline-block">{dateLabel(date)}</span>}
         </h1>
-        <p className="mt-6 max-w-md text-[15px] leading-relaxed text-steel sm:text-base">
+        <p className="mt-3 max-w-md text-[15px] sm:mt-6 leading-relaxed text-steel sm:text-base">
           {t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts)}
         </p>
-        <div className="mt-7 flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-7">
           {can(role, 'RECEPTIONIST', 'DOCTOR') && (
             <Link href="/book" className="btn-primary py-2.5 pr-2 pl-5">
               {t('+ Book / walk-in')}
@@ -120,9 +130,9 @@ export default function TodayPage() {
             </Link>
           )}
           <div className="flex items-center rounded-full border border-ink/70 bg-surface/80 p-0.5">
-            <button className="grid h-8 w-8 place-items-center rounded-full text-lg hover:bg-ink hover:text-void" aria-label={t('Previous day')} onClick={() => setDate(addDays(date, -1))}>‹</button>
+            <button className="grid h-8 w-8 place-items-center pointer-coarse:h-11 pointer-coarse:w-11 rounded-full text-lg hover:bg-ink hover:text-void" aria-label={t('Previous day')} onClick={() => setDate(addDays(date, -1))}>‹</button>
             <input type="date" aria-label={t('Date')} className="bg-transparent px-2 py-1 text-xs font-semibold uppercase tracking-[0.08em] text-ink outline-none" value={date} onChange={(e) => setDate(e.target.value)} />
-            <button className="grid h-8 w-8 place-items-center rounded-full text-lg hover:bg-ink hover:text-void" aria-label={t('Next day')} onClick={() => setDate(addDays(date, 1))}>›</button>
+            <button className="grid h-8 w-8 place-items-center pointer-coarse:h-11 pointer-coarse:w-11 rounded-full text-lg hover:bg-ink hover:text-void" aria-label={t('Next day')} onClick={() => setDate(addDays(date, 1))}>›</button>
           </div>
         </div>
       </div>
@@ -132,7 +142,7 @@ export default function TodayPage() {
           : <NowServing a={current} canOpen openLabel={t('Mark done')} onOpen={() => setStatus(current.id, 'DONE')} />
       ) : (
         <Spotlight label={t('Progress')} no={`${String(counts.done).padStart(2, '0')}/${String(counts.total).padStart(2, '0')}`} className="animate-rise">
-          <ShaderGradient className="h-60 sm:h-72" />
+          <ShaderGradient className="h-36 sm:h-72" />
           <div className="absolute inset-0 flex items-end justify-between gap-4 p-5">
             <div>
               <div className="font-heavy text-7xl leading-[0.85] tabular-nums sm:text-8xl"><CountUp value={counts.done} /></div>
@@ -147,13 +157,16 @@ export default function TodayPage() {
 
   return (
     <Shell hero={hero}>
-      <Rail>
+      {/* On phones the queue comes before the doctors' cards: it is what the desk works from. */}
+      <div className="flex flex-col">
+      <div className="max-sm:order-last max-sm:mt-8">
+      <Rail label={t('Queue at a glance')}>
         <Stat no="01" label={t('Waiting')} value={counts.waiting} total={counts.total} color="#f6c343" live />
         <Stat no="02" label={t('With doctor')} value={inChair} total={counts.total} color="#0a0a0a" />
         <Stat no="03" label={t('Done')} value={counts.done} total={counts.total} color="#b1fc47" />
         <Stat no="04" label={t('Patients today')} value={counts.total} total={counts.total} color="#374151" />
         {current && (
-          <div className="glass flex w-56 shrink-0 snap-start items-center gap-4 rounded-sm p-4">
+          <div className="glass hidden w-56 shrink-0 snap-start items-center gap-4 rounded-sm p-4 sm:flex">
             <Ring value={counts.done} total={counts.total} />
             <div className="text-xs text-muted">{t('{done} of {total} patients done', { done: counts.done, total: counts.total })}</div>
           </div>
@@ -180,38 +193,48 @@ export default function TodayPage() {
           );
         })}
       </Rail>
+      </div>
       {(!online || savedAt) && (
         <p role="status" className="mt-3 border border-ink bg-pop px-3 py-2 text-sm font-semibold">
           {t('You are offline.')} {savedAt ? t('Showing the queue saved at {time}. Changes are paused until you are back online.', { time: timeIST(savedAt) }) : t('Changes are paused until you are back online.')}
         </p>
       )}
       <div className="mt-3"><ErrorNote error={error} /></div>
-      <section className="mt-12">
+      <section className="mt-2 sm:mt-12">
         <div className="flex flex-wrap items-center gap-3 border-b-[0.8px] border-ink pb-3">
           <h2 className="font-heavy text-3xl leading-none sm:text-4xl">{t('Queue')}</h2>
           <span className="font-mono text-[11px] text-muted">[{String(live.length).padStart(2, '0')}]</span>
           <div className="-mx-1 flex max-w-full gap-1 overflow-x-auto px-1 sm:ml-auto" role="group" aria-label={t('Doctor')}>
             {[{ id: '', name: t('All doctors') }, ...doctors].map((d) => (
               <button key={d.id} onClick={() => setDoctorId(d.id)} aria-pressed={doctorId === d.id}
-                className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] transition ${doctorId === d.id ? 'border-ink bg-ink text-void' : 'border-ink/30 text-ink/70 hover:border-ink hover:text-ink'}`}>
+                className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] transition pointer-coarse:min-h-11 ${doctorId === d.id ? 'border-ink bg-ink text-void' : 'border-ink/30 text-ink/70 hover:border-ink hover:text-ink'}`}>
                 {d.name}
               </button>
             ))}
           </div>
         </div>
-        {rows.length === 0 ? (
+        {rows === null ? (
+          !error && <p role="status" className="border-b-[0.8px] border-ink/20 py-12 text-center text-sm text-muted">{t('Loading…')}</p>
+        ) : rows.length === 0 ? (
           <p className="border-b-[0.8px] border-ink/20 py-12 text-center text-sm text-muted">{t('No appointments for this day.')}</p>
         ) : (
           <ol>
-            {rows.map((a, i) => (
-              <li key={a.id} style={{ animationDelay: `${0.1 + i * 0.05}s` }}
+            {ordered.map((a, i) => (
+              <Fragment key={a.id}>
+              {i === firstClosed && (
+                <li className="flex items-baseline gap-3 border-b-[0.8px] border-ink pt-8 pb-2">
+                  <h3 className="h2">{t('Finished')}</h3>
+                  <span className="font-mono text-[11px] text-muted">[{String(ordered.length - firstClosed).padStart(2, '0')}]</span>
+                </li>
+              )}
+              <li style={{ animationDelay: `${0.1 + i * 0.05}s` }}
                 className={`relative flex animate-ride items-start gap-3 border-b-[0.8px] border-ink/20 px-2 py-4 transition-colors sm:gap-5 sm:px-3 md:items-center ${
                   a.status === 'IN_CONSULTATION' ? 'bg-pop/90' : 'hover:bg-surface/80'}`}>
                 <div className="w-12 shrink-0 pt-0.5 font-heavy text-3xl leading-none tabular-nums text-ink md:pt-0">{String(a.token).padStart(2, '0')}</div>
                 <div className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center md:gap-4">
                   <div className="min-w-0 md:w-52 md:shrink-0">
                     <Link href={`/patients/${a.patient.id}`} className="font-semibold underline-offset-4 hover:underline">{a.patient.name}</Link>
-                    <div className="text-xs text-muted">
+                    <div className={`text-xs ${a.status === 'IN_CONSULTATION' ? 'text-ink/80' : 'text-muted'}`}>
                       {[a.patient.ageYears != null ? `${a.patient.ageYears}y` : null, a.patient.gender ? t(a.patient.gender) : null, `+${a.patient.mobile}`].filter(Boolean).join(' · ')}
                     </div>
                   </div>
@@ -229,11 +252,18 @@ export default function TodayPage() {
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5 empty:hidden md:ml-auto md:justify-end">
-                    {a.status === 'BOOKED' && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (
+                    {a.status === 'BOOKED' && cancelling === a.id && (
+                      <div role="group" aria-label={t('Cancel this appointment?')} className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-1 text-sm font-semibold">{t('Cancel this appointment?')}</span>
+                        <button className="btn-danger btn-sm" onClick={() => { setCancelling(null); setStatus(a.id, 'CANCELLED'); }}>{t('Yes, cancel it')}</button>
+                        <button autoFocus className="btn-secondary btn-sm" onClick={() => setCancelling(null)}>{t('Keep it')}</button>
+                      </div>
+                    )}
+                    {a.status === 'BOOKED' && cancelling !== a.id && can(role, 'RECEPTIONIST', 'NURSE', 'DOCTOR') && (
                       <>
                         <button className="btn-dark btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Check in')}</button>
                         <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'NO_SHOW')}>{t('No-show')}</button>
-                        <button className="btn-danger btn-sm" onClick={() => setStatus(a.id, 'CANCELLED')}>{t('Cancel')}</button>
+                        <button className="btn-danger btn-sm" onClick={() => setCancelling(a.id)}>{t('Cancel')}</button>
                       </>
                     )}
                     {a.status === 'NO_SHOW' && <button className="btn-secondary btn-sm" onClick={() => setStatus(a.id, 'CHECKED_IN')}>{t('Arrived')}</button>}
@@ -268,11 +298,13 @@ export default function TodayPage() {
                   </div>
                 </div>
               </li>
+              </Fragment>
             ))}
           </ol>
         )}
       </section>
       <WaitlistPanel date={date} doctorId={doctorId} refresh={tick} onError={setError} />
+      </div>
     </Shell>
   );
 }
@@ -303,9 +335,9 @@ function NowServing({ a, canOpen, onOpen, openLabel }: { a: Appt; canOpen: boole
   const t = useT();
   return (
     <Spotlight label={<span className="inline-flex items-center gap-2"><span aria-hidden className="h-2 w-2 rounded-full bg-ink animate-ping-soft" />{t('With doctor')}</span>} no={`No. ${String(a.token).padStart(3, '0')}`} className="animate-rise">
-      <ShaderGradient className="h-60 sm:h-72" />
-      <div className="absolute inset-0 flex flex-col justify-between p-5">
-        <div className="halftone font-heavy text-[7rem] leading-[0.8] tabular-nums sm:text-[9rem]" data-text={String(a.token).padStart(2, '0')}>{String(a.token).padStart(2, '0')}</div>
+      <ShaderGradient className="h-40 sm:h-72" />
+      <div className="absolute inset-0 flex flex-col justify-between p-4 sm:p-5">
+        <div className="halftone font-heavy text-[4.5rem] leading-[0.8] tabular-nums sm:text-[9rem]" data-text={String(a.token).padStart(2, '0')}>{String(a.token).padStart(2, '0')}</div>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="bg-void/85 px-3 py-2 backdrop-blur-sm">
             <Link href={`/patients/${a.patient.id}`} className="block text-base font-semibold hover:underline">{a.patient.name}</Link>
@@ -319,7 +351,7 @@ function NowServing({ a, canOpen, onOpen, openLabel }: { a: Appt; canOpen: boole
 }
 
 /** A row of cards that scrolls sideways. On a computer it also slides along as the page is scrolled. */
-function Rail({ children }: { children: React.ReactNode }) {
+function Rail({ label, children }: { label: string; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -332,7 +364,7 @@ function Rail({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
   return (
-    <div ref={ref} className="-mx-4 flex snap-x scroll-px-4 [mask-image:linear-gradient(90deg,black_88%,transparent)] gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div ref={ref} role="group" aria-label={label} tabIndex={0} className="-mx-4 flex scroll-px-4 pointer-coarse:snap-x sm:scroll-px-6 [mask-image:linear-gradient(90deg,black_88%,transparent)] gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {children}
     </div>
   );
@@ -362,8 +394,9 @@ function CountUp({ value }: { value: number }) {
 }
 
 function Stat({ no, label, value, total, color, live }: { no: string; label: string; value: number; total: number; color: string; live?: boolean }) {
+  // Phones already show these numbers in the line under the greeting; there the queue matters more.
   return (
-    <div className="glass relative w-44 shrink-0 snap-start overflow-hidden rounded-sm p-4 sm:w-56">
+    <div className="glass relative hidden w-56 shrink-0 snap-start overflow-hidden rounded-sm p-4 sm:block">
       <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.14em]">
         <span className="flex items-center gap-2">
           {label}
