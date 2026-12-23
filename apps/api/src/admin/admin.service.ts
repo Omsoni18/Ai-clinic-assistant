@@ -79,6 +79,54 @@ export class AdminService {
     });
   }
 
+  /**
+   * Deletes a paused organisation and everything in it. The name must be typed exactly, as a check
+   * against deleting the wrong one. A full copy is kept in deleted_organisations for restoreOrganisation.
+   */
+  async deleteOrganisation(actor: AdminActor, clinicId: string, input: { confirmName: string; reason: string }) {
+    return this.db.system(async (tx) => {
+      const clinic = await tx.clinic.findUnique({ where: { id: clinicId }, select: { id: true, name: true, suspendedAt: true } });
+      if (!clinic) throw new NotFoundException('Organisation not found');
+      if (!clinic.suspendedAt) throw new BadRequestException('Pause the organisation before deleting it');
+      if (input.confirmName.trim() !== clinic.name.trim()) throw new BadRequestException('The name you typed does not match');
+      const [{ id }] = await tx.$queryRaw<{ id: string }[]>`SELECT admin_delete_organisation(${clinicId}::uuid, ${actor.userId}::uuid, ${input.reason}) AS id`;
+      const row = await tx.deletedOrganisation.findUniqueOrThrow({ where: { id }, select: { counts: true } });
+      await tx.platformAuditLog.create({
+        data: { userId: actor.userId, action: 'delete_organisation', clinicId, ip: actor.ip, meta: { name: clinic.name, reason: input.reason, deletionId: id, counts: row.counts } as object },
+      });
+      return { deletionId: id, name: clinic.name, counts: row.counts };
+    });
+  }
+
+  /** Deleted organisations, newest first, without their contents. */
+  async deletedOrganisations() {
+    return this.db.system(async (tx) => {
+      // Every organisation that can still be restored, however old, then the latest restored ones.
+      const select = { id: true, clinicId: true, name: true, reason: true, counts: true, deletedAt: true, deletedBy: true, restoredAt: true } as const;
+      const rows = [
+        ...await tx.deletedOrganisation.findMany({ where: { restoredAt: null }, orderBy: { deletedAt: 'desc' }, select }),
+        ...await tx.deletedOrganisation.findMany({ where: { restoredAt: { not: null } }, orderBy: { deletedAt: 'desc' }, take: 50, select }),
+      ];
+      const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.deletedBy ? [r.deletedBy] : [])) } }, select: { id: true, name: true, mobile: true } });
+      return rows.map(({ deletedBy, ...r }) => ({ ...r, deletedBy: users.find((u) => u.id === deletedBy) ?? null }));
+    });
+  }
+
+  /**
+   * Puts a deleted organisation back as it was, still paused. Old sign-ins are not restored and its
+   * access codes come back revoked: issue the organisation a new sign-in code from Access management.
+   */
+  async restoreOrganisation(actor: AdminActor, deletionId: string) {
+    return this.db.system(async (tx) => {
+      const d = await tx.deletedOrganisation.findUnique({ where: { id: deletionId }, select: { clinicId: true, name: true, restoredAt: true } });
+      if (!d) throw new NotFoundException('Deleted organisation not found');
+      if (d.restoredAt) throw new ConflictException('Already restored');
+      await tx.$queryRaw`SELECT admin_restore_organisation(${deletionId}::uuid, ${actor.userId}::uuid)`;
+      await this.record(tx, actor, 'restore_organisation', d.clinicId, { name: d.name, deletionId });
+      return { id: d.clinicId, name: d.name };
+    });
+  }
+
   async log(limit = 100) {
     return this.db.system(async (tx) => {
       const rows = await tx.platformAuditLog.findMany({ orderBy: { at: 'desc' }, take: limit });

@@ -15,6 +15,7 @@ interface ClinicRow {
   owner: { name: string | null; mobile: string } | null; staff: number; patients: number; appointments30d: number;
   planName: string; cycle: string; paidUntil: string | null; subscription: { status: string; endsOn: string | null; daysLeft: number };
 }
+interface DeletedOrg { id: string; clinicId: string; name: string; reason: string; counts: Record<string, number>; deletedAt: string; restoredAt: string | null; deletedBy: { name: string | null; mobile: string } | null }
 interface LogRow { id: string; action: string; at: string; meta: Record<string, unknown> | null; user: { name: string | null; mobile: string } | null; clinic: { name: string } | null }
 
 type Tab = 'clinics' | 'access' | 'contacts' | 'security' | 'support';
@@ -61,6 +62,8 @@ function Clinics({ role }: { role: string | null | undefined }) {
   const [q, setQ] = useState('');
   const [pausing, setPausing] = useState<string | null>(null);
   const [managing, setManaging] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState<DeletedOrg[]>([]);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +71,10 @@ function Clinics({ role }: { role: string | null | undefined }) {
   const load = useCallback(async (query = '') => {
     try {
       setRows(await api(`/admin/clinics${query ? `?q=${encodeURIComponent(query)}` : ''}`));
-      if (has(role, 'SECURITY')) setLog(await api('/admin/log'));
+      if (has(role, 'SECURITY')) {
+        setLog(await api('/admin/log'));
+        setDeleted(await api('/admin/deleted-organisations'));
+      }
     } catch (e) { setError((e as Error).message); }
   }, [role]);
   useEffect(() => { load(); }, [load]);
@@ -134,7 +140,10 @@ function Clinics({ role }: { role: string | null | undefined }) {
                       <div className="space-y-1">
                         <span className="rounded bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700">{t('Paused')}</span>
                         <div className="text-xs text-slate-500">{c.suspendedReason}</div>
-                        <button className="btn-secondary" disabled={busy} onClick={() => act(() => api(`/admin/clinics/${c.id}/reactivate`, { method: 'POST' }))}>{t('Resume')}</button>
+                        <div className="flex flex-wrap gap-1">
+                          <button className="btn-secondary" disabled={busy} onClick={() => act(() => api(`/admin/clinics/${c.id}/reactivate`, { method: 'POST' }))}>{t('Resume')}</button>
+                          <button className="btn-danger" disabled={busy} onClick={() => setDeleting(deleting === c.id ? null : c.id)}>{deleting === c.id ? t('Cancel') : t('Delete')}</button>
+                        </div>
                       </div>
                     ) : pausing === c.id ? (
                       <form className="space-y-1" onSubmit={(e) => { e.preventDefault(); act(async () => { await api(`/admin/clinics/${c.id}/suspend`, { method: 'POST', json: { reason } }); setPausing(null); setReason(''); }); }}>
@@ -155,10 +164,35 @@ function Clinics({ role }: { role: string | null | undefined }) {
                 managing === c.id && (
                   <tr key={`${c.id}-manage`}><td colSpan={8} className="bg-slate-50 px-3 py-3"><ManagePlan clinicId={c.id} onChange={() => load(q)} /></td></tr>
                 ),
+                deleting === c.id && c.suspendedAt && (
+                  <tr key={`${c.id}-delete`}><td colSpan={8} className="bg-red-50 px-3 py-3">
+                    <DeleteOrganisation clinic={c} busy={busy} onCancel={() => setDeleting(null)}
+                      onDelete={(json) => act(async () => { await api(`/admin/clinics/${c.id}/delete`, { method: 'POST', json }); setDeleting(null); })} />
+                  </td></tr>
+                ),
               ])}
             </tbody>
           </table>
         </div>
+      )}
+      {has(role, 'SECURITY') && deleted.length > 0 && (
+        <>
+          <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-700">{t('Deleted organisations')}</h2>
+          <ul className="card divide-y divide-slate-100 text-sm">
+            {deleted.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div>
+                  <span className="font-medium">{d.name}</span>
+                  <span className="text-slate-500"> · “{d.reason}” · {d.deletedBy ? (d.deletedBy.name ?? d.deletedBy.mobile.replace(/^91/, '')) : t('command line')} · {dateLabel(d.deletedAt)} {timeIST(d.deletedAt)}</span>
+                  <div className="text-xs text-slate-500">{t('Patients')}: {d.counts.patients ?? 0} · {t('Staff')}: {d.counts.memberships ?? 0} · {t('Bills')}: {d.counts.invoices ?? 0}</div>
+                </div>
+                {d.restoredAt
+                  ? <span className="text-xs text-slate-500">{t('Restored')} {dateLabel(d.restoredAt)}</span>
+                  : <button className="btn-secondary" disabled={busy} onClick={() => act(() => api(`/admin/deleted-organisations/${d.id}/restore`, { method: 'POST' }))}>{t('Restore')}</button>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {has(role, 'SECURITY') && <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-700">{t('Admin activity')}</h2>}
       {!has(role, 'SECURITY') ? null : log.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing yet.')}</p> : (
@@ -174,6 +208,38 @@ function Clinics({ role }: { role: string | null | undefined }) {
         </ul>
       )}
     </>
+  );
+}
+
+/** Typed-name confirmation for deleting a paused organisation. */
+function DeleteOrganisation({ clinic, busy, onCancel, onDelete }: {
+  clinic: ClinicRow; busy: boolean; onCancel: () => void; onDelete: (json: { confirmName: string; reason: string }) => void;
+}) {
+  const t = useT();
+  const [confirmName, setConfirmName] = useState('');
+  const [reason, setReason] = useState('');
+  const ready = confirmName.trim() === clinic.name.trim() && reason.trim().length >= 3;
+  return (
+    <form className="max-w-xl space-y-2 text-sm" onSubmit={(e) => { e.preventDefault(); if (ready) onDelete({ confirmName, reason }); }}>
+      <p className="font-medium text-red-800">{t('Delete this organisation and everything in it?')}</p>
+      <p className="text-slate-700">
+        {t('Its patients, appointments, prescriptions, bills, files, staff access and access codes are removed. People keep their accounts. A full copy is kept, so you can restore it below.')}
+        {' '}{t('Patients')}: {clinic.patients} · {t('Staff')}: {clinic.staff}
+      </p>
+      {clinic.patients > 0 && <p className="text-red-800">{t('If these are real patients or bills, the law may require keeping them (medical records about 3 years, GST bills about 6 years). Keep the copy if so.')}</p>}
+      <label className="block">
+        <span className="text-xs text-slate-600">{t('Type the name to confirm')}: <b>{clinic.name}</b></span>
+        <input className="input mt-1" value={confirmName} onChange={(e) => setConfirmName(e.target.value)} autoFocus />
+      </label>
+      <label className="block">
+        <span className="text-xs text-slate-600">{t('Reason')}</span>
+        <input className="input mt-1" value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <div className="flex gap-1">
+        <button className="btn-danger" disabled={busy || !ready}>{t('Delete permanently')}</button>
+        <button type="button" className="btn" onClick={onCancel}>{t('Cancel')}</button>
+      </div>
+    </form>
   );
 }
 

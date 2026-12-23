@@ -1290,4 +1290,11 @@ export const hi: Record<string, string> = {
   'How often': 'कितनी बार',
   'For how long': 'कितने दिन',
   'When to take it': 'कब लेनी है',
+  'Deleted organisations': 'हटाए गए संगठन',
+  'Restored': 'वापस लाया गया',
+  'Delete this organisation and everything in it?': 'यह संगठन और इसका सारा डेटा हटाएँ?',
+  'Its patients, appointments, prescriptions, bills, files, staff access and access codes are removed. People keep their accounts. A full copy is kept, so you can restore it below.': 'इसके मरीज़, अपॉइंटमेंट, पर्चे, बिल, फ़ाइलें, स्टाफ़ की पहुँच और एक्सेस कोड हटा दिए जाते हैं। लोगों के अकाउंट बने रहते हैं। पूरी कॉपी रखी जाती है, ताकि आप इसे नीचे से वापस ला सकें।',
+  'If these are real patients or bills, the law may require keeping them (medical records about 3 years, GST bills about 6 years). Keep the copy if so.': 'अगर ये असली मरीज़ या बिल हैं, तो कानून इन्हें रखने को कह सकता है (मेडिकल रिकॉर्ड लगभग 3 साल, GST बिल लगभग 6 साल)। ऐसे में कॉपी रखें।',
+  'Type the name to confirm': 'पुष्टि के लिए नाम लिखें',
+  'Delete permanently': 'हमेशा के लिए हटाएँ',
 };

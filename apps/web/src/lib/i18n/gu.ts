@@ -1290,4 +1290,11 @@ export const gu: Record<string, string> = {
   'How often': 'કેટલી વાર',
   'For how long': 'કેટલા દિવસ',
   'When to take it': 'ક્યારે લેવી',
+  'Deleted organisations': 'કાઢી નાખેલી સંસ્થાઓ',
+  'Restored': 'પાછી લાવી',
+  'Delete this organisation and everything in it?': 'આ સંસ્થા અને તેમાંનું બધું કાઢી નાખવું છે?',
+  'Its patients, appointments, prescriptions, bills, files, staff access and access codes are removed. People keep their accounts. A full copy is kept, so you can restore it below.': 'તેના દર્દીઓ, એપોઇન્ટમેન્ટ, પ્રિસ્ક્રિપ્શન, બિલ, ફાઇલો, સ્ટાફની ઍક્સેસ અને ઍક્સેસ કોડ કાઢી નખાય છે. લોકોના એકાઉન્ટ રહે છે. પૂરી નકલ રાખવામાં આવે છે, જેથી તમે તેને નીચેથી પાછી લાવી શકો.',
+  'If these are real patients or bills, the law may require keeping them (medical records about 3 years, GST bills about 6 years). Keep the copy if so.': 'જો આ સાચા દર્દીઓ કે બિલ હોય, તો કાયદો તેમને રાખવાનું કહી શકે છે (મેડિકલ રેકોર્ડ આશરે 3 વર્ષ, GST બિલ આશરે 6 વર્ષ). એવું હોય તો નકલ રાખો.',
+  'Type the name to confirm': 'ખાતરી માટે નામ લખો',
+  'Delete permanently': 'કાયમ માટે કાઢી નાખો',
 };
