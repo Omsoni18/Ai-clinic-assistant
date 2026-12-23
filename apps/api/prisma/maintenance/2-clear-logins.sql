@@ -44,8 +44,10 @@ CREATE TABLE login_backup_20261216.rate_limits        AS SELECT * FROM rate_limi
 CREATE TABLE login_backup_20261216.access_codes       AS SELECT * FROM access_codes WHERE NOT (type = 'ADMIN' AND user_id IN (SELECT id FROM users WHERE platform_admin = true));
 CREATE TABLE login_backup_20261216.access_code_events AS SELECT * FROM access_code_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
 CREATE TABLE login_backup_20261216.security_events    AS SELECT * FROM security_events WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
+-- Admin sessions whose code link is about to be cleared (their code is one of the codes removed below).
 CREATE TABLE login_backup_20261216.admin_session_links AS SELECT id, access_code_id FROM sessions
-  WHERE user_id IN (SELECT id FROM users WHERE platform_admin = true) AND access_code_id IS NOT NULL;
+  WHERE user_id IN (SELECT id FROM users WHERE platform_admin = true)
+    AND access_code_id IN (SELECT id FROM login_backup_20261216.access_codes);
 CREATE TABLE login_backup_20261216.doctor_user_links  AS SELECT id, user_id FROM doctors WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM users WHERE platform_admin = true);
 
 -- Backups are private: no row-level access for Supabase's anon/authenticated keys.

@@ -18,7 +18,8 @@ INSERT INTO security_events    SELECT * FROM login_backup_20261216.security_even
 -- Admin sessions' links to restored codes (backups made before this table was added don't have it).
 DO $$ BEGIN
   IF to_regclass('login_backup_20261216.admin_session_links') IS NOT NULL THEN
-    UPDATE sessions s SET access_code_id = b.access_code_id FROM login_backup_20261216.admin_session_links b WHERE s.id = b.id;
+    UPDATE sessions s SET access_code_id = b.access_code_id FROM login_backup_20261216.admin_session_links b
+      WHERE s.id = b.id AND s.access_code_id IS NULL;  -- never over a link made since
   END IF;
 END $$;
 UPDATE doctors d SET user_id = b.user_id FROM login_backup_20261216.doctor_user_links b WHERE d.id = b.id;
