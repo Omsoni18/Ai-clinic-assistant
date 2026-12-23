@@ -98,6 +98,10 @@ export class AccessCodesService {
   }
 
   private async requireType(tx: Tx, clinicId: string, want?: CodeType) {
+    // Holds the organisation until this transaction ends, so a code is never added to an
+    // organisation that is being deleted (admin_delete_organisation locks it FOR UPDATE).
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM clinics WHERE id = ${clinicId}::uuid FOR SHARE`;
+    if (!locked.length) throw new NotFoundException('Organisation not found');
     const type = await this.typeOf(tx, clinicId);
     if (want && want !== type) {
       throw new BadRequestException(`This organisation is a ${portalLabel(orgPortal(await this.org(tx, clinicId)))}: use a ${type.toLowerCase()} code.`);
