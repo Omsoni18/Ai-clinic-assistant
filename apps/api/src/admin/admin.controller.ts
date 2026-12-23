@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
-import { PlatformAdmin, type UserOnlyContext } from '../common/auth';
+import { PlatformAdmin, StepUp, type UserOnlyContext } from '../common/auth';
 import { dateSchema, emailSchema, mobileSchema, parse } from '../common/validate';
 import { PLAN_CODES } from '../plans/plans';
 import { PlatformRole } from '../../generated/prisma/enums';
@@ -33,6 +33,26 @@ export class AdminController {
   @PlatformAdmin(SECURITY) @Post('clinics/:id/reactivate') @HttpCode(200)
   reactivate(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.reactivate(actor(req), id);
+  }
+
+  /** Deletes a paused organisation and all it holds; a full copy is kept so it can be restored. */
+  @PlatformAdmin(SECURITY) @StepUp() @Post('clinics/:id/delete') @HttpCode(200)
+  deleteOrganisation(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const input = parse(z.object({
+      confirmName: z.string().min(1, 'Type the organisation name'),
+      reason: z.string().trim().min(3, 'Give a reason').max(300),
+    }), body);
+    return this.svc.deleteOrganisation(actor(req), id, input);
+  }
+
+  @PlatformAdmin(SECURITY) @Get('deleted-organisations')
+  deletedOrganisations() {
+    return this.svc.deletedOrganisations();
+  }
+
+  @PlatformAdmin(SECURITY) @StepUp() @Post('deleted-organisations/:id/restore') @HttpCode(200)
+  restoreOrganisation(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.restoreOrganisation(actor(req), id);
   }
 
   @PlatformAdmin(BILLING) @Get('clinics/:id/subscription')

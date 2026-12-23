@@ -826,6 +826,26 @@ model PatientFile {
 
 /// What platform admins did (pause, resume, grant). Not clinic data, so no row security;
 /// the app role can only add rows, never change or delete them.
+/// An organisation the platform admin deleted. snapshot holds every row it had, so it can be
+/// restored. Written only by the database functions admin_delete_organisation and
+/// admin_restore_organisation (migration 20261223120000_delete_organisations).
+model DeletedOrganisation {
+  id         String    @id @db.Uuid
+  clinicId   String    @map("clinic_id") @db.Uuid
+  name       String
+  reason     String
+  /// Rows removed per table, e.g. {"patients": 3}
+  counts     Json
+  snapshot   Json
+  deletedBy  String?   @map("deleted_by") @db.Uuid
+  deletedAt  DateTime  @default(now()) @map("deleted_at")
+  restoredAt DateTime? @map("restored_at")
+  restoredBy String?   @map("restored_by") @db.Uuid
+
+  @@index([deletedAt])
+  @@map("deleted_organisations")
+}
+
 model PlatformAuditLog {
   id       String   @id @default(uuid()) @db.Uuid
   /// Null when done from the command line.
