@@ -33,9 +33,9 @@ describe('sign in with Google', () => {
   });
 
   /** Runs start → (Google) → verify, with Google's token endpoint replaced by a fake. */
-  async function signIn(email: string, opts: { portal?: string; claims?: Record<string, unknown>; state?: string; noCookie?: boolean } = {}) {
+  async function signIn(email: string, opts: { portal?: string; login?: boolean; claims?: Record<string, unknown>; state?: string; noCookie?: boolean } = {}) {
     const agent = request.agent(app.getHttpServer());
-    const start = await agent.post('/auth/google/start').send(opts.portal ? { portal: opts.portal } : {}).expect(200);
+    const start = await agent.post('/auth/google/start').send({ portal: opts.portal, register: !opts.login }).expect(200);
     const url = new URL(start.body.url);
     const nonce = url.searchParams.get('nonce')!;
     const state = url.searchParams.get('state')!;
@@ -99,6 +99,14 @@ describe('sign in with Google', () => {
     const again = await signIn('new.patient@gmail.com');
     expect(again.res.status).toBe(200);
     expect(again.res.body.user.id).toBe(u.id);
+  });
+
+  it('Log in never makes an account: an unknown Google email is told to register', async () => {
+    const { res } = await signIn('stranger@gmail.com', { login: true });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('NOT_REGISTERED');
+    expect(res.body.ticket).toBeUndefined();
+    expect((await signIn('new.patient@gmail.com', { login: true })).res.status).toBe(200);
   });
 
   it('opens an existing account by its email, and the clinic still needs its access code', async () => {

@@ -97,8 +97,8 @@ await check('5. public pages open without login (/doctors /clinics /hospitals /c
     assert(r.status() === 200 && new URL(page.url()).pathname === p, `${p} → ${page.url()} (${r.status()})`);
   }
   await page.goto(`${BASE}/register`);
-  assert(new URL(page.url()).pathname === '/login' && page.url().includes('register=1'), `/register → ${page.url()}`);
-  await page.getByRole('heading', { name: 'Create your account' }).waitFor();
+  assert(new URL(page.url()).pathname === '/register', `/register → ${page.url()}`);
+  await page.getByRole('heading', { name: 'Who is registering?' }).waitFor();
   await page.goto(`${BASE}/services`);
   assert(new URL(page.url()).pathname === '/search', `/services → ${page.url()}`);
   await ctx.close();

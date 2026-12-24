@@ -45,7 +45,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   const type = res.headers.get('content-type') ?? '';
   const data = type.includes('application/json') ? await res.json() : await res.blob();
   const code = (data as { code?: string })?.code;
-  if (res.status === 401 && typeof window !== 'undefined' && !NO_REDIRECT.some((p) => path.startsWith(p)) && !location.pathname.startsWith('/login')) {
+  if (res.status === 401 && typeof window !== 'undefined' && !NO_REDIRECT.some((p) => path.startsWith(p)) && !/^\/(login|register)/.test(location.pathname)) {
     // The session ended (expired, signed out in another tab or revoked): sign in again and come back.
     const here = `${location.pathname}${location.search}`;
     window.location.href = loginUrl(here, code === 'MFA_REQUIRED' ? { mfa: '1' } : { expired: '1' });

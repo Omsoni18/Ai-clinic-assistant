@@ -76,14 +76,15 @@ function Booking() {
   };
   const sendCode = async () => {
     setBusy(true); setError(null);
-    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { mobile, portal: 'patient' } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
+    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { mobile, portal: 'patient', register: true } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const verifyAndBook = async () => {
     setBusy(true); setError(null);
     try {
+      // A first booking also registers the person; after that they log in with the same number.
       // Signs in with the browser cookie; the patient workspace only lets this person book for themselves.
-      await api('/auth/otp/verify', { method: 'POST', json: { mobile, code, portal: 'patient' } });
+      await api('/auth/otp/verify', { method: 'POST', json: { mobile, code, portal: 'patient', register: true } });
       await refresh();
       await book();
     } catch (e) { setError((e as Error).message); setBusy(false); }

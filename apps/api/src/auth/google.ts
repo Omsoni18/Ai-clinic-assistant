@@ -40,7 +40,7 @@ export function unseal<T extends { exp: number }>(sealed: string | undefined): T
   }
 }
 
-export interface GoogleFlow { state: string; nonce: string; verifier: string; portal?: string; exp: number }
+export interface GoogleFlow { state: string; nonce: string; verifier: string; portal?: string; register?: boolean; exp: number }
 export interface NewAccountTicket { email: string; portal?: string; exp: number }
 
 @Injectable()
@@ -51,10 +51,10 @@ export class GoogleAuthService {
   get enabled() { return !!env.googleClientId && !!env.googleClientSecret; }
   get redirectUri() { return `${env.publicBaseUrl.replace(/\/$/, '')}/login/google`; }
 
-  start(portal?: string): { url: string; cookie: string } {
+  start(portal?: string, register = false): { url: string; cookie: string } {
     if (!this.enabled) throw new ServiceUnavailableException('Sign in with Google is not set up.');
     const flow: GoogleFlow = {
-      state: b64u(randomBytes(24)), nonce: b64u(randomBytes(24)), verifier: b64u(randomBytes(48)), portal, exp: Date.now() + TTL_MS,
+      state: b64u(randomBytes(24)), nonce: b64u(randomBytes(24)), verifier: b64u(randomBytes(48)), portal, register, exp: Date.now() + TTL_MS,
     };
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.search = new URLSearchParams({
@@ -71,8 +71,8 @@ export class GoogleAuthService {
     return { url: url.toString(), cookie: seal(flow) };
   }
 
-  /** Returns the verified email (lower case) and the portal chosen before going to Google. */
-  async finish(code: string, state: string, cookie: string | undefined): Promise<{ email: string; portal?: string }> {
+  /** Returns the verified email (lower case), and the portal and page (Log in or Register) chosen before going to Google. */
+  async finish(code: string, state: string, cookie: string | undefined): Promise<{ email: string; portal?: string; register: boolean }> {
     if (!this.enabled) throw new ServiceUnavailableException('Sign in with Google is not set up.');
     const flow = unseal<GoogleFlow>(cookie);
     const fail = () => new BadRequestException({ message: 'Google sign-in did not complete. Please try again.', code: 'GOOGLE_FAILED' });
@@ -110,6 +110,6 @@ export class GoogleAuthService {
     const ok = ISSUERS.has(claims.iss ?? '') && aud.includes(env.googleClientId) && (claims.exp ?? 0) * 1000 > Date.now()
       && claims.nonce === flow.nonce && (claims.email_verified === true || claims.email_verified === 'true') && !!claims.email;
     if (!ok) throw fail();
-    return { email: claims.email!.trim().toLowerCase(), portal: flow.portal };
+    return { email: claims.email!.trim().toLowerCase(), portal: flow.portal, register: !!flow.register };
   }
 }

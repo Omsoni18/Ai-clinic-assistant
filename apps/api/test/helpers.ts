@@ -49,10 +49,11 @@ export async function bootApp() {
   return { app, gemini };
 }
 
-/** Only the OTP step: the session opens no hospital or clinic (those need their access code). */
+/** Only the OTP step (registering first when the number has no account): the session opens no hospital or clinic (those need their access code). */
 export async function otpLogin(app: INestApplication, mobile: string, portal?: string): Promise<{ token: string; body: any }> {
-  const r1 = await request(app.getHttpServer()).post('/auth/otp/request').send({ mobile }).expect(200);
-  const r2 = await request(app.getHttpServer()).post('/auth/otp/verify').send({ mobile, code: r1.body.devCode, tokenMode: 'bearer', portal }).expect(200);
+  const register = (await owner.user.count({ where: { mobile: `91${mobile}` } })) === 0;
+  const r1 = await request(app.getHttpServer()).post('/auth/otp/request').send({ mobile, register }).expect(200);
+  const r2 = await request(app.getHttpServer()).post('/auth/otp/verify').send({ mobile, code: r1.body.devCode, tokenMode: 'bearer', portal, register }).expect(200);
   return { token: r2.body.token, body: r2.body };
 }
 
