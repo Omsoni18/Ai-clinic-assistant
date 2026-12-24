@@ -22,6 +22,8 @@ const meta = (req: Request): SessionMeta => {
 /** The portal chosen on the login page. A request only: the server decides what opens. ('doctor' is the old clinic name.) */
 const portalSchema = z.enum(['patient', 'client', 'hospital', 'clinic', 'admin', 'doctor']);
 const intentSchema = portalSchema.optional();
+/** True on the Register page. Only then may a new account be made; Log in never makes one. */
+const registerSchema = z.boolean().optional();
 const accessCodeSchema = z.string().trim().min(1).max(64);
 const codeSchema = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code');
 
@@ -51,16 +53,16 @@ export class AuthController {
   /** Starts "Sign in with Google": a signed cookie holds the state, nonce and PKCE verifier for 10 minutes. */
   @Public() @Post('google/start') @HttpCode(200)
   async googleStart(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
-    const { portal } = parse(z.object({ portal: intentSchema }), body);
+    const { portal, register } = parse(z.object({ portal: intentSchema, register: registerSchema }), body);
     await this.limits.enforce(`google-start:${req.ip ?? 'unknown'}`, 60, 15 * 60_000, 'Too many tries from this network. Try again in 15 minutes.');
-    const { url, cookie } = this.google.start(portal);
+    const { url, cookie } = this.google.start(portal, register);
     res.cookie(GOOGLE_COOKIE, cookie, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/', maxAge: 10 * 60_000 });
     return { url };
   }
 
   /**
    * Finishes Google sign-in. First call: the code and state from Google. When the Google email has
-   * no account yet, the answer is MOBILE_REQUIRED with a signed 10-minute ticket; the second call
+   * no account yet, Log in answers NOT_REGISTERED, and Register answers MOBILE_REQUIRED with a signed 10-minute ticket; the second call
    * sends that ticket with the mobile number.
    */
   @Public() @Post('google/verify') @HttpCode(200)
@@ -73,8 +75,9 @@ export class AuthController {
     let email: string;
     let portal: string | undefined;
     let mobile: string | undefined;
+    let register = true; // a ticket is only ever given while registering
     if ('code' in input) {
-      ({ email, portal } = await this.google.finish(input.code, input.state, readCookie(req, GOOGLE_COOKIE)));
+      ({ email, portal, register } = await this.google.finish(input.code, input.state, readCookie(req, GOOGLE_COOKIE)));
       res.clearCookie(GOOGLE_COOKIE, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/' });
     } else {
       const t = unseal<NewAccountTicket>(input.ticket);
@@ -85,8 +88,8 @@ export class AuthController {
     const m = { ...meta(req), deviceHash: deviceHashFor(req, res) };
     const intent = intentSchema.safeParse(portal).success ? (portal as z.infer<typeof intentSchema>) : undefined;
     try {
-      const out = await this.auth.signInWithGoogle(email, m, intent, mobile);
-      return { ...deliver(res, out, input.tokenMode === 'bearer'), portal: portal ?? null };
+      const out = await this.auth.signInWithGoogle(email, m, intent, mobile, register);
+      return { ...deliver(res, out, input.tokenMode === 'bearer'), portal: portal ?? null, register };
     } catch (e) {
       if ((e as { getResponse?: () => { code?: string } }).getResponse?.()?.code === 'MOBILE_REQUIRED') {
         throw new HttpException({
@@ -100,20 +103,20 @@ export class AuthController {
 
   @Public() @Post('otp/request') @HttpCode(200)
   request(@Req() req: Request, @Body() body: unknown) {
-    const { mobile, email } = parse(z.object({ mobile: mobileSchema, portal: intentSchema, email: emailSchema.optional() }), body);
+    const { mobile, email, register } = parse(z.object({ mobile: mobileSchema, portal: intentSchema, email: emailSchema.optional(), register: registerSchema }), body);
     // email: only used while codes go by email, and only to open a brand-new account.
-    return this.auth.requestOtp(mobile, meta(req), 'login', email);
+    return this.auth.requestOtp(mobile, meta(req), 'login', email, register);
   }
 
   /** The portal picked on the login page is only a hint for which workspace to open; it grants nothing. */
   @Public() @Post('otp/verify') @HttpCode(200)
   async verify(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
-    const { mobile, code, portal, tokenMode } = parse(
-      z.object({ mobile: mobileSchema, code: codeSchema, portal: intentSchema, tokenMode: z.enum(['cookie', 'bearer']).optional() }),
+    const { mobile, code, portal, register, tokenMode } = parse(
+      z.object({ mobile: mobileSchema, code: codeSchema, portal: intentSchema, register: registerSchema, tokenMode: z.enum(['cookie', 'bearer']).optional() }),
       body,
     );
     const m = { ...meta(req), deviceHash: deviceHashFor(req, res) };
-    const out = await this.auth.verifyOtp(mobile, code, m, portal);
+    const out = await this.auth.verifyOtp(mobile, code, m, portal, register);
     return deliver(res, out, tokenMode === 'bearer');
   }
 
@@ -181,6 +184,7 @@ export class AuthController {
         address: z.string().trim().max(300).optional(),
         phone: z.string().trim().max(30).optional(),
         specialty: specialtySchema.optional(),
+        portal: z.enum(['hospital', 'clinic', 'client']).optional(),
       }),
       body,
     );

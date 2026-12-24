@@ -20,13 +20,14 @@ function GoogleReturn() {
   const { refresh } = useSession();
   const [error, setError] = useState<string | null>(null);
   const [ask, setAsk] = useState<{ ticket: string; email: string } | null>(null);
+  const [unregistered, setUnregistered] = useState(false);
   const [mobile, setMobile] = useState('');
   const [busy, setBusy] = useState(false);
   const started = useRef(false);
 
-  const done = async (r: { portal?: string | null }) => {
+  const done = async (r: { portal?: string | null; register?: boolean; registered?: boolean }) => {
     await refresh();
-    router.replace(`/login?after=google${r.portal ? `&portal=${encodeURIComponent(r.portal)}` : ''}`);
+    router.replace(`/${r.register ? 'register' : 'login'}?after=google${r.registered ? '&new=1' : ''}${r.portal ? `&portal=${encodeURIComponent(r.portal)}` : ''}`);
   };
 
   useEffect(() => {
@@ -42,6 +43,7 @@ function GoogleReturn() {
       .catch((e) => {
         const body = (e as { body?: { ticket?: string; email?: string } }).body;
         if (errorCode(e) === 'MOBILE_REQUIRED' && body?.ticket) { setAsk({ ticket: body.ticket, email: body.email ?? '' }); return; }
+        if (errorCode(e) === 'NOT_REGISTERED') setUnregistered(true);
         // A bad or reused return address is a plain 400; say it simply instead of showing field checks.
         setError((e as { status?: number }).status === 400 && !errorCode(e) ? t('Google sign-in was cancelled or did not complete.') : (e as Error).message);
       });
@@ -60,6 +62,7 @@ function GoogleReturn() {
       <section className="card space-y-4">
         <h1 className="h1">{t('Sign in with Google')}</h1>
         <ErrorNote error={error} />
+        {unregistered && <Link href="/register" className="btn-primary w-full">{t('Register')}</Link>}
         {!error && !ask && <p className="text-sm text-slate-600">{t('Checking with Google…')}</p>}
         {ask && (
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); finish(); }}>

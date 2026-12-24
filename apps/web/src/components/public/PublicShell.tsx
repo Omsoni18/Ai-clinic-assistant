@@ -96,7 +96,8 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
               <Link href={workspace} className="pub-btn-primary">My dashboard</Link>
             ) : (
               <>
-                <Link href="/login" className="whitespace-nowrap rounded-full px-2 py-1.5 text-[13px] font-semibold text-ink hover:text-teal">Login / Register</Link>
+                <Link href="/login" className="whitespace-nowrap rounded-full px-2 py-1.5 text-[13px] font-semibold text-ink hover:text-teal">Login</Link>
+                <Link href="/register" className="whitespace-nowrap rounded-full px-2 py-1.5 text-[13px] font-semibold text-ink hover:text-teal">Register</Link>
               </>
             )}
             <Link href="/list-your-organization" className="pub-btn-ghost">List Your Organization</Link>
@@ -119,7 +120,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
               {workspace ? <Link href={workspace} className="pub-btn-primary col-span-2">My dashboard</Link> : (
                 <>
                   <Link href="/login" className="pub-btn-ghost">Login</Link>
-                  <Link href="/login?register=1" className="pub-btn-ghost">Register</Link>
+                  <Link href="/register" className="pub-btn-ghost">Register</Link>
                 </>
               )}
               <Link href="/list-your-organization" className="pub-btn-primary col-span-2">List Your Organization</Link>
@@ -150,7 +151,7 @@ function Footer() {
           <p className="mt-4 max-w-sm text-xs text-white/70">Our assistant helps you find and contact providers. It does not give medical advice, diagnoses or prescriptions. In an emergency call 108 or 112.</p>
         </div>
         <FooterCol title="Discover" links={[['Find Doctors', '/doctors'], ['Hospitals', '/hospitals'], ['Clinics', '/clinics'], ['Companies', '/companies'], ['Finance Offices', '/finance'], ['Nearby Services', '/nearby']]} />
-        <FooterCol title="For organizations" links={[['List Your Organization', '/list-your-organization'], ['Login', '/login'], ['Register', '/login?register=1&as=business']]} />
+        <FooterCol title="For organizations" links={[['List Your Organization', '/list-your-organization'], ['Login', '/login'], ['Register', '/register?as=business']]} />
         <FooterCol title="Platform" links={[['About', '/about'], ['Contact', '/contact'], ['Search', '/search'], ['Terms', '/terms'], ['Privacy', '/privacy']]} />
       </div>
       <div className="border-t border-white/10">

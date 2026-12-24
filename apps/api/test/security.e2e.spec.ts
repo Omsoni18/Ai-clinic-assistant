@@ -113,7 +113,7 @@ describe('security: authentication, workspaces and authorization', () => {
     it('a code signs in once only', async () => {
       const mobile = '9855555555';
       const { devCode } = (await http(app).post('/auth/otp/request').send({ mobile }).expect(200)).body;
-      await http(app).post('/auth/otp/verify').send({ mobile, code: devCode }).expect(200);
+      await http(app).post('/auth/otp/verify').send({ mobile, code: devCode, register: true }).expect(200);
       await http(app).post('/auth/otp/verify').send({ mobile, code: devCode }).expect(400);
     });
 

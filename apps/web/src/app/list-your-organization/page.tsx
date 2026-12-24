@@ -36,7 +36,7 @@ export default function ListYourOrganization() {
             <li key={t} className="pub-card flex gap-3 p-4"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-teal text-xs font-bold text-white">{i + 1}</span><div><div className="font-bold">{t}</div><p className="text-sm text-slate-600">{d}</p></div></li>
           ))}
         </ol>
-        <div className="mt-8 flex flex-wrap gap-3"><Link href="/login?register=1&as=business" className="pub-btn-primary">Create your account</Link><Link href="/login" className="pub-btn-ghost">I already have an account</Link></div>
+        <div className="mt-8 flex flex-wrap gap-3"><Link href="/register?as=business" className="pub-btn-primary">Create your account</Link><Link href="/login" className="pub-btn-ghost">I already have an account</Link></div>
         <p className="mt-4 text-xs text-slate-500">Only the owner of an organisation can publish its profile. Nobody can claim a doctor, clinic or company profile they do not run.</p>
       </div>
     </PublicShell>

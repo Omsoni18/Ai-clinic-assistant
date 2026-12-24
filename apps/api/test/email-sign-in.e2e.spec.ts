@@ -38,8 +38,8 @@ describe('sign-in codes by email (until SMS is set up)', () => {
     await owner.$disconnect();
   });
 
-  const request = (mobile: string, email?: string) => http(app).post('/auth/otp/request').send({ mobile, ...(email ? { email } : {}) });
-  const verify = (mobile: string, code: string) => http(app).post('/auth/otp/verify').send({ mobile, code, tokenMode: 'bearer' });
+  const request = (mobile: string, email?: string) => http(app).post('/auth/otp/request').send({ mobile, register: true, ...(email ? { email } : {}) });
+  const verify = (mobile: string, code: string) => http(app).post('/auth/otp/verify').send({ mobile, code, register: true, tokenMode: 'bearer' });
 
   it('helpers: sender address and masked email', () => {
     expect(parseFrom('AI Clinic <codes@example.in>')).toEqual({ name: 'AI Clinic', email: 'codes@example.in' });
@@ -104,6 +104,13 @@ describe('sign-in codes by email (until SMS is set up)', () => {
     const me = await http(app, v.body.token).get('/auth/me').expect(200);
     expect(me.body.user.email).toBe('new.person@example.com');
     expect(me.body.codeChannel).toBe('email');
+  });
+
+  it('logging in with a number nobody registered is refused before any code is sent', async () => {
+    const before = mail.sent.length;
+    const r = await http(app).post('/auth/otp/request').send({ mobile: '9333000098', email: 'someone.new@example.com' }).expect(403);
+    expect(r.body.code).toBe('NOT_REGISTERED');
+    expect(mail.sent.length).toBe(before);
   });
 
   it('an existing account always gets codes at its own email, whatever is typed', async () => {

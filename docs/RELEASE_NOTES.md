@@ -1,5 +1,14 @@
 # Release notes
 
+## Separate Register and Log in (24 December 2026)
+
+- **Register** (`/register`) is its own page, for patients, clients, hospitals and clinics using the app for the first time. Organisations get their access code at the end. A hospital can now register as a hospital (it used to be saved as a clinic and got a clinic code).
+- **Log in** (`/login`) only opens accounts that exist. A number that never registered is refused by the server and can register from there, without a second one-time code when the first was by SMS.
+- An owner or staff member with an invitation registers first, then enters the invitation code. A code typed under the wrong portal says which one it is for.
+- API: `register: true` on `/auth/otp/request`, `/auth/otp/verify` and `/auth/google/start`; `portal` on `/auth/clinics`. No database change.
+- Old `/login?register=1` links open `/register`.
+- **Tests.** `apps/api/test/register.e2e.spec.ts`.
+
 ## Sign-out, sign-in and private pages (17 December 2026)
 
 - **Logout always goes to the public homepage** (`/`) for every kind of user, with the note "You have successfully logged out." It never returns to a dashboard and never opens the login page by itself.

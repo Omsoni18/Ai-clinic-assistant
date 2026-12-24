@@ -58,14 +58,15 @@ const config: NextConfig = {
     return [
       { source: '/:path*', headers: securityHeaders },
       // Sign-in pages for staff and administrators are not for search engines.
+      { source: '/register', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] },
       { source: '/login/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] },
     ];
   },
-  // Public addresses that share a page with another: /register is the sign-in page in sign-up
-  // mode, and /services is the provider search.
+  // Old addresses that still work: registering used to be /login?register=1, and /services is the
+  // provider search.
   async redirects() {
     return [
-      { source: '/register', destination: '/login?register=1', permanent: false },
+      { source: '/login', has: [{ type: 'query', key: 'register', value: '1' }], destination: '/register', permanent: false },
       { source: '/services', destination: '/search', permanent: false },
     ];
   },

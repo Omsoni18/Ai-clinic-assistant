@@ -1,6 +1,13 @@
 # Sign-in portals and access codes
 
-One sign-in page (`/login`) for five portals. Choosing a portal is only a request: the API decides
+**Register first, then log in.** `/register` is for the first time only: it makes the account from a
+verified number, and a new client, hospital or clinic is set up there and shown its access code once.
+Someone invited to an existing organisation also starts at `/register` and picks "I have an invitation
+code". `/login` never makes an account: a number (or Google email) that never registered is refused by
+the API with `NOT_REGISTERED` and offered Register. A first public booking also registers the person.
+People added by their organisation owner or by the platform team are already registered.
+
+One log-in page (`/login`) for five portals. Choosing a portal is only a request: the API decides
 what opens, from the database, on every call.
 
 | Portal | Who | Proof needed | Opens |

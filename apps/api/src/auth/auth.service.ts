@@ -49,6 +49,13 @@ const DUMMY_HASH = 'scrypt:32768:8:1:AAAAAAAAAAAAAAAAAAAAAA==:AAAAAAAAAAAAAAAAAA
 
 const WRONG_CODE = 'That code is wrong or has expired. Request a new one.';
 
+/**
+ * Log in is only for accounts that exist; Register is what makes one. Said only to someone who has
+ * just proved the number or email is theirs (or when there is nowhere to send a code).
+ */
+const notRegistered = (message = 'This mobile number is not registered yet. Register first, then log in.') =>
+  new ForbiddenException({ message, code: 'NOT_REGISTERED' });
+
 @Injectable()
 export class AuthService {
   private readonly log = new Logger(AuthService.name);
@@ -68,7 +75,7 @@ export class AuthService {
    * another account uses. An existing account without an email cannot get codes by email: someone
    * who could prove it is them (their organisation owner, or platform support) must add it first.
    */
-  private async emailTarget(mobile: string, purpose: OtpPurpose, typed?: string): Promise<string> {
+  private async emailTarget(mobile: string, purpose: OtpPurpose, typed?: string, register = false): Promise<string> {
     const user = await this.db.system((tx) => tx.user.findUnique({ where: { mobile }, select: { id: true, email: true } }));
     const takenByOther = async (email: string) => {
       const other = await this.db.system((tx) => tx.user.findUnique({ where: { email }, select: { id: true } }));
@@ -86,6 +93,8 @@ export class AuthService {
         code: 'EMAIL_NOT_SET',
       });
     }
+    // Logging in with a number nobody registered: there is no email to send a code to.
+    if (purpose === 'login' && !register) throw notRegistered();
     if (purpose !== 'login' || !typed) {
       throw new BadRequestException({ message: 'Enter your email address. We send your sign-in code there.', code: 'EMAIL_REQUIRED' });
     }
@@ -116,9 +125,10 @@ export class AuthService {
 
   /**
    * Sends a code. The answer is the same whether or not the number has an account, so the
-   * login page cannot be used to find out who is registered.
+   * login page cannot be used to find out who is registered. (By email this cannot hold: a number
+   * without an account has no address to send to.) `register`: asked on the Register page.
    */
-  async requestOtp(mobile: string, meta: SessionMeta = {}, purpose: OtpPurpose = 'login', typedEmail?: string) {
+  async requestOtp(mobile: string, meta: SessionMeta = {}, purpose: OtpPurpose = 'login', typedEmail?: string, register = false) {
     await this.limits.enforce(`otp-req-ip:${meta.ip ?? 'unknown'}`, env.otpIpRequestsPer15Min, MIN15,
       'Too many codes requested from this network. Try again in 15 minutes.');
     await this.assertNotLocked(mobile);
@@ -127,7 +137,7 @@ export class AuthService {
     // Without a way to deliver (outside dev mode) refuse before making a code nobody will receive.
     if (!env.otpDevMode && channel === 'sms' && !this.sender.configured) await this.sender.send(mobile, '');
     if (!env.otpDevMode && channel === 'email' && !this.emailSender.configured) await this.emailSender.send('', '');
-    const email = channel === 'email' ? await this.emailTarget(mobile, purpose, typedEmail) : null;
+    const email = channel === 'email' ? await this.emailTarget(mobile, purpose, typedEmail, register) : null;
     const { recent, last } = await this.db.system(async (tx) => ({
       recent: await tx.otpCode.count({ where: { mobile, purpose, createdAt: { gt: new Date(Date.now() - MIN15) } } }),
       last: await tx.otpCode.findFirst({ where: { mobile, purpose }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
@@ -161,9 +171,9 @@ export class AuthService {
   /**
    * Checks a code and consumes it. Each try is claimed with one conditional update before the
    * comparison, so parallel guesses cannot get past the per-code limit. Wrong codes also count
-   * towards a lock on the number.
+   * towards a lock on the number. `beforeConsume` may refuse a correct code and leave it usable.
    */
-  private async checkOtp(mobile: string, code: string, purpose: OtpPurpose, meta: SessionMeta, userId?: string | null) {
+  private async checkOtp(mobile: string, code: string, purpose: OtpPurpose, meta: SessionMeta, userId?: string | null, beforeConsume?: () => Promise<void>) {
     await this.limits.enforce(`otp-ver-ip:${meta.ip ?? 'unknown'}`, env.otpIpVerifiesPer15Min, MIN15,
       'Too many tries from this network. Try again in 15 minutes.');
     await this.assertNotLocked(mobile);
@@ -189,6 +199,7 @@ export class AuthService {
       }
       throw new BadRequestException({ message: WRONG_CODE, code: 'INVALID_OTP' });
     }
+    await beforeConsume?.();
     // Consume atomically so the same code cannot be used twice.
     const consumed = await this.db.system((tx) => tx.otpCode.updateMany({ where: { id: otp.id, consumedAt: null }, data: { consumedAt: new Date() } }));
     if (consumed.count !== 1) throw new BadRequestException({ message: WRONG_CODE, code: 'INVALID_OTP' });
@@ -294,24 +305,38 @@ export class AuthService {
     return options.length === 1 && usable.length === 1 ? usable[0] : null;
   }
 
-  async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}, intent?: PortalIntent) {
-    const otp = await this.checkOtp(mobile, code, 'login', meta);
-    return this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, 'otp');
+  /**
+   * Checks the code and signs in. Only `register` may create an account; a login with a number
+   * nobody registered is refused as NOT_REGISTERED. The code stays usable then, so the person can
+   * go on to register with it instead of waiting for another.
+   */
+  async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}, intent?: PortalIntent, register = false) {
+    const exists = async () => (await this.db.system((tx) => tx.user.count({ where: { mobile } }))) > 0;
+    let known = true;
+    const otp = await this.checkOtp(mobile, code, 'login', meta, null, async () => {
+      known = await exists();
+      if (!known && !register) throw notRegistered();
+    });
+    const out = await this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, 'otp');
+    return { ...out, registered: !known };
   }
 
   /**
    * Sign in with a Google account whose email Google has verified. It opens only the account that
-   * email belongs to. With no such account, a mobile number is needed once: a number nobody has
+   * email belongs to. With no such account, logging in is refused as NOT_REGISTERED; registering
+   * needs a mobile number once: a number nobody has
    * gets a new account with this email; a number that already has an account is never taken over
    * (its email has to be added by its owner, a platform admin, or the person first).
    * Access codes, the admin passcode and roles apply exactly as after an SMS code.
    */
-  async signInWithGoogle(email: string, meta: SessionMeta = {}, intent?: PortalIntent, mobile?: string) {
-    return this.openSignIn(async (tx) => {
+  async signInWithGoogle(email: string, meta: SessionMeta = {}, intent?: PortalIntent, mobile?: string, register = false) {
+    let registered = false;
+    const out = await this.openSignIn(async (tx) => {
       const byEmail = await tx.user.findUnique({ where: { email } });
       if (byEmail) {
         return byEmail.emailVerifiedAt ? byEmail : tx.user.update({ where: { id: byEmail.id }, data: { emailVerifiedAt: new Date() } });
       }
+      if (!register) throw notRegistered('No account uses this Google email yet. Register first, or log in with your mobile number.');
       if (!mobile) throw new HttpException({ message: 'Enter your mobile number to finish setting up your account.', code: 'MOBILE_REQUIRED' }, HttpStatus.CONFLICT);
       const byMobile = await tx.user.findUnique({ where: { mobile } });
       if (byMobile) {
@@ -320,8 +345,10 @@ export class AuthService {
           code: 'MOBILE_HAS_ACCOUNT',
         });
       }
+      registered = true;
       return tx.user.create({ data: { mobile, email, emailVerifiedAt: new Date() } });
     }, meta, intent, 'google');
+    return { ...out, registered };
   }
 
   private async openSignIn(getUser: (tx: Tx) => Promise<{ id: string; mobile: string; name: string | null; preferredWorkspace: string | null; mfaEnabledAt: Date | null }>, meta: SessionMeta, intent: PortalIntent | undefined, via: 'otp' | 'google') {
@@ -630,12 +657,19 @@ export class AuthService {
   }
 
   /** Sign-up step 2: a signed-in user creates their clinic and becomes its owner. */
-  async createClinic(userId: string, sessionId: string, input: { clinicName: string; ownerName: string; city?: string; address?: string; phone?: string; specialty?: string }, meta: SessionMeta = {}) {
+  async createClinic(userId: string, sessionId: string, input: { clinicName: string; ownerName: string; city?: string; address?: string; phone?: string; specialty?: string; portal?: OrgPortal }, meta: SessionMeta = {}) {
+    const specialty = input.specialty ?? 'general';
+    const facilityType = input.portal === 'hospital' ? 'hospital' : 'clinic';
+    // Registered as a hospital, clinic or client: the kind of organisation has to belong there,
+    // because it decides which access code they get and which portal they log in to.
+    if (input.portal && orgPortal({ specialty, facilityType }) !== input.portal) {
+      throw new BadRequestException({ message: `That type of organisation cannot be registered as a ${input.portal}.`, code: 'WRONG_KIND' });
+    }
     return this.db.system(async (tx) => {
       const clinic = await tx.clinic.create({
         // New clinics try the Clinic plan free; platform admin moves them to a paid plan.
         data: {
-          name: input.clinicName, city: input.city, address: input.address, phone: input.phone, specialty: input.specialty ?? 'general',
+          name: input.clinicName, city: input.city, address: input.address, phone: input.phone, specialty, facilityType,
           plan: 'clinic', trialEndsAt: new Date(Date.now() + trialDays() * 86_400_000),
         },
       });

@@ -171,7 +171,7 @@ export default function Home() {
             <p className="mt-3 text-slate-700">Clinics, hospitals, diagnostic centres, companies and finance offices get a verified public profile, online bookings, a WhatsApp receptionist, reminders and billing in one workspace.</p>
             <div className="mt-5 flex flex-wrap gap-3">
               <Link href="/list-your-organization" className="pub-btn-primary">List Your Organization</Link>
-              <Link href="/login?register=1" className="pub-btn-ghost">Create an account</Link>
+              <Link href="/register" className="pub-btn-ghost">Create an account</Link>
             </div>
           </div>
           <ul className="grid gap-2 text-sm">
