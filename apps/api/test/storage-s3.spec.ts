@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'http';
 import type { AddressInfo } from 'net';
+import { env } from '../src/config/env';
 import { StorageService } from '../src/storage/storage.service';
 
 /** Files in a bucket: written encrypted by one server, readable by another. */
@@ -41,6 +42,24 @@ describe('File storage in an S3-compatible bucket', () => {
     await two.delete('files/c1/xray.png');
     await expect(one.get('files/c1/xray.png')).rejects.toThrow(/ENOENT/);
     await expect(one.put('../outside', Buffer.from('x'))).rejects.toThrow(/Invalid storage key/);
+  });
+
+  it('takes the endpoint as Backblaze shows it, and the region from the address', () => {
+    const saved = names.map((n) => process.env[n]);
+    const read = (endpoint: string, region = '') => {
+      process.env.STORAGE_S3_ENDPOINT = endpoint;
+      process.env.STORAGE_S3_REGION = region;
+      return [env.storageS3.endpoint, env.storageS3.region];
+    };
+    try {
+      expect(read('s3.us-east-005.backblazeb2.com')).toEqual(['https://s3.us-east-005.backblazeb2.com', 'us-east-005']);
+      expect(read('https://s3.ap-south-1.amazonaws.com/')).toEqual(['https://s3.ap-south-1.amazonaws.com', 'ap-south-1']);
+      expect(read('https://x.storage.supabase.co/storage/v1/s3', 'ap-south-1')[1]).toBe('ap-south-1');
+      expect(read('https://x.r2.cloudflarestorage.com')[1]).toBe('auto');
+      expect(read('')[0]).toBe('');
+    } finally {
+      names.forEach((n, i) => { process.env[n] = saved[i]; });
+    }
   });
 
   it('still reads files saved on the disk before the bucket was set up', async () => {

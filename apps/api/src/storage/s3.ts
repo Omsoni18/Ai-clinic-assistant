@@ -5,7 +5,7 @@ import { env } from '../config/env';
 const TIMEOUT_MS = 20_000;
 
 /**
- * The few calls needed from an S3-compatible bucket (Supabase Storage, AWS S3 Mumbai, Cloudflare R2).
+ * The few calls needed from an S3-compatible bucket (Backblaze B2, Supabase Storage, AWS S3, Cloudflare R2).
  * Addresses are path-style: {endpoint}/{bucket}/{key}.
  */
 export class S3Bucket {

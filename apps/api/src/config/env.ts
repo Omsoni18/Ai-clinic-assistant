@@ -32,8 +32,13 @@ export const env = {
    */
   get storageS3() {
     const v = (n: string) => (process.env[n] ?? '').trim();
+    // Backblaze shows its endpoint without https://, so a bare address is accepted.
+    const given = v('STORAGE_S3_ENDPOINT').replace(/\/+$/, '');
+    const endpoint = !given || given.includes('://') ? given : `https://${given}`;
+    // The region is part of the signature. Backblaze and AWS name it in the address.
+    const region = v('STORAGE_S3_REGION') || endpoint.match(/\/\/s3[.-]([a-z0-9-]+)\.(?:backblazeb2|amazonaws)\.com$/)?.[1] || 'auto';
     return {
-      endpoint: v('STORAGE_S3_ENDPOINT'), bucket: v('STORAGE_S3_BUCKET'), region: v('STORAGE_S3_REGION') || 'auto',
+      endpoint, bucket: v('STORAGE_S3_BUCKET'), region,
       accessKeyId: v('STORAGE_S3_ACCESS_KEY_ID'), secretAccessKey: v('STORAGE_S3_SECRET_ACCESS_KEY'),
     };
   },

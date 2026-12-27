@@ -90,7 +90,8 @@ services:
       - key: DB_POOL_MAX
         value: "7"
       # Optional S3-compatible bucket, so uploaded files survive a restart and can be shared by several
-      # servers. Supabase Storage works on the free plan: docs/SCALING.md, "Files in a bucket".
+      # servers. Backblaze B2 works on its free plan: docs/SCALING.md, "Files in a bucket". Set all but
+      # the region, which is only needed when the address does not name it.
       - key: STORAGE_S3_ENDPOINT
         sync: false
       - key: STORAGE_S3_REGION

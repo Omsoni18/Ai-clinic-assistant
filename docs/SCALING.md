@@ -18,25 +18,32 @@ One limit is still counted per server: the general request ceiling (`API_RATE_LI
 ## Files in a bucket
 
 Do this first. Files on one server's disk cannot be seen by another, and on Render's free plan they
-are lost at every restart. Supabase Storage works with the project you already have:
+are lost at every restart. With Backblaze B2 (the first 10 GB are free):
 
-1. In Supabase open **Storage** and click **New bucket**. Name it `clinic-files` and leave **Public bucket** off.
-2. In the **Storage** settings, turn on the **S3 connection** and copy the **Endpoint** and **Region**. Create a new access key there and copy both parts.
-3. In Render open **clinic-app → Environment** and set:
+1. **Buckets → Create a Bucket**: a new name, **Private**. Do not reuse the backup bucket. Copy the
+   **Endpoint** it shows (`s3.<region>.backblazeb2.com`).
+2. In the bucket's **Lifecycle Settings** choose **Keep only the last version of the file**. Otherwise files
+   of an erased patient are only hidden, not removed.
+3. **Application Keys → Add a New Application Key**: allow only this bucket, **Read and Write**. The
+   `applicationKey` is shown once.
+4. In Render open **clinic-app → Environment** and set all four. If only some are set, the app does not start.
 
    | Setting | Value |
    |---|---|
-   | `STORAGE_S3_ENDPOINT` | the endpoint, ending in `/storage/v1/s3` |
-   | `STORAGE_S3_REGION` | the region |
-   | `STORAGE_S3_BUCKET` | `clinic-files` |
-   | `STORAGE_S3_ACCESS_KEY_ID` | the access key id |
-   | `STORAGE_S3_SECRET_ACCESS_KEY` | the secret |
+   | `STORAGE_S3_ENDPOINT` | the endpoint |
+   | `STORAGE_S3_BUCKET` | the bucket's name |
+   | `STORAGE_S3_ACCESS_KEY_ID` | the `keyID` |
+   | `STORAGE_S3_SECRET_ACCESS_KEY` | the `applicationKey` |
 
-4. **Save, rebuild, and deploy**, then add a file to a test patient and open it again.
+5. **Save and deploy**, then add a file to a test patient, restart the app and open the file again.
 
-Files are encrypted with `DATA_ENCRYPTION_KEY` before they leave the server. The access key opens every
-bucket in the project, so keep it only in Render. Files already on a server's disk are still read from
-there, but are not copied. AWS S3 in Mumbai and other S3-compatible stores work the same way.
+`STORAGE_S3_REGION` is read from the address for Backblaze and AWS. Supabase Storage works too: a private
+bucket, then the **S3 connection** in the Storage settings gives the endpoint (ending in `/storage/v1/s3`), the
+region, which must be set, and a key. That key opens every bucket in the project. For files kept in India,
+use a bucket in an Indian region, such as AWS S3 in Mumbai.
+
+Files are encrypted with `DATA_ENCRYPTION_KEY` before they leave the server. Keep the keys only in Render.
+Files already on a server's disk are still read from there, but are not copied.
 
 **Backups:** `pnpm backup` saves the database and the files on the disk. Files in a bucket are not in
 the backup file, so back up the bucket separately.

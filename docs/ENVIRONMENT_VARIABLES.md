@@ -22,7 +22,7 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `WEB_ORIGIN` | Req | Allowed browser origin for CORS. |
 | `TRUST_PROXY` | Rec | Which proxies' `X-Forwarded-For` to believe. Default: local and private networks. |
 | `STORAGE_DIR` | Rec | Where encrypted files are written when no bucket is set. Must be a persistent disk. |
-| `STORAGE_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | Rec | S3-compatible bucket for files; needed for more than one server. All or none (`_REGION` may be empty). See docs/SCALING.md. |
+| `STORAGE_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | Rec | S3-compatible bucket for files; needed for more than one server. All or none (`_REGION` may be empty for Backblaze and AWS). See docs/SCALING.md. |
 | `DB_POOL_MAX` | Opt | Database connections per API server (default 10). |
 | `JOBS_CONCURRENCY`, `JOBS_POLL_SECONDS` | Opt | Background jobs run at once (4) and seconds between checks (5). |
 | `NODE_ENV` | Req | `production` on servers. Turns off dev OTP codes and forces secure cookies. |
