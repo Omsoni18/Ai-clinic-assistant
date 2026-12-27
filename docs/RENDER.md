@@ -102,6 +102,9 @@ name. People sign in again, and signing out there does not end the session they 
 release. Before you move forward again, end those sessions in Supabase's SQL editor; everyone then
 signs in once: `UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL;`
 
+That older release also cannot read an Argon2id `ADMIN_PASSCODE_HASH`. When you replace the hash, keep
+the old value somewhere safe for a week or so, and put it back if you go back to that release.
+
 ## Sign-in codes
 
 The site sends 6-digit sign-in codes by SMS once MSG91 is set, and by email until then.
