@@ -12,6 +12,9 @@ import tomllib
 import urllib.request
 
 SKIP_ALWAYS = {"PORT", "REDIS_URL"}  # REDIS_URL is Render's private address, unreachable from Fly.
+# Public addresses. start.sh works them out from the Fly app's name; a copied Render address would
+# send links, Google sign-in and webhooks back to Render.
+ADDRESS_KEYS = {"SITE_URL", "PUBLIC_BASE_URL", "API_PUBLIC_URL", "WEB_ORIGIN"}
 
 
 def fetch(url: str, key: str) -> list:
@@ -42,6 +45,9 @@ def main() -> None:
         for item in page:
             ev = item.get("envVar", {})
             k, v = ev.get("key"), ev.get("value")
+            if k in ADDRESS_KEYS and "onrender.com" in (v or ""):
+                print(f"Left out {k}: it is the Render address.")
+                continue
             if k and v is not None and v != "" and k not in skip:
                 pairs[k] = v
         cursor = page[-1].get("cursor", "")

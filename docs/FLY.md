@@ -68,8 +68,22 @@ From now on every change merged into `main` goes live on Fly by itself once the 
    no longer needed to keep the app awake, but it tells you by email if the app goes down.
 3. WhatsApp (only once a real number is connected): in Meta's app settings, change the webhook to
    `https://<name>.fly.dev/api/whatsapp/webhook`.
+4. Online payments (only for clinics that set up Razorpay): in each clinic's Razorpay dashboard,
+   change the webhook to the new address shown in that clinic's **Settings → Online payments**.
+5. Links already sent with the old address (prescriptions, payment links, the patient portal in
+   earlier WhatsApp messages and emails) stop working once Render is off. Send them again if needed.
 
-### 6. Turn the Render copy off
+Nothing else calls the app from outside: backups and files go from the app to Backblaze, and email
+goes from the app to Gmail or Brevo, so those need no change.
+
+### 6. Check the backups
+
+About three minutes after the app starts it makes its first backup, then one every day. In the Fly
+dashboard open the app → **Logs** and look for a line starting `Backup stored`. The four
+`BACKUP_S3_*` settings and both encryption keys are copied from Render unchanged, so the existing
+Backblaze backups stay readable.
+
+### 7. Turn the Render copy off
 
 In Render, open **clinic-app → Settings → Suspend Web Service**. Otherwise it comes back on the 1st of
 the month and both copies send the same reminders. Delete the Render API key from step 2.
@@ -84,5 +98,8 @@ the month and both copies send the same reminders. Delete the Render API key fro
   `deploy/fly/copy-render-settings.py` into Fly secrets (masked in the log, never printed), builds the
   image on GitHub and deploys it.
 - `.github/workflows/fly-deploy.yml`: deploys `main` after CI passes, once `FLY_APP` is set.
+- The "Release watch" workflow (automatic rollback) only knows Render, so it does not cover Fly yet.
+- `SITE_URL`, `PUBLIC_BASE_URL`, `API_PUBLIC_URL` and `WEB_ORIGIN` are not copied when they hold the
+  Render address; the app then uses the Fly address.
 - `REDIS_URL` is not copied: it is Render's private address. Without it the cache lives in the app's
   memory, which is fine for one machine.
