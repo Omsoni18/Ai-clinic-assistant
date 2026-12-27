@@ -22,7 +22,7 @@ describe('register and log in with only an email', () => {
     await resetDb();
     c = await seedClinic('Open Clinic', '93400');
     await verifiedContact(c.clinic.id, { phone: '+912651111111' });
-    await owner.doctorSchedule.create({ data: { clinicId: c.clinic.id, doctorId: c.doctor.id, weekday: 1, startTime: '14:00', endTime: '22:00' } });
+    await owner.doctorSchedule.create({ data: { clinicId: c.clinic.id, doctorId: c.doctor.id, weekday: 1, startTime: '14:00', endTime: '23:00' } });
     ({ app, gemini } = await bootApp());
     adminTok = (await adminLogin(app, '9555500021')).token;
     const tok = (await login(app, c.users.owner.mobile)).token;
@@ -193,8 +193,7 @@ describe('register and log in with only an email', () => {
     const doctor = (await login(app, c.users.doctor.mobile)).token;
     const visit = await owner.visit.create({ data: { clinicId: c.clinic.id, appointmentId: r.body.appointmentId, patientId: r.body.patientId, doctorId: c.doctor.id } });
     const rx = await owner.prescription.create({ data: { clinicId: c.clinic.id, visitId: visit.id, patientId: r.body.patientId, doctorId: c.doctor.id, advice: 'Rest' } });
-    await http(app, doctor).post(`/prescriptions/${rx.id}/sign`).expect(201);
-    expect((await http(app, doctor).get(`/visits/${visit.id}`).expect(200)).body.numberTyped).toBe(true);
+    expect((await http(app, doctor).post(`/prescriptions/${rx.id}/sign`).expect(201)).body.onWhatsapp).toBe(false);
     expect((await http(app, desk).post(`/prescriptions/${rx.id}/resend`).expect(400)).body.code).toBe('NUMBER_NOT_PROVEN');
     const spies = [
       vi.spyOn(app.get(BillingService) as any, 'creds').mockResolvedValue({}),
@@ -279,21 +278,26 @@ describe('register and log in with only an email', () => {
     const guess = await book(holder, { startsAt: days.d });
     expect([one.status, guess.status]).toEqual([201, 400]);
     expect(JSON.stringify(guess.body)).not.toContain('Private');
-    // Nor their appointment time, when that booking lands just before the check for a clash.
+    // Nor their appointment time.
     const other = (await login(app, '9340022244', 'patient')).token;
-    const real = svc.db.system.bind(svc.db);
-    let calls = 0;
-    const spy = vi.spyOn(svc.db, 'system').mockImplementation((async (fn: any) => {
-      const out = await real(fn);
-      if (out?.reachable && !calls++) {
-        spy.mockRestore();
-        one = await book(token, { startsAt: at('21:30'), name: 'Private Name', mobile: '9340022244' });
-      }
-      return out;
-    }) as any);
+    meanwhile(async () => { one = await book(token, { startsAt: at('21:30'), name: 'Private Name', mobile: '9340022244' }); });
     const probe = await book(other, { startsAt: at('21:30') });
     expect([one.status, probe.status]).toEqual([201, 400]);
     expect(probe.body.code).not.toBe('PATIENT_CLASH');
+    // One person cannot be booked at two organisations for the same time, even by two requests at once.
+    const c2 = await seedClinic('Second Open Clinic', '93401');
+    await verifiedContact(c2.clinic.id, { phone: '+912652222222' });
+    const tok2 = (await login(app, c2.users.owner.mobile)).token;
+    await http(app, tok2).put('/directory/listing').send({ listed: true }).expect(200);
+    await http(app, adminTok).post(`/directory/admin/listings/${c2.clinic.id}/verify`).send({ note: 'Checked address and phone by call' }).expect(200);
+    await owner.doctorSchedule.create({ data: { clinicId: c2.clinic.id, doctorId: c2.doctor.id, weekday: 1, startTime: '14:00', endTime: '23:00' } });
+    const when = { startsAt: at('22:00'), name: 'Third Person' };
+    meanwhile(async () => { one = await book(other, { ...when, clinicId: c2.clinic.id, doctorId: c2.doctor.id }); });
+    const twice = await book(other, when);
+    expect([one.status, twice.status, twice.body.code]).toEqual([201, 409, 'PATIENT_CLASH']);
+    const when2 = { startsAt: at('22:30'), name: 'Third Person' };
+    const both = await Promise.all([book(other, when2), book(other, { ...when2, clinicId: c2.clinic.id, doctorId: c2.doctor.id })]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
   });
 
   it('a code to confirm it is you, or to change your email, works only for the account that asked', async () => {

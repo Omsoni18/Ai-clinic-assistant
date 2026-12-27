@@ -227,10 +227,11 @@ export class ConsultationsService {
       await this.audit.log(tx, auth, 'sign', 'prescription', rxId);
       // Saved with the signature and sent by the job queue, which tries again if WhatsApp is down.
       // Not to a number someone only typed while booking by email: they open it in their account.
-      if (!(await contactOnly(tx, [patient])).size) {
+      const onWhatsapp = !(await contactOnly(tx, [patient])).size;
+      if (onWhatsapp) {
         await this.messaging.queue(tx, auth.clinicId, patient.mobile, this.prescriptionMessage(signed, patient, doctor), { patientId: patient.id });
       }
-      return signed;
+      return { ...signed, onWhatsapp };
     });
     this.jobs.kick();
     return result;
@@ -327,8 +328,6 @@ export class ConsultationsService {
     if (!full && auth.role !== Role.NURSE) throw new ForbiddenException('You are not treating this patient');
     if (!full) visit.prescription = null;
     const patient = await tx.patient.findUniqueOrThrow({ where: { id: visit.patientId } });
-    // Then a signed prescription does not go to WhatsApp, and the screen says so.
-    const numberTyped = (await contactOnly(tx, [patient])).size > 0;
     const history =
       !full
         ? []
@@ -338,7 +337,7 @@ export class ConsultationsService {
             take: 10,
             include: { prescription: true, doctor: { select: { name: true } } },
           });
-    return { ...visit, patient, history, numberTyped };
+    return { ...visit, patient, history };
   }
 
   private async mustVisit(tx: Tx, clinicId: string, id: string) {

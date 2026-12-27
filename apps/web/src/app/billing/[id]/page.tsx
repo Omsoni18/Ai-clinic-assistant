@@ -56,7 +56,8 @@ export default function InvoicePage() {
 
   const act = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true); setError(null); setNote(null);
-    try { await fn(); await load(); if (done) setNote(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    // Reloads after a failure too: a payment link can be ready although WhatsApp did not get it.
+    try { await fn(); await load(); if (done) setNote(done); } catch (e) { await load(); setError((e as Error).message); } finally { setBusy(false); }
   };
 
   if (!inv) return <Shell><ErrorNote error={error} />{!error && <CardsSkeleton box="h-80" />}</Shell>;

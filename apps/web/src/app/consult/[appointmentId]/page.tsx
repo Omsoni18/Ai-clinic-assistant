@@ -18,6 +18,8 @@ interface Med {
 interface Rx {
   id: string; status: 'DRAFT' | 'SIGNED'; complaints: string | null; findings: string | null; diagnosis: string | null;
   medicines: Med[]; advice: string | null; tests: string[]; followUpDate: string | null; warnings: string[]; transcript: string | null;
+  /** Only in the answer to signing: whether it went to the patient's WhatsApp. */
+  onWhatsapp?: boolean;
 }
 
 const EMPTY_MED: Med = { name: '', strength: null, form: null, dose: null, frequency: null, duration: null, timing: 'after_food', instructions: null };
@@ -82,7 +84,7 @@ export default function ConsultPage() {
             </section>
           )}
         </div>
-        {isDoctor ? <Prescription visitId={visit.id} initial={visit.prescription} numberTyped={!!visit.numberTyped} onError={setError} />
+        {isDoctor ? <Prescription visitId={visit.id} initial={visit.prescription} onError={setError} />
           : <section className="card text-sm text-slate-500">{t('The doctor writes the prescription from their own login.')}</section>}
       </div>
     </Shell>
@@ -113,7 +115,7 @@ function Vitals({ visitId, initial, onError }: { visitId: string; initial: Recor
   );
 }
 
-function Prescription({ visitId, initial, numberTyped, onError }: { visitId: string; initial: Rx | null; numberTyped: boolean; onError: (e: string | null) => void }) {
+function Prescription({ visitId, initial, onError }: { visitId: string; initial: Rx | null; onError: (e: string | null) => void }) {
   const t = useT();
   const [rx, setRx] = useState<Rx | null>(initial);
   const [transcript, setTranscript] = useState(initial?.transcript ?? '');
@@ -172,7 +174,7 @@ function Prescription({ visitId, initial, numberTyped, onError }: { visitId: str
         <div className="flex items-center justify-between">
           <h2 className="h2">{t('Prescription')}</h2><span className="badge bg-emerald-50 text-emerald-700">{t('Signed')}</span>
         </div>
-        <p className="text-sm text-slate-600">{numberTyped ? t('Not sent on WhatsApp: the number was only typed in an online booking. The patient can open it in their account.') : t('Sent to the patient on WhatsApp.')}</p>
+        {rx.onWhatsapp !== undefined && <p className="text-sm text-slate-600">{rx.onWhatsapp ? t('Sent to the patient on WhatsApp.') : t('Not sent on WhatsApp: the number was only typed in an online booking. The patient can open it in their account.')}</p>}
         <button className="btn-primary" onClick={() => openPdf(`/prescriptions/${rx.id}/pdf`).catch((e) => onError(e.message))}>{t('Open PDF')}</button>
       </section>
     );

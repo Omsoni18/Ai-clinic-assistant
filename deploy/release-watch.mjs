@@ -61,6 +61,26 @@ export function guard(p, has = hasFloor) {
   }
 }
 
+/** Longer than the checks and a build take, so by then the newest commit is live or is not coming. */
+const TAKEOVER_MS = 45 * 60_000;
+
+/**
+ * Whether main's newest commit may still be on its way to replace the dead release. A failed check on
+ * it would stop Render from deploying it, so the alarm waits, but not for ever.
+ */
+export function mayTakeOver(live, head, headAt, now = Date.now()) {
+  return !!live && !!head && live.commit?.id !== head && now - headAt < TAKEOVER_MS;
+}
+
+/** When a commit was made, or 0 (long ago) when it is not known here. */
+function commitTime(commit) {
+  try {
+    return Number(execFileSync('git', ['show', '-s', '--format=%ct', commit], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })) * 1000;
+  } catch {
+    return 0;
+  }
+}
+
 /** Puts a release back: its saved build if Render still has it, otherwise a fresh build of the same commit. */
 export async function putBack(render, service, to) {
   const quick = await render('POST', `/services/${service}/rollback`, { deployId: to.id });
@@ -91,9 +111,7 @@ async function main() {
   if (!res.ok) throw new Error(`Render would not list releases (HTTP ${res.status})`);
   const p = guard(plan((await res.json()).map((x) => x.deploy ?? x)));
   if (!p.act) {
-    // A failed check on main's newest commit stops Render from deploying it. Fail only when that
-    // commit is the one that is down; otherwise it may be the fix, still waiting to go live.
-    const waiting = p.live && HEAD_COMMIT && p.live.commit?.id !== HEAD_COMMIT;
+    const waiting = mayTakeOver(p.live, HEAD_COMMIT, HEAD_COMMIT ? commitTime(HEAD_COMMIT) : 0);
     console.log(`::${waiting ? 'warning' : 'error'}::The site is down. Nothing was rolled back: ${p.why}.`);
     process.exitCode = waiting ? 0 : 1;
     return;

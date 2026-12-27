@@ -115,7 +115,8 @@ someone else's bills and prescriptions on WhatsApp, or see their name and record
 
 Fix the problem and release forward. If the site must not stay up meanwhile, suspend the service in
 Render. Release watch follows this too: it never puts back a release from before this one, and only
-emails you that the site is down.
+emails you that the site is down. If a newer commit may still be going live, that email waits until the
+commit is 45 minutes old, because a failed check would stop Render from deploying it.
 
 Do not delete those accounts, make `users.mobile` required again, or restore an older backup to go
 back: that would lose real bookings.

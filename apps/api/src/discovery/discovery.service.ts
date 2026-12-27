@@ -476,7 +476,6 @@ export class DiscoveryService {
     if (!mobile) throw new BadRequestException({ message: 'Enter a mobile number the provider can reach you on.', code: 'MOBILE_NEEDED' });
     const proven = !!user.mobile && !!user.mobileVerifiedAt;
     // A record this person made by booking stays theirs to book on, even after they unlinked it.
-    // Read again once this booking holds the number's lock: another one may have added a record meanwhile.
     const reach = async (tx: Tx) => {
       const own = proven ? null : await tx.patientLink.findMany({
         where: { userId, OR: [{ revokedAt: null }, { method: 'booking' }] }, select: { id: true, patientId: true, mobile: true, revokedAt: true },
@@ -493,27 +492,8 @@ export class DiscoveryService {
       }
       return { own, reachable: { mobile, erasedAt: null, id: { in: ids } } };
     };
-    const { own: ownAnywhere, reachable: reachableAnywhere } = await this.db.system(reach);
     const startsAt = new Date(input.startsAt);
     if (Number.isNaN(startsAt.getTime())) throw new BadRequestException('Bad time');
-
-    // The same person cannot hold two appointments at the same time, at any provider, nor by giving another contact number.
-    // Chosen from the list, or the only one here: their saved name says who it is.
-    const chosen = input.patientId || !input.name
-      ? await this.db.system((tx) => tx.patient.findMany({ where: { AND: [{ clinicId: c.id, ...reachableAnywhere }, ...(input.patientId ? [{ id: input.patientId }] : [])] }, select: { name: true }, take: 2 }))
-      : [];
-    const who = chosen.length === 1 ? chosen[0].name : input.patientId ? undefined : input.name;
-    const samePerson = ownAnywhere && who ? { id: { in: ownAnywhere.map((l) => l.patientId) }, erasedAt: null } : reachableAnywhere;
-    const clash = await this.db.system((tx) => tx.appointment.count({
-      where: {
-        patient: { ...samePerson, ...(who ? { name: { equals: who.trim(), mode: 'insensitive' as const } } : {}) },
-        status: { in: [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_CONSULTATION] },
-        startsAt: { lt: new Date(startsAt.getTime() + 60_000 * 15) },
-        endsAt: { gt: startsAt },
-        ...(input.patientId && !who ? { patientId: input.patientId } : {}),
-      },
-    }));
-    if (clash) throw new ConflictException({ message: 'You already have an appointment at this time. Pick another time.', code: 'PATIENT_CLASH' });
 
     const booked = await this.db.tenant(c.id, async (tx) => {
       // The doctor must work for this provider, and the branch (when chosen) must be where they work at that time.
@@ -523,9 +503,26 @@ export class DiscoveryService {
         const at = await this.appts.branchAt(tx, c.id, input.doctorId, startsAt);
         if (!at || at.id !== input.branchId) throw new BadRequestException({ message: 'That time is not at the chosen branch', code: 'WRONG_BRANCH' });
       }
+      // One booking at a time for this account, and for this number here: each sees what the one before saved.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`book:${userId}`}))`;
       await lockNumber(tx, c.id, mobile);
-      const { own, reachable } = await reach(tx);
+      const { own, reachable } = await this.db.acrossClinics(tx, reach);
       const mine = await tx.patient.findMany({ where: { clinicId: c.id, ...reachable }, select: { id: true, name: true }, orderBy: { createdAt: 'asc' } });
+      // The same person cannot hold two appointments at the same time, at any provider, nor by giving another contact number.
+      // Chosen from the list, or the only one here: their saved name says who it is.
+      const chosen = input.patientId ? mine.filter((p) => p.id === input.patientId) : input.name ? [] : mine;
+      const who = chosen.length === 1 ? chosen[0].name : input.patientId ? undefined : input.name;
+      const samePerson = own && who ? { id: { in: own.map((l) => l.patientId) }, erasedAt: null } : reachable;
+      const clash = await this.db.acrossClinics(tx, (all) => all.appointment.count({
+        where: {
+          patient: { ...samePerson, ...(who ? { name: { equals: who.trim(), mode: 'insensitive' as const } } : {}) },
+          status: { in: [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_CONSULTATION] },
+          startsAt: { lt: new Date(startsAt.getTime() + 60_000 * 15) },
+          endsAt: { gt: startsAt },
+          ...(input.patientId && !who ? { patientId: input.patientId } : {}),
+        },
+      }));
+      if (clash) throw new ConflictException({ message: 'You already have an appointment at this time. Pick another time.', code: 'PATIENT_CLASH' });
       let patientId = input.patientId;
       if (patientId) {
         // Possession of an id is not enough: it must be a patient registered on the caller's own number.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain script without types
-import { guard, isUp, plan, putBack } from '../../../deploy/release-watch.mjs';
+import { guard, isUp, mayTakeOver, plan, putBack } from '../../../deploy/release-watch.mjs';
 
 const now = Date.parse('2026-12-27T12:00:00Z');
 const at = (h: number) => new Date(now - h * 3600_000).toISOString();
@@ -26,6 +26,14 @@ describe('release watch', () => {
     expect(guard(p, has('c-new', 'c-old')).act).toBe(true);
     expect(guard(p, has()).act).toBe(true);
     expect(guard(p, () => { throw new Error('unknown commit'); }).act).toBe(false);
+  });
+
+  it('holds the alarm only while a newer commit may still replace the dead release', () => {
+    const live = dep('new', 'live', 1);
+    expect(mayTakeOver(live, 'c-fix', now - 10 * 60_000, now)).toBe(true);
+    expect(mayTakeOver(live, 'c-fix', now - 60 * 60_000, now)).toBe(false);
+    expect(mayTakeOver(live, 'c-new', now - 10 * 60_000, now)).toBe(false);
+    expect(mayTakeOver(undefined, 'c-fix', now, now)).toBe(false);
   });
 
   it('rebuilds the old commit when its build is no longer kept', async () => {
