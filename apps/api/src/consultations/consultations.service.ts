@@ -6,6 +6,7 @@ import { addDays, dbDate, fromDbDate, istDate } from '../common/time';
 import { env } from '../config/env';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { DrugsService, type MatchedMedicine } from '../drugs/drugs.service';
+import { contactOnly } from '../portal/contact-only';
 import { MessagingService } from '../whatsapp/messaging.service';
 import { clinicalAccess, requireFullClinical, requireVisitAccess } from '../access/clinical-access';
 import { ConsultationsLinks } from '../whatsapp/consultations-links';
@@ -225,7 +226,10 @@ export class ConsultationsService {
       }
       await this.audit.log(tx, auth, 'sign', 'prescription', rxId);
       // Saved with the signature and sent by the job queue, which tries again if WhatsApp is down.
-      await this.messaging.queue(tx, auth.clinicId, patient.mobile, this.prescriptionMessage(signed, patient, doctor), { patientId: patient.id });
+      // Not to a number someone only typed while booking by email: they open it in their account.
+      if (!(await contactOnly(tx, [patient])).size) {
+        await this.messaging.queue(tx, auth.clinicId, patient.mobile, this.prescriptionMessage(signed, patient, doctor), { patientId: patient.id });
+      }
       return signed;
     });
     this.jobs.kick();
@@ -244,6 +248,9 @@ export class ConsultationsService {
       });
       if (!rx) throw new NotFoundException('Prescription not found');
       if (rx.status !== PrescriptionStatus.SIGNED) throw new BadRequestException('Only signed prescriptions can be sent');
+      if ((await contactOnly(tx, [rx.patient])).size) {
+        throw new BadRequestException({ message: 'Not sent: this number was only typed in an online booking and is not proven to be the patient’s. They can open the prescription in their online account.', code: 'NUMBER_NOT_PROVEN' });
+      }
       await this.audit.log(tx, auth, 'resend', 'prescription', rxId);
       return rx;
     });
@@ -320,6 +327,8 @@ export class ConsultationsService {
     if (!full && auth.role !== Role.NURSE) throw new ForbiddenException('You are not treating this patient');
     if (!full) visit.prescription = null;
     const patient = await tx.patient.findUniqueOrThrow({ where: { id: visit.patientId } });
+    // Then a signed prescription does not go to WhatsApp, and the screen says so.
+    const numberTyped = (await contactOnly(tx, [patient])).size > 0;
     const history =
       !full
         ? []
@@ -329,7 +338,7 @@ export class ConsultationsService {
             take: 10,
             include: { prescription: true, doctor: { select: { name: true } } },
           });
-    return { ...visit, patient, history };
+    return { ...visit, patient, history, numberTyped };
   }
 
   private async mustVisit(tx: Tx, clinicId: string, id: string) {

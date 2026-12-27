@@ -14,6 +14,7 @@ import { addDays, istDate, istDateTime } from '../common/time';
 import { pageArgs, type Page } from '../common/paging';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { type JobRun, JobsService, PermanentJobError } from '../jobs/jobs.service';
+import { contactOnly } from '../portal/contact-only';
 import { MessagingService } from '../whatsapp/messaging.service';
 import { InvoiceStatus, MessageAuthor, PackageStatus, PaymentMethod, PaymentStatus, RefundStatus } from '../../generated/prisma/enums';
 import { lang, templateMessage } from '../reminders/reminder-texts';
@@ -283,7 +284,9 @@ export class BillingService implements OnModuleInit {
       const payment = reusable ?? await tx.payment.create({
         data: { clinicId, invoiceId, method: PaymentMethod.UPI_LINK, amountPaise: due, status: PaymentStatus.PENDING, recordedById: opts.auth?.userId },
       });
-      return { creds, inv, patient, clinic, payment, reused: !!reusable, stale: stale.filter((p) => p.gatewayLinkId).map((p) => p.gatewayLinkId!) };
+      // A number someone only typed while booking by email gets no bills.
+      const numberTyped = (await contactOnly(tx, [patient])).size > 0;
+      return { creds, inv, patient, clinic, payment, numberTyped, reused: !!reusable, stale: stale.filter((p) => p.gatewayLinkId).map((p) => p.gatewayLinkId!) };
     });
     await this.cancelLinks(clinicId, prep.stale);
 
@@ -310,7 +313,7 @@ export class BillingService implements OnModuleInit {
     }
 
     let sent = false;
-    if (opts.send) {
+    if (opts.send && !prep.numberTyped) {
       try {
         const l = lang(prep.patient.language);
         await this.messaging.send(
@@ -323,7 +326,7 @@ export class BillingService implements OnModuleInit {
         this.log.warn(`Payment link WhatsApp failed: ${(e as Error).message}`);
       }
     }
-    return { paymentId: prep.payment.id, url, amountPaise: prep.payment.amountPaise, sent, status: PaymentStatus.PENDING };
+    return { paymentId: prep.payment.id, url, amountPaise: prep.payment.amountPaise, sent, numberTyped: prep.numberTyped, status: PaymentStatus.PENDING };
   }
 
   /** Withdraws an unpaid link (staff changed their mind, or collected at the desk instead). */
@@ -484,7 +487,7 @@ export class BillingService implements OnModuleInit {
         });
         return {
           applied: true,
-          receipt: {
+          receipt: (await contactOnly(tx, [full.patient])).size ? undefined : {
             mobile: full.patient.mobile, name: full.patient.name, language: full.patient.language, patientId: full.patient.id,
             clinic: full.clinic.name, number: full.number, amountPaise: pay.amount,
           },

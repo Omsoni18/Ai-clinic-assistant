@@ -82,7 +82,7 @@ export default function ConsultPage() {
             </section>
           )}
         </div>
-        {isDoctor ? <Prescription visitId={visit.id} initial={visit.prescription} onError={setError} />
+        {isDoctor ? <Prescription visitId={visit.id} initial={visit.prescription} numberTyped={!!visit.numberTyped} onError={setError} />
           : <section className="card text-sm text-slate-500">{t('The doctor writes the prescription from their own login.')}</section>}
       </div>
     </Shell>
@@ -113,7 +113,7 @@ function Vitals({ visitId, initial, onError }: { visitId: string; initial: Recor
   );
 }
 
-function Prescription({ visitId, initial, onError }: { visitId: string; initial: Rx | null; onError: (e: string | null) => void }) {
+function Prescription({ visitId, initial, numberTyped, onError }: { visitId: string; initial: Rx | null; numberTyped: boolean; onError: (e: string | null) => void }) {
   const t = useT();
   const [rx, setRx] = useState<Rx | null>(initial);
   const [transcript, setTranscript] = useState(initial?.transcript ?? '');
@@ -172,7 +172,7 @@ function Prescription({ visitId, initial, onError }: { visitId: string; initial:
         <div className="flex items-center justify-between">
           <h2 className="h2">{t('Prescription')}</h2><span className="badge bg-emerald-50 text-emerald-700">{t('Signed')}</span>
         </div>
-        <p className="text-sm text-slate-600">{t('Sent to the patient on WhatsApp.')}</p>
+        <p className="text-sm text-slate-600">{numberTyped ? t('Not sent on WhatsApp: the number was only typed in an online booking. The patient can open it in their account.') : t('Sent to the patient on WhatsApp.')}</p>
         <button className="btn-primary" onClick={() => openPdf(`/prescriptions/${rx.id}/pdf`).catch((e) => onError(e.message))}>{t('Open PDF')}</button>
       </section>
     );

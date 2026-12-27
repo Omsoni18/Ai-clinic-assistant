@@ -190,7 +190,7 @@ function Booking() {
             </div>
             {!signedIn && (
               <div className="mt-4 rounded-xl border border-teal/20 bg-mint/50 p-4">
-                <p className="text-sm">To confirm, we send a one-time code to your {byEmail ? 'email' : 'mobile'}. Your number is shared only with {p.name} for this booking.</p>
+                <p className="text-sm">To confirm, we send a one-time code to your {byEmail ? 'email' : 'mobile'}. {byEmail ? <>Your number goes to {p.name}.</> : <>Your number is shared only with {p.name} for this booking.</>}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <label className="flex-1"><span className="sr-only">Mobile number</span><input className="pub-input" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} disabled={busy || codeSent} autoComplete="tel" /></label>
                   {byEmail && <label className="flex-1"><span className="sr-only">Email address</span><input className="pub-input" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={busy || codeSent} autoComplete="email" /></label>}

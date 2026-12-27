@@ -125,6 +125,8 @@ export class MessagingService implements OnModuleInit {
     const { message, phoneNumberId } = await this.db.tenant(clinicId, async (tx) => {
       const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { whatsappPhoneNumberId: true, suspendedAt: true } });
       if (clinic.suspendedAt) throw new Error("Clinic's account is paused; WhatsApp messages are not sent");
+      // The clinic may have corrected the number since this message was prepared.
+      if (patientId && !(await tx.patient.count({ where: { id: patientId, mobile: waId } }))) throw new Error("The patient's number changed");
       const message = await this.store(tx, clinicId, waId, msg, author, patientId);
       return { message, phoneNumberId: clinic.whatsappPhoneNumberId };
     });

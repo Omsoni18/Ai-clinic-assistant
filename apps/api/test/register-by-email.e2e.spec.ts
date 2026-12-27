@@ -1,6 +1,9 @@
 import type { INestApplication } from '@nestjs/common';
 import { AppointmentsService } from '../src/appointments/appointments.service';
+import { DiscoveryService } from '../src/discovery/discovery.service';
 import { AuthService } from '../src/auth/auth.service';
+import { BillingService } from '../src/billing/billing.service';
+import { RazorpayClient } from '../src/billing/razorpay.client';
 import { resetRateLimits } from '../src/common/rate-limit';
 import { accessCodeFor, adminLogin, bootApp, type FakeGemini, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse, verifiedContact } from './helpers';
 
@@ -19,7 +22,7 @@ describe('register and log in with only an email', () => {
     await resetDb();
     c = await seedClinic('Open Clinic', '93400');
     await verifiedContact(c.clinic.id, { phone: '+912651111111' });
-    await owner.doctorSchedule.create({ data: { clinicId: c.clinic.id, doctorId: c.doctor.id, weekday: 1, startTime: '14:00', endTime: '20:00' } });
+    await owner.doctorSchedule.create({ data: { clinicId: c.clinic.id, doctorId: c.doctor.id, weekday: 1, startTime: '14:00', endTime: '22:00' } });
     ({ app, gemini } = await bootApp());
     adminTok = (await adminLogin(app, '9555500021')).token;
     const tok = (await login(app, c.users.owner.mobile)).token;
@@ -185,6 +188,23 @@ describe('register and log in with only an email', () => {
     gemini.calls = [];
     await http(app, desk).post('/whatsapp/simulator').send({ from: TYPED, text: 'Send me my prescription' }).expect(201);
     expect(JSON.stringify(gemini.calls)).toContain('prescriptions are not sent here');
+    // Nor when the doctor signs, or staff send it or the bill themselves.
+    const before = await owner.message.count({ where: { conversation: { waId: `91${TYPED}` }, direction: 'OUT' } });
+    const doctor = (await login(app, c.users.doctor.mobile)).token;
+    const visit = await owner.visit.create({ data: { clinicId: c.clinic.id, appointmentId: r.body.appointmentId, patientId: r.body.patientId, doctorId: c.doctor.id } });
+    const rx = await owner.prescription.create({ data: { clinicId: c.clinic.id, visitId: visit.id, patientId: r.body.patientId, doctorId: c.doctor.id, advice: 'Rest' } });
+    await http(app, doctor).post(`/prescriptions/${rx.id}/sign`).expect(201);
+    expect((await http(app, doctor).get(`/visits/${visit.id}`).expect(200)).body.numberTyped).toBe(true);
+    expect((await http(app, desk).post(`/prescriptions/${rx.id}/resend`).expect(400)).body.code).toBe('NUMBER_NOT_PROVEN');
+    const spies = [
+      vi.spyOn(app.get(BillingService) as any, 'creds').mockResolvedValue({}),
+      vi.spyOn(app.get(RazorpayClient), 'createLink').mockResolvedValue({ id: 'plink_typed', shortUrl: 'https://rzp.io/x', status: 'created' } as never),
+    ];
+    try {
+      const inv = (await http(app, desk).post('/billing/invoices').send({ patientId: r.body.patientId, items: [{ description: 'Consultation', qty: 1, unitPaise: 50000 }] }).expect(201)).body;
+      expect((await http(app, desk).post(`/billing/invoices/${inv.id}/payment-link`).send({ send: true })).body).toMatchObject({ sent: false, numberTyped: true });
+    } finally { spies.forEach((s) => s.mockRestore()); }
+    expect(await owner.message.count({ where: { conversation: { waId: `91${TYPED}` }, direction: 'OUT' } })).toBe(before);
     // The portal, with the number proved by SMS.
     const holder = (await login(app, TYPED, 'patient')).token;
     expect((await owner.user.findUniqueOrThrow({ where: { mobile: `91${TYPED}` } })).mobileVerifiedAt).not.toBeNull();
@@ -225,6 +245,40 @@ describe('register and log in with only an email', () => {
       return real(...a);
     }) as any);
     try { expect((await verify('racing@example.com', code, { register: true }).expect(400)).body.code).toBe('INVALID_OTP'); } finally { spy.mockRestore(); }
+  });
+
+  it('an email added for someone can be confirmed by them at the same address', async () => {
+    const m = '9340099992';
+    const { token } = await login(app, m, 'patient');
+    await owner.user.update({ where: { mobile: `91${m}` }, data: { email: 'given@example.com', emailVerifiedAt: null } });
+    await http(app, token).post('/auth/step-up/verify').send({ code: (await http(app, token).post('/auth/step-up/request').expect(200)).body.devCode }).expect(200);
+    const { devCode } = (await http(app, token).post('/auth/email/request').send({ email: 'given@example.com' }).expect(200)).body;
+    await http(app, token).post('/auth/email/verify').send({ code: devCode }).expect(200);
+    expect((await owner.user.findUniqueOrThrow({ where: { mobile: `91${m}` } })).emailVerifiedAt).not.toBeNull();
+    expect((await http(app, token).post('/auth/email/request').send({ email: 'given@example.com' }).expect(400)).body.code).toBe('SAME_EMAIL');
+  });
+
+  it('a booking that lands between another one’s checks and its save is seen by it', async () => {
+    const svc = app.get(DiscoveryService) as any;
+    // Runs `first` just after the other booking has read who it may book for.
+    const meanwhile = (first: () => Promise<unknown>) => {
+      const real = svc.db.tenant.bind(svc.db);
+      const spy = vi.spyOn(svc.db, 'tenant').mockImplementation((async (...a: unknown[]) => { spy.mockRestore(); await first(); return real(...a); }) as any);
+      return spy;
+    };
+    const { token } = await signIn('two.tabs@example.com');
+    const days = { a: at('20:00'), b: at('20:30'), c: at('21:00'), d: at('21:30') };
+    let one: any;
+    meanwhile(async () => { one = await book(token, { startsAt: days.a, name: 'Same Person', mobile: '9340022221' }); });
+    const two = await book(token, { startsAt: days.b, name: 'Same Person', mobile: '9340022221' });
+    expect([one.status, two.status]).toEqual([201, 201]);
+    expect(two.body.patientId).toBe(one.body.patientId);
+    // The holder of a number never gets someone who only typed it, even one added this moment.
+    const holder = (await login(app, '9340022233', 'patient')).token;
+    meanwhile(async () => { one = await book(token, { startsAt: days.c, name: 'Private Name', mobile: '9340022233' }); });
+    const guess = await book(holder, { startsAt: days.d });
+    expect([one.status, guess.status]).toEqual([201, 400]);
+    expect(JSON.stringify(guess.body)).not.toContain('Private');
   });
 
   it('a code to confirm it is you, or to change your email, works only for the account that asked', async () => {

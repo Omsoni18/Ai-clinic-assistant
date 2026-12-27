@@ -476,30 +476,36 @@ export class DiscoveryService {
     if (!mobile) throw new BadRequestException({ message: 'Enter a mobile number the provider can reach you on.', code: 'MOBILE_NEEDED' });
     const proven = !!user.mobile && !!user.mobileVerifiedAt;
     // A record this person made by booking stays theirs to book on, even after they unlinked it.
-    const own = proven ? null : await this.db.system((tx) => tx.patientLink.findMany({
-      where: { userId, OR: [{ revokedAt: null }, { method: 'booking' }] }, select: { id: true, patientId: true, mobile: true, revokedAt: true },
-    }));
-    // With a proven number: everyone on it, except people whose booking only gave it as a contact.
-    // Those they linked themselves, with the date of birth, stay bookable.
-    const typed = !proven ? [] : await this.db.system(async (tx) => {
-      const others = await contactOnly(tx, await tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, mobile: true } }));
-      const linked = await tx.patientLink.findMany({ where: { userId, mobile, revokedAt: null, patientId: { in: [...others] } }, select: { patientId: true } });
-      return [...others].filter((id) => !linked.some((l) => l.patientId === id));
-    });
-    const reachable = {
-      mobile, erasedAt: null,
-      ...(own ? { id: { in: own.filter((l) => !user.mobile || l.mobile === mobile).map((l) => l.patientId) } } : typed.length ? { id: { notIn: typed } } : {}),
+    // Read again once this booking holds the number's lock: another one may have added a record meanwhile.
+    const reach = async (tx: Tx) => {
+      const own = proven ? null : await tx.patientLink.findMany({
+        where: { userId, OR: [{ revokedAt: null }, { method: 'booking' }] }, select: { id: true, patientId: true, mobile: true, revokedAt: true },
+      });
+      // With a proven number: everyone on it, except people whose booking only gave it as a contact.
+      // Those they linked themselves, with the date of birth, stay bookable.
+      let typed: string[] = [];
+      if (proven) {
+        const others = await contactOnly(tx, await tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, mobile: true } }));
+        const linked = await tx.patientLink.findMany({ where: { userId, mobile, revokedAt: null, patientId: { in: [...others] } }, select: { patientId: true } });
+        typed = [...others].filter((id) => !linked.some((l) => l.patientId === id));
+      }
+      const reachable = {
+        mobile, erasedAt: null,
+        ...(own ? { id: { in: own.filter((l) => !user.mobile || l.mobile === mobile).map((l) => l.patientId) } } : typed.length ? { id: { notIn: typed } } : {}),
+      };
+      return { own, reachable };
     };
+    const { own: ownAnywhere, reachable: reachableAnywhere } = await this.db.system(reach);
     const startsAt = new Date(input.startsAt);
     if (Number.isNaN(startsAt.getTime())) throw new BadRequestException('Bad time');
 
     // The same person cannot hold two appointments at the same time, at any provider, nor by giving another contact number.
     // Chosen from the list, or the only one here: their saved name says who it is.
     const chosen = input.patientId || !input.name
-      ? await this.db.system((tx) => tx.patient.findMany({ where: { AND: [{ clinicId: c.id, ...reachable }, ...(input.patientId ? [{ id: input.patientId }] : [])] }, select: { name: true }, take: 2 }))
+      ? await this.db.system((tx) => tx.patient.findMany({ where: { AND: [{ clinicId: c.id, ...reachableAnywhere }, ...(input.patientId ? [{ id: input.patientId }] : [])] }, select: { name: true }, take: 2 }))
       : [];
     const who = chosen.length === 1 ? chosen[0].name : input.patientId ? undefined : input.name;
-    const samePerson = own && who ? { id: { in: own.map((l) => l.patientId) }, erasedAt: null } : reachable;
+    const samePerson = ownAnywhere && who ? { id: { in: ownAnywhere.map((l) => l.patientId) }, erasedAt: null } : reachableAnywhere;
     const clash = await this.db.system((tx) => tx.appointment.count({
       where: {
         patient: { ...samePerson, ...(who ? { name: { equals: who.trim(), mode: 'insensitive' as const } } : {}) },
@@ -519,6 +525,8 @@ export class DiscoveryService {
         const at = await this.appts.branchAt(tx, c.id, input.doctorId, startsAt);
         if (!at || at.id !== input.branchId) throw new BadRequestException({ message: 'That time is not at the chosen branch', code: 'WRONG_BRANCH' });
       }
+      await lockNumber(tx, c.id, mobile);
+      const { own, reachable } = await reach(tx);
       const mine = await tx.patient.findMany({ where: { clinicId: c.id, ...reachable }, select: { id: true, name: true }, orderBy: { createdAt: 'asc' } });
       let patientId = input.patientId;
       if (patientId) {
@@ -529,7 +537,6 @@ export class DiscoveryService {
       } else if (input.name) {
         const same = mine.find((p) => norm(p.name) === norm(input.name));
         // Whoever holds this number may have replied STOP here before: a new record on it stays silent too.
-        if (!same) await lockNumber(tx, c.id, mobile);
         const stopped = !same && (await wantsSilence(tx, c.id, mobile));
         patientId = same?.id ?? (await tx.patient.create({ data: { clinicId: c.id, name: input.name.trim(), mobile, ageYears: input.ageYears, remindersOptOut: stopped } })).id;
         if (!same) {

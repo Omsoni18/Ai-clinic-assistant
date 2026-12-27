@@ -276,7 +276,8 @@ export class AuthService {
   /** Sends a code to a new email for the signed-in person. Replacing an email they already have needs a fresh step-up (controller). */
   async emailChangeRequest(userId: string, email: string, meta: SessionMeta = {}) {
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
-    if (user.email === email) throw new BadRequestException({ message: 'That is already your email.', code: 'SAME_EMAIL' });
+    // The same address may be confirmed: an organisation owner may have added it for them.
+    if (user.email === email && user.emailVerifiedAt) throw new BadRequestException({ message: 'That is already your email.', code: 'SAME_EMAIL' });
     return this.requestOtp(contactOf(user), meta, 'email_change', email, false, userId);
   }
 

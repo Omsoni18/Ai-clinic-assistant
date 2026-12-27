@@ -109,18 +109,13 @@ the old value somewhere safe for a week or so, and put it back if you go back to
 ### Going back past email-only accounts
 
 The release that lets people register with only an email makes `users.mobile` optional
-(`20261228090000_email_only_accounts`). **Do not go back to an older release once someone has registered
-that way.** The older release treats the number they typed for a booking as proven, so whoever holds
-that number could get their bills and prescriptions on WhatsApp, or open their record online.
+(`20261228090000_email_only_accounts`). **Do not go back to a release from before it.** Older releases
+treat every number typed in a booking or at sign-up as proven, so whoever holds that number could get
+someone else's bills and prescriptions on WhatsApp, or see their name and records online.
 
-Check first, in Supabase's SQL editor: `SELECT count(*) FROM users WHERE mobile IS NULL;`
-
-- **0:** going back is safe. The older release runs on the changed database.
-- **More than 0:** fix the problem and release forward. If the site must not wait, suspend the service
-  in Render instead of going back.
-
-Release watch follows this too: it never puts back a release from before this one. It emails you that
-the site is down, and you decide with the check above.
+Fix the problem and release forward. If the site must not stay up meanwhile, suspend the service in
+Render. Release watch follows this too: it never puts back a release from before this one, and only
+emails you that the site is down.
 
 Do not delete those accounts, make `users.mobile` required again, or restore an older backup to go
 back: that would lose real bookings.
