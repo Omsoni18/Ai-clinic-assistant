@@ -1,0 +1,33 @@
+# Checks the live site every 10 minutes. If a release from the last few hours has left it down, puts
+# the release before it back. See docs/RENDER.md, "Bad releases".
+#
+# Settings → Secrets and variables → Actions:
+#   Variables: APP_URL (https://<app>.onrender.com), RENDER_SERVICE_ID (srv-...)
+#   Secret:    RENDER_API_KEY. Without it a dead site only fails this check, which emails you.
+name: Release watch
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-watch
+
+jobs:
+  watch:
+    if: vars.APP_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: deploy }
+      - run: node deploy/release-watch.mjs
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          HEAD_COMMIT: ${{ github.sha }}

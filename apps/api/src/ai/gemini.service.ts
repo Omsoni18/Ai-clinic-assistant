@@ -16,6 +16,8 @@ export class MissingAiKeyError extends Error {
  */
 /** Busy, overloaded or over the free limit: worth one try on the fallback model. */
 const BUSY = new Set([429, 500, 502, 503, 504]);
+/** One attempt may take this long (a long dictation is the slowest); then staff take over. */
+const ATTEMPT_TIMEOUT_MS = 45_000;
 
 @Injectable()
 export class GeminiService {
@@ -54,7 +56,7 @@ export class GeminiService {
     return this.api.models.generateContent({
       model,
       ...params,
-      config: { ...params.config, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 2 } } },
+      config: { ...params.config, httpOptions: { timeout: ATTEMPT_TIMEOUT_MS, retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 2 } } },
     });
   }
 }

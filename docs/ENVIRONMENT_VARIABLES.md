@@ -81,6 +81,19 @@ With `NODE_ENV=production` the API refuses to start when `JWT_SECRET` is missing
 | `TRIAL_DAYS`, `PLATFORM_LEGAL_NAME`, `PLATFORM_GSTIN`, `PLATFORM_ADDRESS` | Rec | Plan trial length and the platform's details on subscription invoices. |
 | `BACKUP_ENCRYPTION_KEY` | Rec | 64 hex characters. Key for backup files (falls back to `DATA_ENCRYPTION_KEY`; keep a copy off the server). |
 | `BACKUP_DIR`, `BACKUP_KEEP` | Opt | Where backups go and how many to keep (default 14). |
+| `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | Rec | Bucket for the daily automatic backup (`docs/BACKUP.md`). Off until all four are set. |
+| `BACKUP_S3_REGION`, `BACKUP_SCHEDULE_ENABLED` | Opt | Region, worked out from the endpoint for Backblaze B2, Cloudflare R2 and AWS; set it for others. `false` stops the daily schedule. |
+
+### Logs, speed, tracing, time limits
+
+See `docs/RELIABILITY.md`.
+
+| Variable | Need | What it does |
+|---|---|---|
+| `LOG_FORMAT`, `LOG_DEBUG` | Opt | `json` (default in production) or `text`. `LOG_DEBUG=true` adds debug lines. |
+| `P95_TARGET_MS` | Opt | p95 answer time above this is logged as a warning (default 1500). |
+| `REQUEST_TIMEOUT_MS` | Opt | A request without an answer after this long gets a 503 (default 120000). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME` | Opt | Turns on OpenTelemetry tracing and says where to send it. Off when empty. |
 
 ## Web (`apps/web`)
 

@@ -1,4 +1,4 @@
-import { API_URL } from './api';
+import { API_URL, timedFetch } from './api';
 
 /** Public directory: no sign-in, no token, no cookies. Only verified listing fields come back. */
 
@@ -107,7 +107,7 @@ export interface Featured {
 }
 
 export async function pub<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { ...init, credentials: 'omit', headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } });
+  const res = await timedFetch(`${API_URL}${path}`, { ...init, credentials: 'omit', headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((data as { message?: string }).message ?? `Request failed (${res.status})`);
   return data as T;

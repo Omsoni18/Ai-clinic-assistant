@@ -7,7 +7,7 @@
 //                                 Supabase's built-in web API roles (anon, authenticated), so the
 //                                 tables are reachable only through this app.
 const { createRequire } = require('node:module');
-const requireApi = createRequire('/app/apps/api/package.json');
+const requireApi = createRequire(require('node:path').join(__dirname, '../../apps/api/package.json'));
 const { Client } = requireApi('pg');
 
 const ownerUrl = process.env.DATABASE_OWNER_URL;

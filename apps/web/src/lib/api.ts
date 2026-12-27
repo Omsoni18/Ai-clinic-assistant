@@ -28,6 +28,24 @@ export function onStepUp(fn: (() => Promise<boolean>) | null) {
   stepUpHandler = fn;
 }
 
+/**
+ * Gives up on a request after a while, so a dead connection shows a message instead of loading
+ * forever. Changes (uploads, dictation) wait longer than the API's own two-minute limit.
+ */
+const READ_TIMEOUT_MS = 60_000;
+const WRITE_TIMEOUT_MS = 150_000;
+export async function timedFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const read = ['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase());
+  // Browsers from before 2022 lack AbortSignal.timeout; they wait as they always did.
+  const signal = init.signal ?? AbortSignal.timeout?.(read ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal });
+  } catch (e) {
+    if ((e as Error).name === 'TimeoutError') throw new ApiError(0, 'The server took too long to answer. Check your connection and try again.');
+    throw e;
+  }
+}
+
 /** Paths where a 401 is an answer to show, not a reason to leave the page. */
 const NO_REDIRECT = ['/auth/otp', '/auth/me', '/auth/mfa', '/auth/step-up'];
 
@@ -51,7 +69,7 @@ async function call<T>(path: string, init: RequestInit & { json?: unknown } = {}
     headers.set('Content-Type', 'application/json');
     body = JSON.stringify(init.json);
   }
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers, body, credentials: 'same-origin' });
+  const res = await timedFetch(`${API_URL}${path}`, { ...init, headers, body, credentials: 'same-origin' });
   const type = res.headers.get('content-type') ?? '';
   const data = type.includes('application/json') ? await res.json() : await res.blob();
   const code = (data as { code?: string })?.code;
