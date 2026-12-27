@@ -38,7 +38,7 @@ export function Thread({ messages, onChoice, patientSide = false }: { messages: 
                   ))}
                 </div>
               )}
-              <div className="mt-0.5 text-right text-[10px] text-slate-400">{timeIST(m.createdAt)}{m.status === 'failed' ? ` · ${t('not sent')}` : ''}</div>
+              <div className="mt-0.5 text-right text-[10px] text-slate-400">{timeIST(m.createdAt)}{m.status === 'failed' ? ` · ${t('not sent')}` : m.status === 'sending' ? ` · ${t('Sending…')}` : ''}</div>
             </div>
           </div>
         );

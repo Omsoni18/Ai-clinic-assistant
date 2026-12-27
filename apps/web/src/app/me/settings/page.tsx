@@ -7,6 +7,7 @@ import { useSession } from '@/lib/session';
 import { ErrorNote } from '@/components/Shell';
 import { LinkClinics, type Links } from '@/components/portal/LinkClinics';
 import { Panel, PageTitle, PortalShell, usePortal } from '@/components/portal/PortalShell';
+import { CardsSkeleton } from '@/components/States';
 
 /**
  * Portal settings: language, which providers' records show here, and signing out elsewhere.
@@ -41,9 +42,10 @@ function Body() {
           </div>
         </Panel>
       </div>
+      {!links && !error && <CardsSkeleton n={1} grid="" box="h-56" />}
       {links && links.available.length > 0 && <LinkClinics available={links.available} onLinked={async () => { await load(); await reload(); }} />}
-      <Panel title={t('Linked providers')}>
-        {!links ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : links.linked.length === 0 ? <p className="text-sm text-slate-600">{t('No linked records yet.')}</p> : (
+      {links && <Panel title={t('Linked providers')}>
+        {links.linked.length === 0 ? <p className="text-sm text-slate-600">{t('No linked records yet.')}</p> : (
           <ul className="divide-y divide-ink/15 text-sm">
             {links.linked.map((c) => (
               <li key={c.clinicId} className="flex flex-wrap items-center justify-between gap-2 py-2">
@@ -54,7 +56,7 @@ function Body() {
           </ul>
         )}
         <p className="mt-3 text-xs text-muted">{t('Unlinking hides that provider’s records here and withdraws your consent. The provider keeps its own records.')}</p>
-      </Panel>
+      </Panel>}
     </div>
   );
 }

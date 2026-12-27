@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
 import { ErrorNote } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
+import { LinesSkeleton } from '@/components/States';
 
 interface Summary { count: number; errors: number; p50: number; p95: number; p99: number }
 interface Report {
@@ -24,7 +25,7 @@ export function Reliability() {
     setError(null);
     api<Report>(`/admin/reliability?hours=${hours}`).then(setR).catch((e) => setError(e.message));
   }, [hours]);
-  if (!r) return error ? <ErrorNote error={error} /> : <p className="text-sm text-slate-500">{t('Loading…')}</p>;
+  if (!r) return error ? <ErrorNote error={error} /> : <LinesSkeleton />;
   const { latency, backup } = r;
   const slow = latency.overall.p95 > latency.targetMs;
   return (

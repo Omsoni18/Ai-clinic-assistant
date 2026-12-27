@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, timeIST } from '@/lib/api';
 import { can, useSession } from '@/lib/session';
 import { useT } from '@/lib/i18n';
+import { useFreshReads } from '@/lib/fresh';
 
 interface Entry {
   id: string; status: 'WAITING' | 'BOOKED' | 'CLOSED'; source: string; note: string | null; closedReason: string | null; createdAt: string;
@@ -19,20 +20,37 @@ export function WaitlistPanel({ date, doctorId, refresh, onError }: { date: stri
   const t = useT();
   const { session } = useSession();
   const [rows, setRows] = useState<Entry[]>([]);
+  // Removals on their way to the server. The row dims at once but keeps showing an open offer,
+  // because the patient can still take it until the server has closed it.
+  const [removing, setRemoving] = useState<string[]>([]);
+  const reads = useFreshReads();
+  const showing = useRef('');
+  showing.current = `${date} ${doctorId}`;
 
   const load = useCallback(() => {
+    const current = () => showing.current === `${date} ${doctorId}`;
+    const read = reads.ask();
     const q = new URLSearchParams({ date, ...(doctorId ? { doctorId } : {}) });
-    api(`/waitlist?${q}`).then(setRows).catch((e) => onError(e.message));
-  }, [date, doctorId, onError]);
+    api(`/waitlist?${q}`).then((r) => { if (current() && reads.counts(read)) { reads.show(read); setRows(r); } }).catch((e) => { if (current()) onError(e.message); });
+  }, [date, doctorId, onError, reads]);
+  // For use after a removal: by then another day or doctor may have been picked.
+  const reload = useRef(load);
+  reload.current = load;
 
   useEffect(() => { load(); }, [load, refresh]);
 
   if (!rows.length) return null;
-  const waiting = rows.filter((r) => r.status === 'WAITING').length;
+  const waiting = rows.filter((r) => r.status === 'WAITING' && !removing.includes(r.id)).length;
 
   const remove = async (id: string) => {
-    try { await api(`/waitlist/${id}/remove`, { method: 'POST' }); load(); }
-    catch (e) { onError((e as Error).message); }
+    setRemoving((r) => [...r, id]);
+    try {
+      await api(`/waitlist/${id}/remove`, { method: 'POST' });
+      reads.drop();
+      setRows((r) => r.map((x) => (x.id === id ? { ...x, status: 'CLOSED' } : x)));
+      reload.current();
+    } catch (e) { onError((e as Error).message); }
+    finally { setRemoving((r) => r.filter((x) => x !== id)); }
   };
 
   return (
@@ -46,7 +64,7 @@ export function WaitlistPanel({ date, doctorId, refresh, onError }: { date: stri
       </p>
       <ul className="divide-y divide-slate-100">
         {rows.map((r, i) => (
-          <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <li key={r.id} className={`flex flex-wrap items-center justify-between gap-2 py-2 transition-opacity ${removing.includes(r.id) ? 'opacity-60' : ''}`}>
             <div className="min-w-0">
               <div className="font-medium">
                 <span className="mr-2 text-slate-400 tabular-nums">{i + 1}.</span>{r.patient.name}
@@ -71,7 +89,7 @@ export function WaitlistPanel({ date, doctorId, refresh, onError }: { date: stri
               )}
               {r.status === 'CLOSED' && <span className="badge bg-slate-100 text-slate-500">{t(r.closedReason ?? 'Closed')}</span>}
               {r.status === 'WAITING' && can(session?.role, 'RECEPTIONIST', 'DOCTOR') && (
-                <button className="btn-secondary btn-sm" onClick={() => remove(r.id)}>{t('Remove')}</button>
+                <button className="btn-secondary btn-sm" disabled={removing.includes(r.id)} onClick={() => remove(r.id)}>{removing.includes(r.id) ? t('Removing…') : t('Remove')}</button>
               )}
             </div>
           </li>

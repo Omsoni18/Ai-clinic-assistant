@@ -9,6 +9,7 @@ import type { AppointmentsResponse, PortalAppointment } from '@/lib/portal';
 import { ErrorNote } from '@/components/Shell';
 import { AppointmentCard } from '@/components/portal/AppointmentCard';
 import { PageTitle, PortalShell } from '@/components/portal/PortalShell';
+import { CardsSkeleton, EmptyState } from '@/components/States';
 
 const TABS: { key: string; label: string; match: (a: PortalAppointment) => boolean }[] = [
   { key: 'all', label: tk('All'), match: () => true },
@@ -53,8 +54,11 @@ function List() {
         })}
       </div>
       <ErrorNote error={error} />
-      {data === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : shown.length === 0 ? (
-        <p className="border-[0.8px] border-dashed border-ink/60 p-5 text-sm text-slate-600">{t('No appointments here.')}</p>
+      {data === null ? !error && <CardsSkeleton n={2} grid="gap-3 lg:grid-cols-2" box="h-52" /> : shown.length === 0 ? (
+        <EmptyState icon="calendar" framed title={data.appointments.length ? t('No appointments here.') : t('No appointments yet')}
+          action={data.appointments.length ? <button className="btn-secondary" onClick={() => setTab('all')}>{t('All appointments')}</button> : <Link href="/me/book" className="btn-primary">+ {t('Add New Appointment')}</Link>}>
+          {!data.appointments.length && t('Book with a doctor, clinic, hospital, diagnostic centre, company or finance office.')}
+        </EmptyState>
       ) : (
         <div className="grid gap-3 lg:grid-cols-2">{shown.map((a) => <AppointmentCard key={a.id} a={a} onChanged={load} />)}</div>
       )}

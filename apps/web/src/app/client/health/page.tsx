@@ -6,7 +6,8 @@ import { api, dateLabel } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { tk, useT } from '@/lib/i18n';
 import { ErrorNote, Shell, STATUS_LABEL } from '@/components/Shell';
-import { AreaHeader, Dot, Loading, Stat } from '@/components/ClientUi';
+import { AreaHeader, Dot, Stat } from '@/components/ClientUi';
+import { LinesSkeleton, OverviewSkeleton } from '@/components/States';
 
 interface Health {
   doctors: {
@@ -34,13 +35,14 @@ export default function HealthArea() {
   const t = useT();
   const { session } = useSession();
   const [d, setD] = useState<Health | null>(null);
-  const [me, setMe] = useState<DoctorProfile | null>(null);
+  const [me, setMe] = useState<DoctorProfile | null | undefined>(undefined); // undefined until known
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(() => api<Health>('/client/health').then(setD).catch((e) => setError(e.message)), []);
+  const doctorId = session?.doctorId;
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (session?.doctorId) api<DoctorProfile>('/client/doctor-profile').then(setMe).catch(() => undefined); }, [session?.doctorId]);
+  useEffect(() => { if (doctorId) api<DoctorProfile>('/client/doctor-profile').then(setMe).catch(() => setMe(null)); }, [doctorId]);
 
   const verify = async (id: string) => {
     setBusy(id); setError(null);
@@ -52,7 +54,7 @@ export default function HealthArea() {
     <Shell>
       <AreaHeader no="03" title={t('Health')} note={t('Doctors, branches and today’s work as counts. Patient records open only through the care relationship, never because of this page.')} />
       <ErrorNote error={error} />
-      {!d ? <Loading /> : (
+      {!d ? !error && <OverviewSkeleton /> : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
             <Stat label={t('Appointments today')} value={d.today.total} />
@@ -63,6 +65,8 @@ export default function HealthArea() {
 
           <div className="border-[0.8px] border-ink bg-surface px-4 py-2 text-sm">{t(ACCESS[d.myClinicalAccess])}</div>
 
+          {/* Keeps the card's place above the table while it loads. */}
+          {doctorId && me === undefined && <section className="card h-48 sm:h-[152px]"><LinesSkeleton lines={4} /></section>}
           {me && (
             <section className="card space-y-3">
               <h2 className="h2">{t('Your doctor profile')}</h2>

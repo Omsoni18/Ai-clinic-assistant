@@ -6,6 +6,7 @@ import { api, timeIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { useSession } from '@/lib/session';
 import { tk, useT } from '@/lib/i18n';
+import { Bone, Waiting } from '@/components/States';
 
 type View = 'day' | 'week' | 'month';
 type Status = 'BOOKED' | 'CHECKED_IN' | 'IN_CONSULTATION' | 'DONE' | 'NO_SHOW' | 'CANCELLED';
@@ -58,6 +59,7 @@ export default function CalendarPage() {
   const [doctorId, setDoctorId] = useState('');
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false); // the calendar itself could not be read
   const lang = typeof document !== 'undefined' ? document.documentElement.lang || 'en' : 'en';
   const [from, to] = useMemo(() => range(view, anchor), [view, anchor]);
 
@@ -70,7 +72,7 @@ export default function CalendarPage() {
 
   const load = useCallback(() => {
     const q = new URLSearchParams({ from, to, ...(doctorId ? { doctorId } : {}) });
-    api<Data>(`/appointments/calendar?${q}`).then((d) => { setData(d); setError(null); }).catch((e) => setError(e.message));
+    api<Data>(`/appointments/calendar?${q}`).then((d) => { setData(d); setError(null); }).catch((e) => { setError(e.message); setFailed(true); });
   }, [from, to, doctorId]);
   useEffect(() => { load(); const id = setInterval(load, 60_000); return () => clearInterval(id); }, [load]);
 
@@ -112,14 +114,14 @@ export default function CalendarPage() {
             <button className="btn-secondary btn-sm" onClick={() => step(1)} aria-label={t('Next')}>›</button>
           </div>
           <label className="sr-only" htmlFor="cal-doctor">{t('Doctor')}</label>
-          <select id="cal-doctor" className="input !w-auto !py-1.5 text-sm" value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
+          <select id="cal-doctor" className="input !w-48 !py-1.5 text-sm" value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
             <option value="">{t('All doctors')}</option>
             {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </div>
       </div>
       <ErrorNote error={error} />
-      {data === null && !error ? <p className="card p-6 text-sm text-slate-500">{t('Loading…')}</p> : view === 'month' ? (
+      {data === null && !failed ? <CalendarSkeleton view={view} /> : view === 'month' ? (
         <div className="card overflow-x-auto p-0">
           <div className="grid min-w-[700px] grid-cols-7 border-b border-ink/10 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">
             {monthGrid(anchor).slice(0, 7).map((d) => <div key={d} className="px-2 py-2">{fmt(d, { weekday: 'short' }, lang)}</div>)}
@@ -177,5 +179,17 @@ export default function CalendarPage() {
       )}
       <p className="mt-4 text-xs text-slate-500">{t('To check in, move or cancel an appointment, open it from Today on that date.')} <Link href="/today" className="underline">{t('Open Today')}</Link></p>
     </Shell>
+  );
+}
+
+/** Empty day columns (or month squares) in the calendar's own grid. */
+function CalendarSkeleton({ view }: { view: View }) {
+  if (view === 'month') return <Waiting className="card p-0"><Bone className="h-[36rem] w-full" /></Waiting>;
+  return (
+    <Waiting className={`grid gap-3 ${view === 'week' ? 'md:grid-cols-7' : ''}`}>
+      {Array.from({ length: view === 'week' ? 7 : 1 }, (_, i) => (
+        <div key={i} className="card space-y-3 p-3"><Bone className="h-3 w-10" /><Bone className="h-5 w-16" /><Bone className="h-10 w-full" /></div>
+      ))}
+    </Waiting>
   );
 }
