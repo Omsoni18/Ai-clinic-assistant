@@ -54,6 +54,8 @@ import { AssistantService } from './discovery/assistant.service';
 import { ContactsAdminController, ContactReportsController, ContactsController } from './contacts/contacts.controller';
 import { ContactsService } from './contacts/contacts.service';
 import { ContactDelivery } from './contacts/contact-delivery';
+import { BackupScheduler } from './backup/scheduler';
+import { LatencyMonitor } from './observability/latency-monitor';
 
 @Module({
   imports: [DbModule, AiModule],
@@ -116,6 +118,8 @@ import { ContactDelivery } from './contacts/contact-delivery';
     AssistantService,
     ContactsService,
     ContactDelivery,
+    BackupScheduler,
+    LatencyMonitor,
   ],
 })
 export class AppModule implements NestModule {

@@ -104,9 +104,9 @@ describe('security rules that must hold for the whole app', () => {
     it('no query is built from text: only parameterised queries are used', () => {
       const bad = sources(join(__dirname, '../src')).filter((f) => /\$(queryRaw|executeRaw)Unsafe|Prisma\.raw\(|\$(queryRaw|executeRaw)(<[^`]*>)?\(/.test(readFileSync(f, 'utf8')));
       expect(bad).toEqual([]);
-      // Direct database clients exist only in the backup tool, which takes nothing from a request.
+      // Direct database clients exist only in the backup code, which takes nothing from a request.
       const direct = sources(join(__dirname, '../src')).filter((f) => /from 'pg'/.test(readFileSync(f, 'utf8'))).map((f) => f.split('/').pop());
-      expect(direct).toEqual(['backup.ts']);
+      expect(direct.sort()).toEqual(['backup.ts', 'scheduler.ts']);
     });
 
     it('SQL typed into search boxes is only text', async () => {
