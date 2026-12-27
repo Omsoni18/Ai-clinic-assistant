@@ -144,8 +144,9 @@ export class AuthService {
    * login page cannot be used to find out who is registered. (By email this cannot hold: a number
    * without an account has no address to send to.) `register`: asked on the Register page.
    * `mobile` may also be an email address, for someone who signs in with only an email.
+   * `forUser`: the signed-in account asking (step-up, email change); only that account can use the code.
    */
-  async requestOtp(mobile: string, meta: SessionMeta = {}, purpose: OtpPurpose = 'login', typedEmail?: string, register = false) {
+  async requestOtp(mobile: string, meta: SessionMeta = {}, purpose: OtpPurpose = 'login', typedEmail?: string, register = false, forUser?: string) {
     await this.limits.enforce(`otp-req-ip:${meta.ip ?? 'unknown'}`, env.otpIpRequestsPer15Min, MIN15,
       'Too many codes requested from this network. Try again in 15 minutes.');
     await this.assertNotLocked(mobile);
@@ -169,7 +170,7 @@ export class AuthService {
     if (recent >= env.otpCodesPer15Min) {
       throw new HttpException({ message: 'Too many codes requested. Try again in 15 minutes.', code: 'RATE_LIMITED' }, HttpStatus.TOO_MANY_REQUESTS);
     }
-    const owner = isEmail(mobile) ? await this.db.system((tx) => tx.user.findUnique({ where: { email: mobile }, select: { id: true } })) : null;
+    const owner = forUser ? { id: forUser } : isEmail(mobile) ? await this.db.system((tx) => tx.user.findUnique({ where: { email: mobile }, select: { id: true } })) : null;
     const code = String(randomInt(100000, 1000000));
     await this.db.system((tx) =>
       tx.otpCode.create({
@@ -197,7 +198,8 @@ export class AuthService {
     await this.assertNotLocked(mobile);
     const otp = await this.db.system((tx) =>
       tx.otpCode.findFirst({
-        where: { mobile, purpose, consumedAt: null, expiresAt: { gt: new Date() } },
+        // A signed-in person's code counts only for the account that asked: an email can move to another one.
+        where: { mobile, purpose, consumedAt: null, expiresAt: { gt: new Date() }, ...(userId ? { userId } : {}) },
         orderBy: { createdAt: 'desc' },
       }),
     );
@@ -275,7 +277,7 @@ export class AuthService {
   async emailChangeRequest(userId: string, email: string, meta: SessionMeta = {}) {
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
     if (user.email === email) throw new BadRequestException({ message: 'That is already your email.', code: 'SAME_EMAIL' });
-    return this.requestOtp(contactOf(user), meta, 'email_change', email);
+    return this.requestOtp(contactOf(user), meta, 'email_change', email, false, userId);
   }
 
   async currentEmail(userId: string) {
@@ -843,7 +845,7 @@ export class AuthService {
   async stepUpRequest(userId: string, meta: SessionMeta = {}) {
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
     if (user.mfaEnabledAt) return { method: 'authenticator' as const };
-    return { method: 'otp' as const, ...(await this.requestOtp(contactOf(user), meta, 'step_up')) };
+    return { method: 'otp' as const, ...(await this.requestOtp(contactOf(user), meta, 'step_up', undefined, false, userId)) };
   }
 
   /** Re-checks the person (authenticator code if they have one, else a fresh SMS code) before a sensitive action. */

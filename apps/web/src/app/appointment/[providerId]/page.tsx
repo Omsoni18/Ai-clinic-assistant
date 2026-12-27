@@ -196,6 +196,7 @@ function Booking() {
                   {byEmail && <label className="flex-1"><span className="sr-only">Email address</span><input className="pub-input" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={busy || codeSent} autoComplete="email" /></label>}
                   {!codeSent && <button className="pub-btn-primary" disabled={busy || !phoneOk || (byEmail && !/^\S+@\S+\.\S+$/.test(email.trim())) || !name.trim()} onClick={sendCode}>Send code</button>}
                 </div>
+                {byEmail && <p className="mt-2 text-xs text-slate-500">Use your own number: whoever has it on WhatsApp may get reminders about this appointment and can confirm, move or cancel it.</p>}
                 {!codeSent && options?.email && options.codes !== 'email' && (
                   <button type="button" className="mt-2 text-xs font-semibold text-teal hover:underline" disabled={busy} onClick={() => setEmailChosen(!emailChosen)}>{byEmail ? 'Send the code to my mobile instead' : 'Send the code to my email instead'}</button>
                 )}
@@ -210,7 +211,8 @@ function Booking() {
             )}
             {askPhone && (
               <label className="mt-3 block text-sm"><span className="text-xs font-semibold text-slate-500">Mobile number, so {p.name} can reach you</span>
-                <input className="pub-input mt-1" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} autoComplete="tel" /></label>
+                <input className="pub-input mt-1" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} autoComplete="tel" />
+                <span className="mt-1 block text-xs text-slate-500">Use your own number: whoever has it on WhatsApp may get reminders about this appointment and can confirm, move or cancel it.</span></label>
             )}
             {signedIn && <button className="pub-btn-primary mt-4" disabled={busy || (askPhone && !phoneOk)} onClick={() => book()}>{busy ? 'Booking…' : 'Confirm booking'}</button>}
             {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}

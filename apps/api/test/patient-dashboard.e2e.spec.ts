@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { resetRateLimits } from '../src/common/rate-limit';
-import { adminLogin, bootApp, http, login, loginTo, nextMonday, owner, resetDb, seedClinic, verifiedContact } from './helpers';
+import { adminLogin, bootApp, http, login, loginTo, nextMonday, owner, resetDb, seedClinic, verifiedContact, withMondayInView } from './helpers';
 
 /**
  * The patient/client dashboard: appointments at every provider, booking, rescheduling and
@@ -54,7 +54,7 @@ describe('patient and client dashboard', () => {
   beforeEach(() => resetRateLimits());
 
   it('the public profile lists branches and which branch each open time is at', async () => {
-    const p = (await http(app).get(`/directory/providers/${dental.clinic.id}`).expect(200)).body;
+    const p = (await withMondayInView(async () => http(app).get(`/directory/providers/${dental.clinic.id}`).expect(200))).body;
     expect(p.branches.map((x: any) => x.name)).toEqual(['Alkapuri', 'Manjalpur']);
     const day = p.slots[dental.doctor.id].find((d: any) => d.date === monday);
     expect(day.slots.find((s: any) => s.time === '10:30').branchId).toBe(branchA);

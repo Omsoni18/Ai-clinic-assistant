@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { resetRateLimits } from '../src/common/rate-limit';
-import { adminLogin, bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, seedClinic, verifiedContact } from './helpers';
+import { adminLogin, bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, seedClinic, verifiedContact, withMondayInView } from './helpers';
 
 /** Public directory: only verified listings, no patient data, booking only for your own number. */
 describe('healthcare and services directory', () => {
@@ -130,7 +130,7 @@ describe('healthcare and services directory', () => {
   });
 
   it('gives call, WhatsApp and directions details from the verified record', async () => {
-    const p = (await pub().get(`/directory/providers/${dental.clinic.id}`).expect(200)).body;
+    const p = (await withMondayInView(async () => pub().get(`/directory/providers/${dental.clinic.id}`).expect(200))).body;
     expect(p.whatsapp).toBe('919876500001');
     expect(p.directionsUrl).toBe('https://www.google.com/maps/dir/?api=1&destination=22.31,73.17');
     expect(p.slots[dental.doctor.id].some((d: any) => d.date === monday)).toBe(true);

@@ -6,7 +6,7 @@ import { describeAiError } from '../ai/ai-error';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
 import { contactOnly } from '../portal/contact-only';
-import { optWord } from './opt-out';
+import { lockNumber, optWord } from './opt-out';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
 import type { Message } from '../../generated/prisma/client';
@@ -648,6 +648,7 @@ export class BotService implements OnModuleInit {
     if (!word) return false;
     const stop = word === 'stop';
     const l = await this.db.tenant(m.clinicId, async (tx) => {
+      await lockNumber(tx, m.clinicId, m.waId);
       const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId } });
       // Trying this message again must not undo a later STOP or START, nor note the consent twice.
       const msg = await tx.message.findUniqueOrThrow({ where: { id: messageId } });

@@ -8,6 +8,14 @@ export function optWord(text: string): 'stop' | 'start' | null {
 }
 
 /**
+ * Held to the end of the transaction by a STOP or START and by a booking that adds a record on the
+ * same number, so that whichever comes second sees what the first one saved.
+ */
+export async function lockNumber(tx: Tx, clinicId: string, waId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`opt-out:${clinicId}:${waId}`}))`;
+}
+
+/**
  * Whether the person on this number asked this organisation for silence. Their last STOP or START
  * counts even if nobody was registered on the number then; so does a record already set to silent.
  */

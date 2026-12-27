@@ -434,7 +434,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
                   <div className="flex items-stretch">
                     <span className="flex items-center border border-r-0 border-ink/25 bg-surface-2 px-3 text-base font-semibold">+91</span>
                     <input id="mobile" className="input rounded-none py-3 text-base tracking-wider" inputMode="tel" autoComplete="tel-national" placeholder={t('Phone number')}
-                      value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus aria-describedby="mobile-help" />
+                      value={mobile} onChange={(e) => setMobile(e.target.value)} readOnly={busy} autoFocus aria-describedby="mobile-help" />
                   </div>
                   <p id="mobile-help" className="mt-1.5 text-[11px] text-muted">{t('We send a 6-digit code by SMS or email. We never call to ask for it.')}</p>
                   {!register && isOrg(portal) && <p className="mt-1.5 text-[11px] text-muted">{t('After the sign-in code you enter your organisation access code.')}</p>}
@@ -443,7 +443,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
                   <div>
                     <label className="label" htmlFor="email">{t('Email address')}</label>
                     <input id="email" type="email" className="input py-3 text-base" autoComplete="email" placeholder="you@example.com"
-                      value={email} onChange={(e) => setEmail(e.target.value)} autoFocus aria-describedby="email-help" />
+                      value={email} onChange={(e) => setEmail(e.target.value)} readOnly={busy} autoFocus aria-describedby="email-help" />
                     <p id="email-help" className="mt-1.5 text-[11px] text-muted">{byEmail ? t('We send a 6-digit code to this email. You do not need a phone number.') : t('This number is new here. We send your sign-in code to this email.')}</p>
                   </div>
                 )}

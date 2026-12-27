@@ -5,7 +5,7 @@ import { CacheService } from '../cache/cache.service';
 import { addDays, istDate } from '../common/time';
 import { safeHttpUrl } from '../common/safe-url';
 import { contactOnly } from '../portal/contact-only';
-import { wantsSilence } from '../whatsapp/opt-out';
+import { lockNumber, wantsSilence } from '../whatsapp/opt-out';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
 import type { Clinic } from '../../generated/prisma/client';
@@ -529,6 +529,7 @@ export class DiscoveryService {
       } else if (input.name) {
         const same = mine.find((p) => norm(p.name) === norm(input.name));
         // Whoever holds this number may have replied STOP here before: a new record on it stays silent too.
+        if (!same) await lockNumber(tx, c.id, mobile);
         const stopped = !same && (await wantsSilence(tx, c.id, mobile));
         patientId = same?.id ?? (await tx.patient.create({ data: { clinicId: c.id, name: input.name.trim(), mobile, ageYears: input.ageYears, remindersOptOut: stopped } })).id;
         if (!same) {

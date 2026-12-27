@@ -1373,7 +1373,7 @@ export const hi: Record<string, string> = {
   'Log in with': 'इससे लॉग इन करें',
   'We send a 6-digit code to this email. You do not need a phone number.': 'हम इस ईमेल पर 6 अंकों का कोड भेजेंगे। फ़ोन नंबर की ज़रूरत नहीं है।',
   'Phone number for this appointment': 'इस अपॉइंटमेंट के लिए फ़ोन नंबर',
-  '{provider} sees your name and this number, to reach you about this appointment.': 'इस अपॉइंटमेंट के बारे में संपर्क करने के लिए {provider} को आपका नाम और यह नंबर दिखता है।',
+  '{provider} sees your name and this number. Whoever has it on WhatsApp may get reminders about this appointment and can confirm, move or cancel it.': '{provider} को आपका नाम और यह नंबर दिखता है। WhatsApp पर यह नंबर जिसके पास है, उसे इस अपॉइंटमेंट के रिमाइंडर मिल सकते हैं और वह इसे कन्फ़र्म कर सकता है, बदल सकता है या रद्द कर सकता है।',
   'Booked on your number. {provider} sees your name and number for this appointment.': 'आपके नंबर पर बुक होगा। {provider} को इस अपॉइंटमेंट के लिए आपका नाम और नंबर दिखता है।',
   'Mobile number or email': 'मोबाइल नंबर या ईमेल',
   'Nothing here yet. Your bookings are under My Appointments; prescriptions and bills from them appear here. Records an organisation already keeps under your phone number open only when you register with that number.': 'अभी यहाँ कुछ नहीं है। आपकी बुकिंग "मेरे अपॉइंटमेंट" में हैं; उनके पर्चे और बिल यहाँ दिखेंगे। किसी संगठन के पास आपके फ़ोन नंबर पर पहले से मौजूद रिकॉर्ड तभी खुलेंगे जब आप उसी नंबर से रजिस्टर करेंगे।',

@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { AppointmentsService } from '../src/appointments/appointments.service';
 import { AuthService } from '../src/auth/auth.service';
 import { resetRateLimits } from '../src/common/rate-limit';
 import { accessCodeFor, adminLogin, bootApp, type FakeGemini, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse, verifiedContact } from './helpers';
@@ -217,6 +218,39 @@ describe('register and log in with only an email', () => {
       return real(...a);
     }) as any);
     try { expect((await verify('racing@example.com', code, { register: true }).expect(400)).body.code).toBe('INVALID_OTP'); } finally { spy.mockRestore(); }
+  });
+
+  it('a code to confirm it is you, or to change your email, works only for the account that asked', async () => {
+    const first = (await signIn('handed.over@example.com')).token;
+    const askStepUp = async () => (await http(app, first).post('/auth/step-up/request').expect(200)).body.devCode;
+    await http(app, first).post('/auth/step-up/verify').send({ code: await askStepUp() }).expect(200);
+    await owner.otpCode.deleteMany({}); // no waiting for the next code
+    const stepUp = await askStepUp();
+    const change = (await http(app, first).post('/auth/email/request').send({ email: 'somewhere.else@example.com' }).expect(200)).body.devCode;
+    // The address moves to someone else, who signs in with it.
+    await owner.user.update({ where: { email: 'handed.over@example.com' }, data: { email: 'gave.it.up@example.com' } });
+    await owner.user.create({ data: { email: 'handed.over@example.com' } });
+    const second = (await signIn('handed.over@example.com', false)).token;
+    expect((await http(app, second).post('/auth/step-up/verify').send({ code: stepUp }).expect(400)).body.code).toBe('INVALID_OTP');
+    expect((await http(app, second).post('/auth/email/verify').send({ code: change }).expect(400)).body.code).toBe('INVALID_OTP');
+  });
+
+  it('a STOP that arrives while a booking on that number is being saved still counts', async () => {
+    const { token } = await signIn('stop.race@example.com');
+    const desk = (await login(app, c.users.receptionist.mobile)).token;
+    const appts = app.get(AppointmentsService);
+    const real = appts.book.bind(appts);
+    let stop: Promise<unknown> | undefined;
+    const spy = vi.spyOn(appts, 'book').mockImplementation((async (...a: Parameters<typeof real>) => {
+      stop = http(app, desk).post('/whatsapp/simulator').send({ from: '9340055558', text: 'STOP' }).then((r) => r);
+      await new Promise((ok) => setTimeout(ok, 700));
+      return real(...a);
+    }) as any);
+    try {
+      const r = await book(token, { startsAt: at('19:30'), name: 'Just In Time', mobile: '9340055558' }).expect(201);
+      await stop;
+      expect((await owner.patient.findUniqueOrThrow({ where: { id: r.body.patientId } })).remindersOptOut).toBe(true);
+    } finally { spy.mockRestore(); }
   });
 
   it('an email an owner added for a staff member opens nothing where codes go by SMS', async () => {

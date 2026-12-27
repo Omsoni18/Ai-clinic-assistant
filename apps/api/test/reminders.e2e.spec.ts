@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { MessagingService } from '../src/whatsapp/messaging.service';
 import { JobsService } from '../src/jobs/jobs.service';
 import { RemindersService } from '../src/reminders/reminders.service';
 import { addDays, dbDate, istDate, istDateTime } from '../src/common/time';
@@ -110,6 +111,22 @@ describe('reminders and follow-ups', () => {
     expect(clinic.body.reminderSettings).toEqual({ appointment24h: false, appointment2h: true, followUp: true, followUpMissed: true });
     await appointment(new Date(now.getTime() + 22 * HOUR), old, c.patients[0].id);
     expect((await reminders.runOnce(now)).sent).toBe(0);
+  });
+
+  it('a waiting reminder is not sent once the clinic turns that kind off', async () => {
+    const now = new Date();
+    const appt = await appointment(new Date(now.getTime() + 20 * HOUR), new Date(now.getTime() - 3 * 24 * HOUR));
+    await asOwner((tx) => tx.clinic.update({ where: { id: c.clinic.id }, data: { reminderSettings: {} } }));
+    const messaging = app.get(MessagingService);
+    const why = () => asOwner(async (tx) => {
+      const r = await tx.reminder.findFirstOrThrow({ where: { appointmentId: appt.id } });
+      return messaging['outdated'](tx as never, { messageId: '', waId: c.patients[0].mobile, msg: { kind: 'text', text: '' }, patientId: r.patientId, reminderId: r.id });
+    });
+    expect((await reminders.runOnce(now)).sent).toBe(1);
+    expect(await why()).toBeNull();
+    await asOwner((tx) => tx.clinic.update({ where: { id: c.clinic.id }, data: { reminderSettings: { appointment24h: false } } }));
+    expect(await why()).toBe('the clinic turned these reminders off');
+    await asOwner((tx) => tx.clinic.update({ where: { id: c.clinic.id }, data: { reminderSettings: {} } }));
   });
 
   it('confirms or cancels with one tap, only from the patient’s own number', async () => {

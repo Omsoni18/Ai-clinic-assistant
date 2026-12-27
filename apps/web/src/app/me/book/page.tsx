@@ -242,7 +242,7 @@ function Wizard() {
                   <label className="text-sm"><span className="label">{t('Age')}</span><input className="input" inputMode="numeric" value={age} onChange={(e) => setAge(e.target.value.replace(/\D/g, '').slice(0, 3))} /></label>
                   {askPhone && <label className="text-sm"><span className="label">{t('Phone number for this appointment')}</span><input id="contact-mobile" className="input" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={16} /></label>}
                 </div>
-                <p className="mt-2 text-xs text-muted">{askPhone ? t('{provider} sees your name and this number, to reach you about this appointment.', { provider: provider.name }) : t('Booked on your number. {provider} sees your name and number for this appointment.', { provider: provider.name })}</p>
+                <p className="mt-2 text-xs text-muted">{askPhone ? t('{provider} sees your name and this number. Whoever has it on WhatsApp may get reminders about this appointment and can confirm, move or cancel it.', { provider: provider.name }) : t('Booked on your number. {provider} sees your name and number for this appointment.', { provider: provider.name })}</p>
                 <button className="btn-primary mt-3 px-5 py-3" disabled={busy || name.trim().length < 2 || (askPhone && !isMobile(phone))} onClick={() => book()} data-testid="confirm-booking">{busy ? t('Booking…') : t('Confirm appointment')}</button>
               </Step>
             )}
