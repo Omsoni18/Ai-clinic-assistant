@@ -105,6 +105,19 @@ signs in once: `UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL;
 That older release also cannot read an Argon2id `ADMIN_PASSCODE_HASH`. When you replace the hash, keep
 the old value somewhere safe for a week or so, and put it back if you go back to that release.
 
+### Going back past email-only accounts
+
+The release that lets people register with only an email makes `users.mobile` optional
+(`20261228090000_email_only_accounts`). The release before it still runs on the changed database, and
+everyone with a mobile number carries on as usual. Until you are back on the newer release:
+
+- people who registered with only an email cannot sign in or manage their appointments online
+  (the organisations still see and run those appointments);
+- the admin **Security** page can fail to load if a recent event belongs to one of them.
+
+Nothing is lost, so fix the problem and release forward. Do not delete those accounts, make
+`users.mobile` required again, or restore an older backup to go back: that would lose real bookings.
+
 ## Sign-in codes
 
 The site sends 6-digit sign-in codes by SMS once MSG91 is set, and by email until then.

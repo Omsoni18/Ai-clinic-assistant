@@ -6,7 +6,11 @@
 - **They can book at any listed organisation.** The first booking puts them on that organisation's list. Someone who registered by email gives a phone number then, so the organisation can reach them. The public booking page can send its code by email too; before, a new visitor could not finish there while codes went by email.
 - **Hospitals, clinics, businesses and their staff are unchanged**: a phone number and an access code.
 - **Privacy.** An email proves no phone number, so an email account sees only what it made itself. An account whose number was never proved by SMS no longer sees the names, records or WhatsApp messages already on that number when booking.
+- **Unlinking can be undone.** Someone without a proven number can show the records they made by booking again, from the same page or by booking again. Nothing else on that number opens.
+- **Organisations.** Once codes go by SMS, a sign-in by email opens only the patient portal; staff use their mobile number (or Google) as before.
+- A number that replied STOP at an organisation stays silent for new bookings on it there.
 - Admin: **Sign a person out everywhere** also takes an email.
+- **Going back to the release before this one:** see "Going back past email-only accounts" in `docs/RENDER.md`.
 - Database: `users.mobile` may be empty when there is an email (`20261228090000_email_only_accounts`). No existing row changes. API: `email` instead of `mobile` on `/auth/otp/request` and `/auth/otp/verify`; `mobile` on `/directory/book`.
 - **Tests.** `apps/api/test/register-by-email.e2e.spec.ts`.
 

@@ -473,15 +473,19 @@ export class DiscoveryService {
     const mobile = user.mobile ?? input.mobile;
     if (!mobile) throw new BadRequestException({ message: 'Enter a mobile number the provider can reach you on.', code: 'MOBILE_NEEDED' });
     const proven = !!user.mobile && !!user.mobileVerifiedAt;
-    const own = proven ? null : (await this.db.system((tx) => tx.patientLink.findMany({ where: { userId, mobile, revokedAt: null }, select: { patientId: true } }))).map((l) => l.patientId);
-    const reachable = { mobile, erasedAt: null, ...(own ? { id: { in: own } } : {}) };
+    // A record this person made by booking stays theirs to book on, even after they unlinked it.
+    const own = proven ? null : await this.db.system((tx) => tx.patientLink.findMany({
+      where: { userId, OR: [{ revokedAt: null }, { method: 'booking' }] }, select: { id: true, patientId: true, mobile: true, revokedAt: true },
+    }));
+    const reachable = { mobile, erasedAt: null, ...(own ? { id: { in: own.filter((l) => l.mobile === mobile).map((l) => l.patientId) } } : {}) };
     const startsAt = new Date(input.startsAt);
     if (Number.isNaN(startsAt.getTime())) throw new BadRequestException('Bad time');
 
-    // The same person cannot hold two appointments at the same time, at any provider.
+    // The same person cannot hold two appointments at the same time, at any provider, nor by giving another contact number.
+    const samePerson = own && input.name ? { id: { in: own.map((l) => l.patientId) }, erasedAt: null } : reachable;
     const clash = await this.db.system((tx) => tx.appointment.count({
       where: {
-        patient: { ...reachable, ...(input.name ? { name: { equals: input.name.trim(), mode: 'insensitive' as const } } : {}) },
+        patient: { ...samePerson, ...(input.name ? { name: { equals: input.name.trim(), mode: 'insensitive' as const } } : {}) },
         status: { in: [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_CONSULTATION] },
         startsAt: { lt: new Date(startsAt.getTime() + 60_000 * 15) },
         endsAt: { gt: startsAt },
@@ -507,7 +511,9 @@ export class DiscoveryService {
         patientId = mine[0].id;
       } else if (input.name) {
         const same = mine.find((p) => norm(p.name) === norm(input.name));
-        patientId = same?.id ?? (await tx.patient.create({ data: { clinicId: c.id, name: input.name.trim(), mobile, ageYears: input.ageYears } })).id;
+        // Whoever holds this number may have replied STOP here before: a new record on it stays silent too.
+        const stopped = !same && (await tx.patient.count({ where: { clinicId: c.id, mobile, remindersOptOut: true } })) > 0;
+        patientId = same?.id ?? (await tx.patient.create({ data: { clinicId: c.id, name: input.name.trim(), mobile, ageYears: input.ageYears, remindersOptOut: stopped } })).id;
         if (!same) {
           await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'patient', entityId: patientId, ip, meta: { via: 'directory' } } });
           // A record this person just created is theirs: it shows on their dashboard straight away. Older records on the number still need linking.
@@ -518,6 +524,13 @@ export class DiscoveryService {
         throw new ConflictException({ message: 'Choose who the appointment is for', patients: mine });
       } else {
         throw new BadRequestException('Give the patient name');
+      }
+      const hidden = own?.find((l) => l.patientId === patientId && l.revokedAt);
+      if (hidden) {
+        // Booking again on their own unlinked record shows it again, or they could not see the new appointment.
+        const consent = await tx.consent.create({ data: { clinicId: c.id, patientId: hidden.patientId, purpose: 'portal_access', scope: 'Shown again by the patient when booking online' } });
+        await tx.patientLink.update({ where: { id: hidden.id }, data: { revokedAt: null, consentId: consent.id } });
+        await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'link', entity: 'patient', entityId: hidden.patientId, ip, meta: { via: 'directory', method: 'booking' } } });
       }
       const appt = await this.appts.book(tx, c.id, { patientId: patientId!, doctorId: input.doctorId, startsAt, source: AppointmentSource.PORTAL });
       await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'appointment', entityId: appt.id, ip, meta: { via: 'directory' } } });

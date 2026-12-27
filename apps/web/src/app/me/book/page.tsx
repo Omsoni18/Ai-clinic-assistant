@@ -11,6 +11,7 @@ import { ErrorNote } from '@/components/Shell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
 import { PageTitle, PortalShell, usePortal } from '@/components/portal/PortalShell';
 import { safeHref } from '@/lib/safe-url';
+import { useSession } from '@/lib/session';
 
 /** What the person can book with. Each maps to a search of verified providers. */
 const KINDS: { key: string; label: string; query: string }[] = [
@@ -38,6 +39,7 @@ function Wizard() {
   const t = useT();
   const params = useSearchParams();
   const { profile } = usePortal();
+  const { session } = useSession();
   const [kind, setKind] = useState(KINDS.some((k) => k.key === params.get('category')) ? params.get('category')! : '');
   const [q, setQ] = useState('');
   const [city, setCity] = useState('');
@@ -63,7 +65,7 @@ function Wizard() {
   }, [params]);
   useEffect(() => { if (profile?.name && !name) setName(profile.name); }, [profile?.name, name]);
   // Registered with only an email: the provider still needs a number to reach them on.
-  const askPhone = !!profile && !profile.mobile;
+  const askPhone = !!session && !session.user.mobile;
   useEffect(() => { if (profile?.contactMobile) setPhone((v) => v || profile.contactMobile!.replace(/^91/, '')); }, [profile?.contactMobile]);
 
   const search = async () => {

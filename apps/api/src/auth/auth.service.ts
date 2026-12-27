@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { createHash, createHmac, randomInt, timingSafeEqual } from 'crypto';
 import { PrismaService, type Tx } from '../db/prisma.service';
-import { type SessionMeta, startSession } from '../common/auth';
+import { type SessionMeta, type SignInMethod, startSession } from '../common/auth';
 import { decrypt, encrypt } from '../common/crypto';
 import { newTotpSecret, otpauthUri, verifyTotp } from '../common/totp';
 import { env } from '../config/env';
@@ -338,7 +338,7 @@ export class AuthService {
       known = await exists();
       if (!known && !register) throw isEmail(mobile) ? notRegistered('This email is not registered yet. Register first, then log in.') : notRegistered();
     });
-    const out = await this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, 'otp');
+    const out = await this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, isEmail(mobile) ? 'email' : 'otp');
     return { ...out, registered: !known };
   }
 
@@ -377,7 +377,7 @@ export class AuthService {
     return { ...out, registered };
   }
 
-  private async openSignIn(getUser: (tx: Tx) => Promise<{ id: string; mobile: string | null; name: string | null; preferredWorkspace: string | null; mfaEnabledAt: Date | null }>, meta: SessionMeta, intent: PortalIntent | undefined, via: 'otp' | 'google') {
+  private async openSignIn(getUser: (tx: Tx) => Promise<{ id: string; mobile: string | null; name: string | null; preferredWorkspace: string | null; mfaEnabledAt: Date | null }>, meta: SessionMeta, intent: PortalIntent | undefined, via: SignInMethod) {
     const result = await this.db.system(async (tx) => {
       const user = await getUser(tx);
       const workspaces = await this.workspacesFor(tx, user.id);
@@ -547,9 +547,8 @@ export class AuthService {
     if (!input.accessCode?.trim()) {
       throw new BadRequestException({ message: `Enter your ${portal} access code.`, code: 'ACCESS_CODE_REQUIRED' });
     }
-    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } }));
-    if (!user.mobile) throw mobileNeeded();
-    const verified = await this.codes.verify({ type: codeTypeFor(portal), code: input.accessCode, userId, mobile: user.mobile }, meta);
+    const mobile = await this.db.system((tx) => this.organisationMobile(tx, userId, sessionId));
+    const verified = await this.codes.verify({ type: codeTypeFor(portal), code: input.accessCode, userId, mobile }, meta);
     const out = await this.selectWorkspace(userId, sessionId, { kind: Workspace.CLINIC, clinicId: verified.clinicId!, remember: input.remember }, meta, verified);
     // An owner joining through an invitation to an organisation with no sign-in code yet gets
     // its first one now, shown this one time, to use (and share with staff) from then on.
@@ -559,6 +558,21 @@ export class AuthService {
       accessCode = { code: issued.code, type: issued.type, expiresAt: issued.expiresAt };
     }
     return { ...out, redeemed: verified.redeemed, accessCode, choices: [] };
+  }
+
+  /**
+   * The mobile number this person uses with organisations, or a refusal. Signing in with an email
+   * is for patients and customers: where codes go by SMS, staff still prove their number (or use
+   * Google) before an organisation opens, so an email code cannot stand in for the SMS one.
+   */
+  private async organisationMobile(tx: Tx, userId: string, sessionId: string): Promise<string> {
+    const { mobile } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } });
+    if (!mobile) throw mobileNeeded();
+    const { via } = await tx.session.findUniqueOrThrow({ where: { id: sessionId }, select: { via: true } });
+    if (via === 'email' && this.sender.configured) {
+      throw new ForbiddenException({ message: 'Log in with your mobile number to open an organisation.', code: 'MOBILE_LOGIN_NEEDED' });
+    }
+    return mobile;
   }
 
   /** A sign-in from a device and network never seen for this person, or after several wrong codes, is flagged. */
@@ -594,9 +608,8 @@ export class AuthService {
     if (!verified && input.kind === Workspace.CLINIC && input.accessCode?.trim()) {
       const opt = (await this.workspaces(userId)).find((o) => o.kind === 'CLINIC' && o.clinicId === input.clinicId);
       if (opt?.kind === 'CLINIC' && opt.needsCode) {
-        const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } }));
-        if (!user.mobile) throw mobileNeeded();
-        verified = await this.codes.verify({ type: codeTypeFor(opt.portal), code: input.accessCode, userId, mobile: user.mobile }, meta);
+        const mobile = await this.db.system((tx) => this.organisationMobile(tx, userId, sessionId));
+        verified = await this.codes.verify({ type: codeTypeFor(opt.portal), code: input.accessCode, userId, mobile }, meta);
       }
     }
     const out = await this.db.system(async (tx) => {
@@ -627,7 +640,7 @@ export class AuthService {
       const clinicId = opt.kind === 'CLINIC' ? opt.clinicId : null;
       // The authenticator check already passed on this device carries over to the new session.
       const started = await startSession(tx, userId, clinicId, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, {
-        workspace: opt.kind as Workspace, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | 'google' | null) ?? undefined,
+        workspace: opt.kind as Workspace, mfaAt: old.mfaAt, via: (old.via as SignInMethod | null) ?? undefined,
         // Moving to the admin workspace keeps the administrator code check of this same session.
         accessCodeId: accessCodeId ?? (opt.kind === 'ADMIN' ? old.accessCodeId : null),
       });
@@ -694,7 +707,7 @@ export class AuthService {
       throw new BadRequestException({ message: `That type of organisation cannot be registered as a ${input.portal}.`, code: 'WRONG_KIND' });
     }
     return this.db.system(async (tx) => {
-      if (!(await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } })).mobile) throw mobileNeeded();
+      await this.organisationMobile(tx, userId, sessionId);
       const clinic = await tx.clinic.create({
         // New clinics try the Clinic plan free; platform admin moves them to a paid plan.
         data: {
@@ -708,7 +721,7 @@ export class AuthService {
       const issued = await this.codes.rotateOrgCode({ userId, ip: meta.ip }, clinic.id, {}, tx);
       const old = await tx.session.update({ where: { id: sessionId }, data: { revokedAt: new Date(), revokedReason: 'switched' } });
       const started = await startSession(tx, userId, clinic.id, { ...meta, deviceHash: meta.deviceHash ?? old.deviceHash }, {
-        workspace: Workspace.CLINIC, mfaAt: old.mfaAt, via: (old.via as 'otp' | 'admin_passcode' | 'google' | null) ?? undefined, accessCodeId: issued.id,
+        workspace: Workspace.CLINIC, mfaAt: old.mfaAt, via: (old.via as SignInMethod | null) ?? undefined, accessCodeId: issued.id,
       });
       return { clinic, ...started, role: Role.OWNER, accessCode: { code: issued.code, type: issued.type, expiresAt: issued.expiresAt } };
     });

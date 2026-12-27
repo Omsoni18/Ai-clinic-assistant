@@ -8,7 +8,7 @@ import { AuditService } from '../audit/audit.service';
 import { AppointmentsService, nextDates } from '../appointments/appointments.service';
 import { StorageService } from '../storage/storage.service';
 import { WaitlistService } from '../waitlist/waitlist.service';
-import { AppointmentStatus, PrescriptionStatus, ReminderStatus } from '../../generated/prisma/enums';
+import { AppointmentSource, AppointmentStatus, PrescriptionStatus, ReminderStatus } from '../../generated/prisma/enums';
 import { istDate } from '../common/time';
 import { categoryOf, HEALTHCARE_KINDS } from '../discovery/specialties';
 import { directionsUrl } from '../discovery/discovery.service';
@@ -68,7 +68,18 @@ export class PortalService {
         }))
       : [];
     const patients = found.filter((p) => p.mobile === byPatient.get(p.id)!.mobile).map((p) => ({ ...p, method: byPatient.get(p.id)!.method }));
-    return { mobile, patients, contactMobile: mobile ?? links.at(-1)?.mobile ?? null };
+    return { mobile, patients };
+  }
+
+  /**
+   * Records this person made by booking and then unlinked. Without a proven number these are the
+   * only way back to their own appointments, so they may be shown again; nothing else on the number is.
+   */
+  private async unlinkedOwn(userId: string, mobile: string | null) {
+    const links = await this.db.system((tx) => tx.patientLink.findMany({ where: { userId, method: 'booking', revokedAt: { not: null }, ...(mobile ? { mobile } : {}) } }));
+    if (!links.length) return [];
+    const patients = await this.db.system((tx) => tx.patient.findMany({ where: { id: { in: links.map((l) => l.patientId) }, erasedAt: null }, select: { id: true, mobile: true } }));
+    return links.filter((l) => patients.some((p) => p.id === l.patientId && p.mobile === l.mobile));
   }
 
   /**
@@ -91,7 +102,8 @@ export class PortalService {
     const all = onNumber
       // Without a proven mobile, only clinics that can check a date of birth are offered.
       .filter((p) => verified || !!p.dob || linked.some((l) => l.id === p.id));
-    const clinicIds = [...new Set(all.map((p) => p.clinicId))];
+    const own = verified ? [] : await this.unlinkedOwn(u.userId, mobile);
+    const clinicIds = [...new Set([...all, ...own].map((p) => p.clinicId))];
     const clinics = await this.db.system((tx) => tx.clinic.findMany({ where: { id: { in: clinicIds } }, select: { id: true, name: true, city: true } }));
     const linkedIds = new Set(linked.map((p) => p.id));
     return {
@@ -100,12 +112,15 @@ export class PortalService {
         .map((c) => ({ clinicId: c.id, name: c.name, city: c.city, patients: linked.filter((p) => p.clinicId === c.id).map((p) => ({ id: p.id, name: p.name })) })),
       // Before linking, a clinic shows no names: a recycled number must not reveal who had it.
       available: clinics
-        .filter((c) => all.some((p) => p.clinicId === c.id && !linkedIds.has(p.id)))
-        .map((c) => ({
+        .filter((c) => [...all, ...own.map((l) => ({ clinicId: l.clinicId, id: l.patientId }))].some((p) => p.clinicId === c.id && !linkedIds.has(p.id)))
+        .map((c) => own.some((l) => l.clinicId === c.id) ? {
+          // Their own bookings come back first; anything else on the number is offered after that.
+          clinicId: c.id, name: c.name, city: c.city, records: own.filter((l) => l.clinicId === c.id).length, needsDob: false,
+        } : {
           clinicId: c.id, name: verified ? c.name : null, city: verified ? c.city : null,
           records: all.filter((p) => p.clinicId === c.id && !linkedIds.has(p.id)).length,
           needsDob: all.some((p) => p.clinicId === c.id && !!p.dob),
-        })),
+        }),
     };
   }
 
@@ -114,10 +129,23 @@ export class PortalService {
     const tries = await this.limits.hit(`portal-link:${u.userId}:${clinicId}`, 3600_000);
     if (tries > 5) throw new HttpException({ message: 'Too many tries. Try again in an hour or ask the clinic.', code: 'LOCKED' }, HttpStatus.TOO_MANY_REQUESTS);
     const mobile = await this.mobile(u.userId);
+    const verified = await this.mobileVerified(u.userId);
+    const own = verified ? [] : (await this.unlinkedOwn(u.userId, mobile)).filter((l) => l.clinicId === clinicId);
+    if (own.length) {
+      await this.db.tenant(clinicId, async (tx) => {
+        for (const l of own) {
+          const consent = await tx.consent.create({ data: { clinicId, patientId: l.patientId, purpose: 'portal_access', scope: 'Patient linked the record they made by booking online again' } });
+          await tx.patientLink.update({ where: { id: l.id }, data: { revokedAt: null, consentId: consent.id } });
+          await this.audit.log(tx, { clinicId, userId: u.userId, ip: u.ip }, 'link', 'patient', l.patientId, { via: 'portal', method: 'booking' });
+        }
+      });
+      await this.events.record({ type: 'portal_linked', userId: u.userId, clinicId, ip: u.ip, meta: { method: 'booking', records: own.length } });
+      await this.limits.reset(`portal-link:${u.userId}:${clinicId}`);
+      return { linked: own.length, method: 'booking' };
+    }
     if (!mobile) throw new ForbiddenException({ message: 'Records are linked by mobile number. Register with your mobile number to link them.', code: 'MOBILE_NEEDED' });
     const patients = await this.db.tenant(clinicId, (tx) => tx.patient.findMany({ where: { clinicId, mobile, erasedAt: null } }));
     if (!patients.length) throw new NotFoundException('No records for your number at this clinic');
-    const verified = await this.mobileVerified(u.userId);
     if (!verified && !patients.some((p) => !!p.dob)) {
       throw new ForbiddenException({ message: 'This clinic needs to confirm it is you. Ask them to add your date of birth, or sign in with an SMS code once SMS is available.', code: 'MOBILE_NOT_VERIFIED' });
     }
@@ -248,10 +276,10 @@ export class PortalService {
 
   /** Linked patients grouped by clinic. */
   private async byClinic(userId: string) {
-    const { mobile, patients, contactMobile } = await this.linked(userId);
+    const { mobile, patients } = await this.linked(userId);
     const map = new Map<string, typeof patients>();
     for (const p of patients) map.set(p.clinicId, [...(map.get(p.clinicId) ?? []), p]);
-    return { mobile, patients, map, contactMobile };
+    return { mobile, patients, map };
   }
 
   /**
@@ -425,7 +453,10 @@ export class PortalService {
 
   /** Who I am here, the people on my number I can see, and which kind of portal fits (patient or client). */
   async profile(u: PortalUser) {
-    const { mobile, map, contactMobile } = await this.byClinic(u.userId);
+    const { mobile, patients, map } = await this.byClinic(u.userId);
+    const lastBooked = mobile ? null : await this.db.system((tx) => tx.appointment.findFirst({
+      where: { patientId: { in: patients.map((p) => p.id) }, source: AppointmentSource.PORTAL }, orderBy: { createdAt: 'desc' }, select: { patient: { select: { mobile: true } } },
+    }));
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: u.userId }, select: { name: true, email: true, mobileVerifiedAt: true, createdAt: true } }));
     const providers = await this.db.system((tx) => tx.clinic.findMany({ where: { id: { in: [...map.keys()] } }, select: { id: true, name: true, specialty: true, facilityType: true } }));
     const people = providers.flatMap((c) => (map.get(c.id) ?? []).map((p) => ({ name: p.name, provider: c.name })));
@@ -433,7 +464,7 @@ export class PortalService {
     return {
       mobile, mobileVerified: !!user.mobileVerifiedAt, email: user.email,
       /** The number providers have for this person: their own, or the one given with their last booking. */
-      contactMobile, name: user.name, memberSince: user.createdAt, people,
+      contactMobile: mobile ?? lastBooked?.patient.mobile ?? null, name: user.name, memberSince: user.createdAt, people,
       providers: providers.map((c) => ({ id: c.id, name: c.name, category: categoryOf(c.specialty, c.facilityType) })),
       audience: providers.length && !healthcare ? 'client' : 'patient',
     };

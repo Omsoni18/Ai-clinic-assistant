@@ -11,7 +11,8 @@ One log-in page (`/login`) for five portals. **Anyone can register as a patient 
 organisation approves it. Their first booking puts them on that organisation's list; an email-only
 account gives a contact number then. An email proves no number, so such an account sees only what it
 made itself, never records an organisation already keeps under a number. Setting up or joining an
-organisation still needs a mobile number (`MOBILE_NEEDED`).
+organisation still needs a mobile number (`MOBILE_NEEDED`). Once codes go by SMS, a sign-in by email
+never opens an organisation: staff use their mobile number or Google.
 
 Choosing a portal is only a request: the API decides
 what opens, from the database, on every call.

@@ -41,6 +41,8 @@ function Booking() {
   const [emailChosen, setEmailChosen] = useState(false);
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
+  /** Exactly where the code went, so it is checked against the same number or email. */
+  const [sentTo, setSentTo] = useState<{ email?: string; mobile?: string } | null>(null);
   const [devCode, setDevCode] = useState<string | null>(null);
   const [family, setFamily] = useState<{ id: string; name: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -86,7 +88,7 @@ function Booking() {
   };
   const sendCode = async () => {
     setBusy(true); setError(null);
-    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { ...contact, portal: 'patient', register: true } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
+    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { ...contact, portal: 'patient', register: true } }); setSentTo(contact); setCodeSent(true); setDevCode(r.devCode ?? null); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const verifyAndBook = async () => {
@@ -94,7 +96,7 @@ function Booking() {
     try {
       // A first booking also registers the person; after that they log in with the same number or email.
       // Signs in with the browser cookie; the patient workspace only lets this person book for themselves.
-      await api('/auth/otp/verify', { method: 'POST', json: { ...contact, code, portal: 'patient', register: true } });
+      await api('/auth/otp/verify', { method: 'POST', json: { ...sentTo, code, portal: 'patient', register: true } });
       await refresh();
       await book();
     } catch (e) { setError((e as Error).message); setBusy(false); }
@@ -188,12 +190,12 @@ function Booking() {
               <div className="mt-4 rounded-xl border border-teal/20 bg-mint/50 p-4">
                 <p className="text-sm">To confirm, we send a one-time code to your {byEmail ? 'email' : 'mobile'}. Your number is shared only with {p.name} for this booking.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <label className="flex-1"><span className="sr-only">Mobile number</span><input className="pub-input" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} disabled={codeSent} autoComplete="tel" /></label>
-                  {byEmail && <label className="flex-1"><span className="sr-only">Email address</span><input className="pub-input" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={codeSent} autoComplete="email" /></label>}
+                  <label className="flex-1"><span className="sr-only">Mobile number</span><input className="pub-input" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} disabled={busy || codeSent} autoComplete="tel" /></label>
+                  {byEmail && <label className="flex-1"><span className="sr-only">Email address</span><input className="pub-input" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={busy || codeSent} autoComplete="email" /></label>}
                   {!codeSent && <button className="pub-btn-primary" disabled={busy || !phoneOk || (byEmail && !/^\S+@\S+\.\S+$/.test(email.trim())) || !name.trim()} onClick={sendCode}>Send code</button>}
                 </div>
                 {!codeSent && options?.email && options.codes !== 'email' && (
-                  <button type="button" className="mt-2 text-xs font-semibold text-teal hover:underline" onClick={() => setEmailChosen(!emailChosen)}>{byEmail ? 'Send the code to my mobile instead' : 'Send the code to my email instead'}</button>
+                  <button type="button" className="mt-2 text-xs font-semibold text-teal hover:underline" disabled={busy} onClick={() => setEmailChosen(!emailChosen)}>{byEmail ? 'Send the code to my mobile instead' : 'Send the code to my email instead'}</button>
                 )}
                 {codeSent && (
                   <div className="mt-3 flex flex-wrap gap-2">
