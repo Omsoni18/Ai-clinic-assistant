@@ -18,7 +18,7 @@ describe('register and log in with only an email', () => {
     await resetDb();
     c = await seedClinic('Open Clinic', '93400');
     await verifiedContact(c.clinic.id, { phone: '+912651111111' });
-    await owner.doctorSchedule.create({ data: { clinicId: c.clinic.id, doctorId: c.doctor.id, weekday: 1, startTime: '14:00', endTime: '18:00' } });
+    await owner.doctorSchedule.create({ data: { clinicId: c.clinic.id, doctorId: c.doctor.id, weekday: 1, startTime: '14:00', endTime: '20:00' } });
     ({ app, gemini } = await bootApp());
     adminTok = (await adminLogin(app, '9555500021')).token;
     const tok = (await login(app, c.users.owner.mobile)).token;
@@ -195,12 +195,39 @@ describe('register and log in with only an email', () => {
     await owner.patient.update({ where: { id: r.body.patientId }, data: { dob: new Date('1990-05-04') } });
     await http(app, holder).post(`/portal/links/${c.clinic.id}`).send({ consent: true, dob: '1991-01-01' }).expect(400);
     expect((await http(app, holder).post(`/portal/links/${c.clinic.id}`).send({ consent: true, dob: '1990-05-04' }).expect(200)).body.linked).toBe(1);
+    // Linked now, so it can be booked on, and it counts for double booking.
+    const again = await book(holder, { startsAt: at('18:00'), name: 'Leela Iyer' });
+    expect([again.status, again.body.patientId]).toEqual([201, r.body.patientId]);
+    expect((await book(holder, { startsAt: at('18:00'), name: 'Leela Iyer' }).expect(409)).body.code).toBe('PATIENT_CLASH');
   });
 
   it('a code asked for before an email moves to another account cannot open that account', async () => {
     const code = (await ask('moving@example.com', true)).devCode;
     await http(app, adminTok).post('/admin/users/email').send({ mobile: '9340077777', email: 'moving@example.com', reason: 'Asked by phone' }).expect(200);
     expect((await verify('moving@example.com', code, { register: true }).expect(400)).body.code).toBe('INVALID_OTP');
+    expect(await owner.session.count({ where: { user: { email: 'moving@example.com' } } })).toBe(0);
+  });
+
+  it('nor when the email moves after the code was accepted, just before the sign-in', async () => {
+    const code = (await ask('racing@example.com', true)).devCode;
+    const auth = app.get(AuthService);
+    const real = auth['signInUser'].bind(auth);
+    const spy = vi.spyOn(auth as any, 'signInUser').mockImplementation((async (...a: Parameters<typeof real>) => {
+      await owner.user.create({ data: { mobile: '919340088888', email: 'racing@example.com' } });
+      return real(...a);
+    }) as any);
+    try { expect((await verify('racing@example.com', code, { register: true }).expect(400)).body.code).toBe('INVALID_OTP'); } finally { spy.mockRestore(); }
+  });
+
+  it('an email an owner added for a staff member opens nothing where codes go by SMS', async () => {
+    await owner.user.create({ data: { mobile: '919340099991', email: 'added.by.owner@example.com' } });
+    const auth = app.get(AuthService);
+    const saved = auth.sender;
+    try {
+      auth.sender = { configured: true, send: async () => {} } as unknown as typeof auth.sender;
+      const code = (await ask('added.by.owner@example.com')).devCode;
+      expect((await verify('added.by.owner@example.com', code).expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
+    } finally { auth.sender = saved; }
   });
 
   it('a number that replied STOP gets no reminders from a new booking on it', async () => {
@@ -208,7 +235,19 @@ describe('register and log in with only an email', () => {
     const { token } = await signIn('typed.stop@example.com');
     const r = await book(token, { startsAt: at('16:30'), name: 'New Person', mobile: '9340055555' }).expect(201);
     expect(r.body.patientId).not.toBe(stopped.id);
-    expect((await owner.patient.findUniqueOrThrow({ where: { id: r.body.patientId } })).remindersOptOut).toBe(true);
+    const silent = async (id: string) => (await owner.patient.findUniqueOrThrow({ where: { id } })).remindersOptOut;
+    expect(await silent(r.body.patientId)).toBe(true);
+    // Also when nobody was registered on the number yet; START afterwards undoes it.
+    const desk = (await login(app, c.users.receptionist.mobile)).token;
+    const say = (from: string, text: string) => http(app, desk).post('/whatsapp/simulator').send({ from, text }).expect(201);
+    await say('9340055556', 'STOP');
+    await say('9340055557', 'STOP');
+    await say('9340055557', 'START');
+    const first = await book(token, { startsAt: at('18:30'), name: 'First Here', mobile: '9340055556' });
+    const second = await book(token, { startsAt: at('19:00'), name: 'Second Here', mobile: '9340055557' });
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(await silent(first.body.patientId)).toBe(true);
+    expect(await silent(second.body.patientId)).toBe(false);
   });
 
   it('an email code does not open an organisation where staff sign in by SMS', async () => {

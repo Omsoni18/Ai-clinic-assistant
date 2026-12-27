@@ -10,6 +10,7 @@ import { Empty, Skeleton } from '@/components/public/Cards';
 import { Icon } from '@/components/public/Icons';
 import { PublicShell } from '@/components/public/PublicShell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
+import { isMobile } from '@/lib/mobile';
 import { safeHref } from '@/lib/safe-url';
 
 interface Booked { appointmentId: string; token: number; startsAt: string; patientName: string; doctorName: string; clinicName: string; address: string | null; directionsUrl: string | null; mobile: string }
@@ -70,7 +71,7 @@ function Booking() {
   const signedIn = !!session;
   // Codes to a phone need SMS; until it is set up they go by email, so an email is asked for.
   const byEmail = !!options?.email && (options.codes === 'email' || emailChosen);
-  const phoneOk = mobile.replace(/\D/g, '').length >= 10;
+  const phoneOk = isMobile(mobile);
   const askPhone = signedIn && !session.user.mobile;
   const contact = byEmail ? { email: email.trim() } : { mobile };
 

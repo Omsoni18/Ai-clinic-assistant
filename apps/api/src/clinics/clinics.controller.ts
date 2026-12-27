@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { httpUrl } from '../common/safe-url';
 import { AnyStaff, Auth, type AuthContext, Roles } from '../common/auth';
 import { dateSchema, emailSchema, mobileSchema, parse, timeSchema } from '../common/validate';
-import { dropEmailCodes } from '../auth/email-codes';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { settingsOf } from '../reminders/reminders.service';
@@ -195,7 +194,6 @@ export class ClinicsController {
       const other = await tx.user.findUnique({ where: { email }, select: { id: true } });
       if (other) throw new ConflictException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
       await tx.user.update({ where: { id: userId }, data: { email, emailVerifiedAt: null } });
-      await dropEmailCodes(tx, email);
       return { email, changed: true };
     });
     if (result.changed) await this.db.tenant(auth.clinicId, (tx) => this.auditLog.log(tx, auth, 'update', 'user_email', userId, { set: true }));

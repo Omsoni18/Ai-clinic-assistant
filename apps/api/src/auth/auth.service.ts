@@ -16,7 +16,6 @@ import { createOtpSender, type OtpSender } from '../sms/otp-sender';
 import { createEmailSender, type EmailCodeSender, maskEmail } from '../email/email-sender';
 import { verifyPasscode } from './admin-passcode';
 import { AccessCodesService } from '../access-codes/access-codes.service';
-import { dropEmailCodes } from './email-codes';
 import { codeTypeFor, type OrgPortal, orgPortal, PORTAL_DENIED } from '../access-codes/codes';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
@@ -170,10 +169,11 @@ export class AuthService {
     if (recent >= env.otpCodesPer15Min) {
       throw new HttpException({ message: 'Too many codes requested. Try again in 15 minutes.', code: 'RATE_LIMITED' }, HttpStatus.TOO_MANY_REQUESTS);
     }
+    const owner = isEmail(mobile) ? await this.db.system((tx) => tx.user.findUnique({ where: { email: mobile }, select: { id: true } })) : null;
     const code = String(randomInt(100000, 1000000));
     await this.db.system((tx) =>
       tx.otpCode.create({
-        data: { mobile, purpose, channel, email, ip: meta.ip?.slice(0, 64), codeHash: hmac(purpose, mobile, code), expiresAt: new Date(Date.now() + OTP_TTL_MS) },
+        data: { mobile, purpose, channel, email, userId: owner?.id, ip: meta.ip?.slice(0, 64), codeHash: hmac(purpose, mobile, code), expiresAt: new Date(Date.now() + OTP_TTL_MS) },
       }),
     );
     const out = {
@@ -230,11 +230,27 @@ export class AuthService {
    * only the account that email belongs to, or creates a new account for a number nobody has, with
    * that email; it never attaches an email to someone else's existing account.
    */
-  private async signInUser(tx: Tx, mobile: string, otp: { channel: string; email: string | null }) {
+  private async signInUser(tx: Tx, mobile: string, otp: { channel: string; email: string | null; userId: string | null }) {
     const now = new Date();
     if (isEmail(mobile)) {
       // The code was sent to this very address, so it proves the email and nothing about any number.
-      return tx.user.upsert({ where: { email: mobile }, create: { email: mobile, emailVerifiedAt: now }, update: { emailVerifiedAt: now } });
+      // It opens only the account it was asked for. The row stays locked until the session exists, so
+      // the address cannot move to someone else in between.
+      const [held] = await tx.$queryRaw<{ id: string; mobile: string | null; email_verified_at: Date | null }[]>`
+        SELECT id, mobile, email_verified_at FROM users WHERE email = ${mobile} FOR UPDATE`;
+      if ((held?.id ?? null) !== otp.userId) throw new BadRequestException({ message: WRONG_CODE, code: 'INVALID_OTP' });
+      if (!held) {
+        // Someone else took the address at this very moment: the unique email refuses this account.
+        return tx.user.create({ data: { email: mobile, emailVerifiedAt: now } }).catch((e: { code?: string }) => {
+          throw e.code === 'P2002' ? new BadRequestException({ message: WRONG_CODE, code: 'INVALID_OTP' }) : e;
+        });
+      }
+      // An email an organisation owner added for a staff member is not that person's own proof. Where
+      // codes go by SMS it opens nothing until they have used it themselves.
+      if (held.mobile && !held.email_verified_at && this.sender.configured) {
+        throw new ForbiddenException({ message: 'Log in with your mobile number. This email was added for you and is not confirmed yet.', code: 'MOBILE_LOGIN_NEEDED' });
+      }
+      return tx.user.update({ where: { id: held.id }, data: { emailVerifiedAt: now } });
     }
     if (otp.channel !== 'email') {
       return tx.user.upsert({ where: { mobile }, create: { mobile, mobileVerifiedAt: now }, update: { mobileVerifiedAt: now } });
@@ -274,7 +290,6 @@ export class AuthService {
       const other = await tx.user.findUnique({ where: { email }, select: { id: true } });
       if (other && other.id !== userId) throw new BadRequestException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
       await tx.user.update({ where: { id: userId }, data: { email, emailVerifiedAt: new Date() } });
-      await dropEmailCodes(tx, user.email, email);
     });
     await this.events.record({ type: 'email_changed', severity: user.email ? 'warn' : 'info', userId, ip: meta.ip, userAgent: meta.userAgent, meta: { had: !!user.email } });
     return { email };

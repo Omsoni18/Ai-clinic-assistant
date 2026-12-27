@@ -5,6 +5,7 @@ import { CacheService } from '../cache/cache.service';
 import { addDays, istDate } from '../common/time';
 import { safeHttpUrl } from '../common/safe-url';
 import { contactOnly } from '../portal/contact-only';
+import { wantsSilence } from '../whatsapp/opt-out';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
 import type { Clinic } from '../../generated/prisma/client';
@@ -479,7 +480,12 @@ export class DiscoveryService {
       where: { userId, OR: [{ revokedAt: null }, { method: 'booking' }] }, select: { id: true, patientId: true, mobile: true, revokedAt: true },
     }));
     // With a proven number: everyone on it, except people whose booking only gave it as a contact.
-    const typed = proven ? [...await this.db.system(async (tx) => contactOnly(tx, await tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, mobile: true } })))] : [];
+    // Those they linked themselves, with the date of birth, stay bookable.
+    const typed = !proven ? [] : await this.db.system(async (tx) => {
+      const others = await contactOnly(tx, await tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, mobile: true } }));
+      const linked = await tx.patientLink.findMany({ where: { userId, mobile, revokedAt: null, patientId: { in: [...others] } }, select: { patientId: true } });
+      return [...others].filter((id) => !linked.some((l) => l.patientId === id));
+    });
     const reachable = {
       mobile, erasedAt: null,
       ...(own ? { id: { in: own.filter((l) => !user.mobile || l.mobile === mobile).map((l) => l.patientId) } } : typed.length ? { id: { notIn: typed } } : {}),
@@ -523,7 +529,7 @@ export class DiscoveryService {
       } else if (input.name) {
         const same = mine.find((p) => norm(p.name) === norm(input.name));
         // Whoever holds this number may have replied STOP here before: a new record on it stays silent too.
-        const stopped = !same && (await tx.patient.count({ where: { clinicId: c.id, mobile, remindersOptOut: true } })) > 0;
+        const stopped = !same && (await wantsSilence(tx, c.id, mobile));
         patientId = same?.id ?? (await tx.patient.create({ data: { clinicId: c.id, name: input.name.trim(), mobile, ageYears: input.ageYears, remindersOptOut: stopped } })).id;
         if (!same) {
           await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'patient', entityId: patientId, ip, meta: { via: 'directory' } } });

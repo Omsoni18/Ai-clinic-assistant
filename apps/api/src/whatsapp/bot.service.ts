@@ -6,6 +6,7 @@ import { describeAiError } from '../ai/ai-error';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
 import { contactOnly } from '../portal/contact-only';
+import { optWord } from './opt-out';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
 import type { Message } from '../../generated/prisma/client';
@@ -655,7 +656,7 @@ export class BotService implements OnModuleInit {
       const later = await tx.message.findMany({
         where: { conversationId: msg.conversationId, direction: MessageDirection.IN, createdAt: { gt: msg.createdAt } }, select: { content: true },
       });
-      if (later.some((x) => optWord(x.content.replace(/^\[voice note\] /, '')))) return null;
+      if (later.some((x) => optWord(x.content))) return null;
       await tx.message.update({ where: { id: messageId }, data: { payload: { ...payload, optSaved: true } } });
       for (const p of patients) {
         await tx.patient.update({ where: { id: p.id }, data: { remindersOptOut: stop, ...(stop ? { promoOptIn: false } : {}) } });
@@ -718,11 +719,6 @@ export class BotService implements OnModuleInit {
       }
     });
   }
-}
-
-function optWord(text: string): 'stop' | 'start' | null {
-  const word = text.trim().toUpperCase();
-  return ['STOP', 'UNSUBSCRIBE'].includes(word) ? 'stop' : word === 'START' ? 'start' : null;
 }
 
 function render(m: Message): string {

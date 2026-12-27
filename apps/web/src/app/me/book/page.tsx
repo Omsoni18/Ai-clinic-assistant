@@ -10,6 +10,7 @@ import { CATEGORY_LABEL, dateLong, telHref, time12, waHref } from '@/lib/portal'
 import { ErrorNote } from '@/components/Shell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
 import { PageTitle, PortalShell, usePortal } from '@/components/portal/PortalShell';
+import { isMobile } from '@/lib/mobile';
 import { safeHref } from '@/lib/safe-url';
 import { useSession } from '@/lib/session';
 
@@ -242,7 +243,7 @@ function Wizard() {
                   {askPhone && <label className="text-sm"><span className="label">{t('Phone number for this appointment')}</span><input id="contact-mobile" className="input" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={16} /></label>}
                 </div>
                 <p className="mt-2 text-xs text-muted">{askPhone ? t('{provider} sees your name and this number, to reach you about this appointment.', { provider: provider.name }) : t('Booked on your number. {provider} sees your name and number for this appointment.', { provider: provider.name })}</p>
-                <button className="btn-primary mt-3 px-5 py-3" disabled={busy || name.trim().length < 2 || (askPhone && phone.replace(/\D/g, '').length < 10)} onClick={() => book()} data-testid="confirm-booking">{busy ? t('Booking…') : t('Confirm appointment')}</button>
+                <button className="btn-primary mt-3 px-5 py-3" disabled={busy || name.trim().length < 2 || (askPhone && !isMobile(phone))} onClick={() => book()} data-testid="confirm-booking">{busy ? t('Booking…') : t('Confirm appointment')}</button>
               </Step>
             )}
           </>

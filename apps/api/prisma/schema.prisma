@@ -121,6 +121,8 @@ model OtpCode {
   purpose    String    @default("login")
   /// sms or email: where this code was sent.
   channel    String    @default("sms")
+  /// The account a sign-in code to an email was asked for; null when the address had none.
+  userId     String?   @map("user_id") @db.Uuid
   /// The email this code was sent to (new accounts and email changes); null for SMS.
   email      String?
   ip         String?
