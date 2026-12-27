@@ -3,6 +3,7 @@
 //
 // Render already refuses to switch to a release whose health check never passes. This covers the
 // rest: a release that passed, went live and then stopped answering.
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const API = 'https://api.render.com/v1';
@@ -37,6 +38,29 @@ export function plan(deploys, now = Date.now()) {
   return { act: true, live, to: before, why: 'a recent release stopped answering' };
 }
 
+/**
+ * Releases without this file show whoever holds a phone number the records of people who only typed
+ * that number as a contact. A live release that has it is never replaced by one that does not.
+ * See docs/RENDER.md, "Going back past email-only accounts".
+ */
+const FLOOR = 'apps/api/prisma/migrations/20261228100000_email_code_account';
+
+/** Whether a commit has the file above. Throws when the commit is not known here. */
+function hasFloor(commit) {
+  return execFileSync('git', ['ls-tree', '--name-only', commit, '--', FLOOR], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() !== '';
+}
+
+/** Stops a rollback across that line, and one where it cannot tell. */
+export function guard(p, has = hasFloor) {
+  if (!p.act) return p;
+  try {
+    if (!has(p.live.commit.id) || has(p.to.commit.id)) return p;
+    return { ...p, act: false, why: 'the release before it would show private records to the wrong people. Read docs/RENDER.md, "Going back past email-only accounts"' };
+  } catch {
+    return { ...p, act: false, why: 'it could not check that the release before it is safe to go back to' };
+  }
+}
+
 /** Puts a release back: its saved build if Render still has it, otherwise a fresh build of the same commit. */
 export async function putBack(render, service, to) {
   const quick = await render('POST', `/services/${service}/rollback`, { deployId: to.id });
@@ -65,7 +89,7 @@ async function main() {
     });
   const res = await render('GET', `/services/${service}/deploys?limit=20`);
   if (!res.ok) throw new Error(`Render would not list releases (HTTP ${res.status})`);
-  const p = plan((await res.json()).map((x) => x.deploy ?? x));
+  const p = guard(plan((await res.json()).map((x) => x.deploy ?? x)));
   if (!p.act) {
     // A failed check on main's newest commit stops Render from deploying it. Fail only when that
     // commit is the one that is down; otherwise it may be the fix, still waiting to go live.

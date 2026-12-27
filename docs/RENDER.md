@@ -82,7 +82,8 @@ Three things stand between a mistake and your users:
 2. **Health check.** Render sends visitors to a new release only after `/api/health` answers, which needs
    the web app, the API and the database. Until then the old release keeps serving.
 3. **Release watch.** Every 10 minutes GitHub checks the live site. If a release less than six hours old
-   has left it down, it puts the release before it back and emails you. GitHub can run this late when
+   has left it down, it puts the release before it back and emails you
+   (except past email-only accounts, below). GitHub can run this late when
    it is busy.
 
 To turn on the third, in GitHub open **Settings → Secrets and variables → Actions**:
@@ -108,15 +109,21 @@ the old value somewhere safe for a week or so, and put it back if you go back to
 ### Going back past email-only accounts
 
 The release that lets people register with only an email makes `users.mobile` optional
-(`20261228090000_email_only_accounts`). The release before it still runs on the changed database, and
-everyone with a mobile number carries on as usual. Until you are back on the newer release:
+(`20261228090000_email_only_accounts`). **Do not go back to an older release once someone has registered
+that way.** The older release treats the number they typed for a booking as proven, so whoever holds
+that number could get their bills and prescriptions on WhatsApp, or open their record online.
 
-- people who registered with only an email cannot sign in or manage their appointments online
-  (the organisations still see and run those appointments);
-- the admin **Security** page can fail to load if a recent event belongs to one of them.
+Check first, in Supabase's SQL editor: `SELECT count(*) FROM users WHERE mobile IS NULL;`
 
-Nothing is lost, so fix the problem and release forward. Do not delete those accounts, make
-`users.mobile` required again, or restore an older backup to go back: that would lose real bookings.
+- **0:** going back is safe. The older release runs on the changed database.
+- **More than 0:** fix the problem and release forward. If the site must not wait, suspend the service
+  in Render instead of going back.
+
+Release watch follows this too: it never puts back a release from before this one. It emails you that
+the site is down, and you decide with the check above.
+
+Do not delete those accounts, make `users.mobile` required again, or restore an older backup to go
+back: that would lose real bookings.
 
 ## Sign-in codes
 

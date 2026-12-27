@@ -1373,7 +1373,7 @@ export const gu: Record<string, string> = {
   'Log in with': 'આનાથી લૉગ ઇન કરો',
   'We send a 6-digit code to this email. You do not need a phone number.': 'અમે આ ઇમેઇલ પર 6 અંકનો કોડ મોકલીશું. ફોન નંબરની જરૂર નથી.',
   'Phone number for this appointment': 'આ એપોઇન્ટમેન્ટ માટે ફોન નંબર',
-  '{provider} sees your name and this number. Whoever has it on WhatsApp may get reminders about this appointment and can confirm, move or cancel it.': '{provider} ને તમારું નામ અને આ નંબર દેખાય છે. WhatsApp પર આ નંબર જેની પાસે છે, તેને આ એપોઇન્ટમેન્ટના રિમાઇન્ડર મળી શકે છે અને તે તેને કન્ફર્મ કરી શકે છે, બદલી શકે છે અથવા રદ કરી શકે છે.',
+  '{provider} sees your name and this number. Whoever has it on WhatsApp may get reminders about this visit and any follow-up, and can book, confirm, move or cancel appointments for you here.': '{provider} ને તમારું નામ અને આ નંબર દેખાય છે. WhatsApp પર આ નંબર જેની પાસે છે, તેને આ એપોઇન્ટમેન્ટ અને ફોલો-અપના રિમાઇન્ડર મળી શકે છે અને તે અહીં તમારા માટે એપોઇન્ટમેન્ટ બુક, કન્ફર્મ, બદલી કે રદ કરી શકે છે.',
   'Booked on your number. {provider} sees your name and number for this appointment.': 'તમારા નંબર પર બુક થશે. {provider} ને આ એપોઇન્ટમેન્ટ માટે તમારું નામ અને નંબર દેખાય છે.',
   'Mobile number or email': 'મોબાઇલ નંબર અથવા ઇમેઇલ',
   'Nothing here yet. Your bookings are under My Appointments; prescriptions and bills from them appear here. Records an organisation already keeps under your phone number open only when you register with that number.': 'હજુ અહીં કંઈ નથી. તમારા બુકિંગ "મારી એપોઇન્ટમેન્ટ" માં છે; તેનાં પ્રિસ્ક્રિપ્શન અને બિલ અહીં દેખાશે. કોઈ સંસ્થા પાસે તમારા ફોન નંબર પર પહેલેથી રહેલા રેકોર્ડ તમે એ જ નંબરથી રજિસ્ટર કરો ત્યારે જ ખૂલશે.',

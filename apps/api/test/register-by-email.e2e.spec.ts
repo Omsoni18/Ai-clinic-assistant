@@ -200,6 +200,13 @@ describe('register and log in with only an email', () => {
     const again = await book(holder, { startsAt: at('18:00'), name: 'Leela Iyer' });
     expect([again.status, again.body.patientId]).toEqual([201, r.body.patientId]);
     expect((await book(holder, { startsAt: at('18:00'), name: 'Leela Iyer' }).expect(409)).body.code).toBe('PATIENT_CLASH');
+    // One of them unlinking withdraws only their own consent, including one replaced by linking twice.
+    await http(app, holder).post(`/portal/links/${c.clinic.id}`).send({ consent: true, dob: '1990-05-04' }).expect(200);
+    await http(app, holder).delete(`/portal/links/${c.clinic.id}`).expect(200);
+    const links = await owner.patientLink.findMany({ where: { patientId: r.body.patientId } });
+    const open = await owner.consent.findMany({ where: { patientId: r.body.patientId, purpose: 'portal_access', withdrawnAt: null } });
+    expect(open.map((x) => x.id)).toEqual(links.filter((l) => !l.revokedAt).map((l) => l.consentId));
+    expect(open).toHaveLength(1);
   });
 
   it('a code asked for before an email moves to another account cannot open that account', async () => {

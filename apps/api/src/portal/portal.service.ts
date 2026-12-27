@@ -193,7 +193,10 @@ export class PortalService {
       const links = await tx.patientLink.findMany({ where: { clinicId, userId: u.userId, revokedAt: null } });
       if (!links.length) throw new NotFoundException('Not linked');
       await tx.patientLink.updateMany({ where: { id: { in: links.map((l) => l.id) } }, data: { revokedAt: new Date() } });
-      await tx.consent.updateMany({ where: { clinicId, patientId: { in: links.map((l) => l.patientId) }, purpose: 'portal_access', withdrawnAt: null }, data: { withdrawnAt: new Date() } });
+      // Someone else may have the same record linked too: their consent stands.
+      const patientId = { in: links.map((l) => l.patientId) };
+      const others = await tx.patientLink.findMany({ where: { clinicId, patientId, userId: { not: u.userId }, revokedAt: null, consentId: { not: null } }, select: { consentId: true } });
+      await tx.consent.updateMany({ where: { clinicId, patientId, id: { notIn: others.map((l) => l.consentId!) }, purpose: 'portal_access', withdrawnAt: null }, data: { withdrawnAt: new Date() } });
       for (const l of links) await this.audit.log(tx, { clinicId, userId: u.userId, ip: u.ip }, 'unlink', 'patient', l.patientId, { via: 'portal' });
       return { unlinked: links.length };
     });

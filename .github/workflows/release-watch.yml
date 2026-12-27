@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: deploy }
+        with: { sparse-checkout: deploy, fetch-depth: 0 } # the history tells which releases are safe to go back to
       - run: node deploy/release-watch.mjs
         env:
           APP_URL: ${{ vars.APP_URL }}
