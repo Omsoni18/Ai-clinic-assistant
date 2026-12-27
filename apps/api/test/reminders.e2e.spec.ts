@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { JobsService } from '../src/jobs/jobs.service';
 import { RemindersService } from '../src/reminders/reminders.service';
 import { addDays, dbDate, istDate, istDateTime } from '../src/common/time';
 import { toCloudPayload } from '../src/whatsapp/whatsapp.sender';
@@ -50,6 +51,8 @@ describe('reminders and follow-ups', () => {
     rec = (await login(app, c.users.receptionist.mobile)).token;
   });
   beforeEach(async () => {
+    // Messages from the last test may still be sending; clearing the tables under them can deadlock.
+    await app.get(JobsService).drain();
     await asOwner(async (tx) => {
       await tx.reminder.deleteMany({});
       await tx.message.deleteMany({});
