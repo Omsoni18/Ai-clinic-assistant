@@ -9,6 +9,7 @@ import { INVOICE_STATUS, inr, METHOD_LABEL, toPaise, type InvoiceStatus, type Pa
 import { ErrorNote, Shell } from '@/components/Shell';
 import { PACKAGE_STATUS } from '@/components/PatientPackages';
 import { tk, useT } from '@/lib/i18n';
+import { CardsSkeleton } from '@/components/States';
 
 interface Refund { id: string; amountPaise: number; reason: string; status: 'PENDING' | 'PROCESSED' | 'FAILED'; createdAt: string }
 interface Payment {
@@ -58,7 +59,7 @@ export default function InvoicePage() {
     try { await fn(); await load(); if (done) setNote(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
 
-  if (!inv) return <Shell><ErrorNote error={error} />{!error && <p className="text-sm text-slate-500">{t('Loading…')}</p>}</Shell>;
+  if (!inv) return <Shell><ErrorNote error={error} />{!error && <CardsSkeleton box="h-80" />}</Shell>;
   const cgst = Math.floor(inv.gstPaise / 2);
   const open = inv.status === 'ISSUED' || inv.status === 'PARTIALLY_PAID';
   const front = can(role, 'RECEPTIONIST', 'ACCOUNTANT');

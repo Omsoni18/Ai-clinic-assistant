@@ -129,7 +129,8 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
         )}
       </header>
       <LoggedOutNote />
-      <main id="main" className="relative z-10">{children}</main>
+      {/* At least a screen tall, so the footer stays below the fold while results load. */}
+      <main id="main" className="relative z-10 min-h-screen"><div className="animate-page">{children}</div></main>
       <Footer />
       <Assistant />
       <FloatingWhatsApp

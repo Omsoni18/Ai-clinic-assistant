@@ -93,8 +93,21 @@ body {
 @keyframes grow { from { transform: scaleX(0); } }
 @keyframes ring-fill { from { stroke-dashoffset: var(--ring-len); } }
 @keyframes marquee { to { transform: translateX(-50%); } }
+@keyframes page-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 
+/*
+ * A new page fades and slides in under the masthead, which stays put. `backwards` only: a finished
+ * animation must not keep holding the element, or pop-ups inside it could not cover the screen.
+ */
+@utility animate-page { animation: page-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+/* Grey shape shown while content loads, with a light band passing over it. */
+@utility skeleton {
+  border-radius: 2px;
+  background: linear-gradient(100deg, #dedad1 40%, #eeebe4 50%, #dedad1 60%) 0 0 / 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
 @utility animate-rise { animation: rise 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @utility animate-ride { animation: ride 0.8s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
 @utility animate-blur-in { animation: blur-in 1s ease both; }

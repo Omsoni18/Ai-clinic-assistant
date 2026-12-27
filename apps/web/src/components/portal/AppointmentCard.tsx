@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { BUCKET_LABEL, BUCKET_STYLE, CATEGORY_LABEL, dateLong, type PortalAppointment, telHref, time12, waHref } from '@/lib/portal';
 import { safeHref } from '@/lib/safe-url';
+import { Bone, Waiting } from '@/components/States';
 
 /**
  * One appointment: provider, who and when, branch and place, status, contact options, and
@@ -91,7 +92,7 @@ export function AppointmentCard({ a, onChanged }: { a: PortalAppointment; onChan
 
       {mode === 'move' && (
         <div className="mt-4 border-t-[0.8px] border-ink/30 pt-3">
-          {!days ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : days.length === 0 ? (
+          {!days ? !error && <Waiting className="flex flex-wrap gap-1.5">{Array.from({ length: 6 }, (_, i) => <Bone key={i} className="h-7 w-24" />)}</Waiting> : days.length === 0 ? (
             <p className="text-sm text-slate-600">{t('No free times in the next 14 days. Please contact the provider.')}</p>
           ) : (
             <>

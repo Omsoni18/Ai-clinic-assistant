@@ -7,6 +7,7 @@ import { useT } from '@/lib/i18n';
 import { CATEGORY_LABEL, SUPPORT_WHATSAPP, telHref, waHref, type WhatsAppThread } from '@/lib/portal';
 import { ErrorNote } from '@/components/Shell';
 import { PageTitle, PortalShell } from '@/components/portal/PortalShell';
+import { CardsSkeleton, EmptyState } from '@/components/States';
 
 /**
  * WhatsApp with my providers. Buttons open WhatsApp (official click-to-chat) with a message the
@@ -34,12 +35,10 @@ function Body() {
     <div className="space-y-6">
       <PageTitle title={t('WhatsApp Conversations')} note={t('Message your doctors, clinics, companies and finance offices on WhatsApp, at the number they registered. WhatsApp opens with a draft you can change; nothing is sent until you press send there.')} />
       <ErrorNote error={error} />
-      {list === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : list.length === 0 ? (
-        <div className="border-[0.8px] border-dashed border-ink/60 p-5 text-sm">
-          <p className="font-semibold">{t('No providers yet.')}</p>
-          <p className="mt-1 text-slate-600">{t('Providers you book with, or link on Health Records, appear here.')}</p>
-          <Link href="/me/book" className="btn-primary mt-3">+ {t('Add New Appointment')}</Link>
-        </div>
+      {list === null ? !error && <CardsSkeleton n={2} box="h-56" /> : list.length === 0 ? (
+        <EmptyState icon="chat" framed title={t('No providers yet.')} action={<Link href="/me/book" className="btn-primary">+ {t('Add New Appointment')}</Link>}>
+          {t('Providers you book with, or link on Health Records, appear here.')}
+        </EmptyState>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {list.map((c) => (

@@ -5,6 +5,7 @@ import { api, dateLabel, timeIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { EmailSetting } from '@/components/EmailSetting';
 import { type T, useT } from '@/lib/i18n';
+import { LinesSkeleton } from '@/components/States';
 
 interface Device { id: string; ip: string | null; userAgent: string | null; createdAt: string; lastSeenAt: string; current: boolean }
 
@@ -40,8 +41,8 @@ export default function AccountPage() {
       <p className="mb-4 text-sm text-slate-500">{t('Places where you are signed in. Sessions end after a few hours without use. Lost a phone? Sign it out here.')}</p>
       <ErrorNote error={error} />
       <section className="card mt-3 max-w-2xl">
-        {rows === null ? (
-          <p className="text-sm text-slate-500">{t('Loading…')}</p>
+        {rows === null ? !error && (
+          <LinesSkeleton />
         ) : (
           <ul className="divide-y divide-slate-100 text-sm">
             {rows.map((d) => (
