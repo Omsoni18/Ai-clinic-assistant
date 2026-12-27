@@ -48,5 +48,16 @@ type. No addresses, messages or queries.
 ## Tests
 
 `.github/workflows/ci.yml` runs on every pull request and on `main`: the API tests against a real
-Postgres, the web type check, translations and build, and a trial start of the Render image, including a
+Postgres, the web type check, translations and build, the migrations on Supabase's Postgres, and a trial start of the Render image, including a
 backup and restore inside it.
+
+The "Supabase database" check is the free stand-in for Supabase's own preview branches, which need the
+Pro plan. It starts Supabase's Postgres, sets it up as `main` has it with the demo data, applies the pull
+request's migrations as a start on Render does, and fails when a migration fails, when Supabase's public
+web API could read a table, or when a new clinic table has no row-level security. It warns when an upgrade
+removes rows. It does not give a preview site, and it does not test the hosted project's own settings or
+its connection pooler.
+
+CodeRabbit reviews a public repository with fewer than 10 stars only on request: comment
+`@coderabbitai full review` on the pull request. The free allowance is about one review an hour for the
+whole account.

@@ -61,6 +61,34 @@ jobs:
       - run: pnpm --filter @clinic/web check:i18n
       - run: pnpm --filter @clinic/web build
 
+  supabase:
+    name: Supabase database
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      # Supabase's own Postgres, with its roles and limits. Free, unlike Supabase's preview branches.
+      postgres:
+        image: supabase/postgres:17.6.1.178
+        env: { POSTGRES_PASSWORD: check }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 5s --health-retries 30
+    env:
+      DATABASE_URL: postgresql://postgres:check@localhost:5432/postgres
+      DATABASE_OWNER_URL: postgresql://postgres:check@localhost:5432/postgres
+      # What this change is applied on top of: main, or main before this push.
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: git fetch --depth=1 origin "$BASE" && git worktree add ../base "$BASE"
+      - run: pnpm install --frozen-lockfile
+        working-directory: ../base
+      - run: sh deploy/supabase-check.sh before ../base
+      - run: sh deploy/supabase-check.sh after
+
   image:
     name: Server image starts
     runs-on: ubuntu-latest
@@ -68,5 +96,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f deploy/render/Dockerfile -t clinic-app .
-      # The same start Render does: roles, migrations, API and web, on an empty database.
+      # The same start Render does: roles, migrations, API and web, on an empty Supabase database.
       - run: sh deploy/render/smoke-test.sh clinic-app
