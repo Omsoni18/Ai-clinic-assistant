@@ -43,15 +43,22 @@ region, which must be set, and a key. That key opens every bucket in the project
 use a bucket in an Indian region, such as AWS S3 in Mumbai.
 
 Files are encrypted with `DATA_ENCRYPTION_KEY` before they leave the server. Keep the keys only in Render.
-Files already on a server's disk are still read from there, but are not copied.
+Files already on a server's disk are still read from there, but only by that server.
+
+**Moving files from a disk:** if the app has run with a disk that lasts, copy its files before you remove the
+disk or add servers. On that server, with `STORAGE_S3_*` set, run `pnpm storage:copy` in `apps/api`. It copies
+and checks every file and can be run again. Then open an old X-ray and an old prescription from a second
+server, or with the disk's folder renamed, before you delete anything.
 
 **Backups:** `pnpm backup` saves the database and the files on the disk. Files in a bucket are not in
-the backup file, so back up the bucket separately.
+the backup file, so copy the bucket to a second place too, soon after each database backup. See
+"Restoring after a loss" in docs/BACKUP.md.
 
 ## On one server with Docker
 
 Caddy, already in `deploy/`, is the load balancer. In `deploy/.env.prod` set `API_REPLICAS=2` and
-`WEB_REPLICAS=2`, then run `$C up -d` (with `C` from docs/DEPLOY.md). It sends each request to the least
+`WEB_REPLICAS=2`, then run `$C up -d` and
+`$C up -d --force-recreate caddy` (with `C` from docs/DEPLOY.md; Caddy reads its file only when it starts). It sends each request to the least
 busy copy and skips one it cannot connect to. All copies share the same storage volume, so a bucket is
 not needed here. Keep `API_REPLICAS` × `DB_POOL_MAX` under 100, Postgres' usual limit.
 
@@ -60,7 +67,7 @@ not needed here. Keep `API_REPLICAS` × `DB_POOL_MAX` under 100, Postgres' usual
 Render balances the load itself, but its free plan allows one server only, and a service with a disk
 cannot have more than one. To run two or more:
 
-1. Set up the bucket above.
+1. Set up the bucket above, and move existing files into it.
 2. Choose a paid instance type for **clinic-app**. Every server is charged at that price.
 3. Under **Scaling**, set the number of instances.
 4. Keep instances × `DB_POOL_MAX`, doubled for the moment of an update, under the pool size in Supabase

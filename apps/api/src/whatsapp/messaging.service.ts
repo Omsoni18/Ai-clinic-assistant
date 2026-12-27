@@ -1,10 +1,11 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { type JobRun, JobsService, PermanentJobError } from '../jobs/jobs.service';
-import { MessageAuthor, MessageDirection, ReminderStatus } from '../../generated/prisma/enums';
+import { dbDate, istDate } from '../common/time';
+import { AppointmentStatus, MessageAuthor, MessageDirection, PrescriptionStatus, ReminderKind, ReminderStatus } from '../../generated/prisma/enums';
 import { type Outgoing, WhatsAppSender } from './whatsapp.sender';
 
-interface QueuedSend { messageId: string; waId: string; msg: Outgoing; reminderId?: string }
+interface QueuedSend { messageId: string; waId: string; msg: Outgoing; patientId?: string; reminderId?: string }
 
 /** Stores every outgoing WhatsApp message against its conversation, then sends it. */
 @Injectable()
@@ -27,8 +28,8 @@ export class MessagingService implements OnModuleInit {
     if (clinic.suspendedAt) return false;
     const message = await this.store(tx, clinicId, waId, msg, o.author ?? MessageAuthor.SYSTEM, o.patientId);
     await this.jobs.enqueue(tx, {
-      clinicId, kind: 'whatsapp.send', subject: waId, dedupeKey: `send:${message.id}`,
-      payload: { messageId: message.id, waId, msg, reminderId: o.reminderId } satisfies QueuedSend,
+      clinicId, kind: 'whatsapp.send', subject: waId, patientId: o.patientId, dedupeKey: `send:${message.id}`,
+      payload: { messageId: message.id, waId, msg, patientId: o.patientId, reminderId: o.reminderId } satisfies QueuedSend,
     });
     return true;
   }
@@ -37,10 +38,17 @@ export class MessagingService implements OnModuleInit {
     const found = await this.db.tenant(clinicId, async (tx) => ({
       message: await tx.message.findUnique({ where: { id: p.messageId }, select: { status: true } }),
       clinic: await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { whatsappPhoneNumberId: true, suspendedAt: true } }),
+      outdated: await this.outdated(tx, p),
     }));
     // Erased meanwhile, or sent by an earlier try that was cut off before it could say so.
     if (!found.message || found.message.status !== 'queued') return;
     if (found.clinic.suspendedAt) throw new PermanentJobError("Clinic's account is paused; WhatsApp messages are not sent");
+    if (found.outdated) {
+      this.log.log(`Message ${p.messageId} not sent: ${found.outdated}`);
+      return this.markFailed(clinicId, p, found.outdated);
+    }
+    // WhatsApp has no way to recognise a repeated message. If this server dies between the next two
+    // steps the patient gets it twice, which is better than not at all.
     const waMessageId = await this.sender.send(found.clinic.whatsappPhoneNumberId, p.waId, p.msg);
     await this.db.tenant(clinicId, async (tx) => {
       await tx.message.updateMany({ where: { id: p.messageId }, data: { status: 'sent', waMessageId } });
@@ -48,10 +56,39 @@ export class MessagingService implements OnModuleInit {
     });
   }
 
-  private async gaveUp({ clinicId, payload: p }: JobRun<QueuedSend>, e: Error) {
+  /** Why a waiting message should no longer go out, or null. Things may have changed since it was queued. */
+  private async outdated(tx: Tx, p: QueuedSend): Promise<string | null> {
+    if (p.patientId) {
+      const patient = await tx.patient.findUnique({ where: { id: p.patientId }, select: { mobile: true, erasedAt: true, remindersOptOut: true } });
+      if (!patient || patient.erasedAt || patient.mobile !== p.waId) return "the patient's number changed";
+      if (p.reminderId && patient.remindersOptOut) return 'the patient turned reminders off';
+    }
+    if (!p.reminderId) return null;
+    const r = await tx.reminder.findUnique({ where: { id: p.reminderId }, include: { appointment: true, prescription: true } });
+    if (!r) return 'the reminder was removed';
+    // Moving an appointment cancels the old one, so this covers a new time too.
+    if (r.appointment && (r.appointment.status !== AppointmentStatus.BOOKED || r.appointment.startsAt < new Date())) return 'the appointment changed or is over';
+    if (r.prescription) {
+      const today = dbDate(istDate());
+      const upcoming = r.kind === ReminderKind.FOLLOW_UP;
+      const { status, followUpDate, signedAt } = r.prescription;
+      if (status !== PrescriptionStatus.SIGNED || !followUpDate || (upcoming && followUpDate < today)) return 'the follow-up changed or is over';
+      const booked = await tx.appointment.count({
+        where: { patientId: r.patientId, status: { not: AppointmentStatus.CANCELLED }, ...(upcoming ? { date: { gte: today } } : { createdAt: { gt: signedAt ?? r.createdAt } }) },
+      });
+      if (booked) return 'a visit was booked';
+    }
+    return null;
+  }
+
+  private gaveUp({ clinicId, payload }: JobRun<QueuedSend>, e: Error) {
+    return this.markFailed(clinicId, payload, e.message);
+  }
+
+  private async markFailed(clinicId: string, p: QueuedSend, error: string) {
     await this.db.tenant(clinicId, async (tx) => {
       await tx.message.updateMany({ where: { id: p.messageId }, data: { status: 'failed' } });
-      if (p.reminderId) await tx.reminder.updateMany({ where: { id: p.reminderId }, data: { status: ReminderStatus.FAILED, error: e.message.slice(0, 300) } });
+      if (p.reminderId) await tx.reminder.updateMany({ where: { id: p.reminderId }, data: { status: ReminderStatus.FAILED, error: error.slice(0, 300) } });
     });
   }
 
@@ -73,7 +110,8 @@ export class MessagingService implements OnModuleInit {
     return message;
   }
 
-  conversation(tx: Tx, clinicId: string, waId: string, patientId?: string) {
+  async conversation(tx: Tx, clinicId: string, waId: string, patientId?: string) {
+    await this.jobs.assertNotRemoved(tx, waId);
     return tx.conversation.upsert({
       where: { clinicId_waId: { clinicId, waId } },
       create: { clinicId, waId, patientId },

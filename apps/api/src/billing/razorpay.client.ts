@@ -18,6 +18,9 @@ export interface RefundResult { id: string; status: string }
 /** No clear answer came back, so Razorpay may or may not have done it. */
 export class RazorpayUnknownError extends BadGatewayException {}
 
+/** Turned away because of the keys or the number of requests, which says nothing about earlier tries. */
+export class RazorpayAccessError extends BadGatewayException {}
+
 /**
  * Thin client for the two Razorpay calls the clinic needs. Kept behind this class so tests
  * (and a future Cashfree client) can stand in for it. Docs: razorpay.com/docs/api/payments/payment-links
@@ -40,9 +43,12 @@ export class RazorpayClient {
       if (e instanceof CircuitOpenError) throw e;
       throw new RazorpayUnknownError(`Could not reach Razorpay: ${e.message}`);
     });
-    const json = (await res.json().catch(() => ({}))) as { error?: { description?: string } } & T;
+    const answer = await res.json().catch(() => undefined);
+    if (res.ok && !answer) throw new RazorpayUnknownError('Razorpay sent an answer that could not be read');
+    const json = (answer ?? {}) as { error?: { description?: string } } & T;
     // 409: the same request is still being worked on. 5xx: it may have gone through before the error.
     if (res.status >= 500 || res.status === 409) throw new RazorpayUnknownError(`Razorpay did not confirm: ${json.error?.description ?? res.status}`);
+    if ([401, 403, 408, 429].includes(res.status)) throw new RazorpayAccessError(`Razorpay refused: ${json.error?.description ?? res.status}`);
     if (!res.ok) throw new BadGatewayException(`Razorpay refused: ${json.error?.description ?? res.status}`);
     return json;
   }
@@ -74,6 +80,15 @@ export class RazorpayClient {
       amount: amountPaise,
       notes,
     }, { 'X-Refund-Idempotency': notes.refund_id });
+    if (!out.id) throw new RazorpayUnknownError('Razorpay sent no refund id');
     return { id: out.id, status: out.status };
+  }
+
+  /** The refund this app asked for under `refundId`, or null when the payment has none. */
+  async findRefund(creds: RazorpayCreds, paymentId: string, refundId: string): Promise<RefundResult | null> {
+    const out = await this.call<{ items?: { id: string; status: string; notes?: Record<string, string> }[] }>(creds, 'GET', `/payments/${encodeURIComponent(paymentId)}/refunds?count=100`);
+    if (!Array.isArray(out.items)) throw new RazorpayUnknownError('Razorpay sent no list of refunds');
+    const r = out.items.find((x) => x.notes?.refund_id === refundId);
+    return r ? { id: r.id, status: r.status } : null;
   }
 }

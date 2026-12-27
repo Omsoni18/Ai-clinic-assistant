@@ -229,6 +229,9 @@ function PaymentRow({ p, role, busy, act }: { p: Payment; role: string | null | 
       {p.refunds.map((r) => (
         <div key={r.id} className="mt-1 text-xs text-red-700">
           {t('Refund')} {inr(r.amountPaise)} · {r.status === 'PENDING' ? t('waiting for Razorpay') : r.status === 'FAILED' ? t('failed') : t('done')} · {r.reason}
+          {r.status === 'PENDING' && (role === 'OWNER' || role === 'ACCOUNTANT') && (
+            <button className="btn-secondary btn-sm ml-2" disabled={busy} onClick={() => act(() => api(`/billing/refunds/${r.id}/check`, { method: 'POST' }), t('Refund checked with Razorpay.'))}>{t('Check now')}</button>
+          )}
         </div>
       ))}
       {p.status === 'SUCCEEDED' && refundable > 0 && (role === 'OWNER' || role === 'ACCOUNTANT') && (

@@ -1319,6 +1319,8 @@ model Job {
   dedupeKey   String?   @unique @map("dedupe_key")
   /// The mobile number the job is about, so erasing a patient can remove it
   subject     String?
+  /// The patient it is about, when it is about one
+  patientId   String?   @map("patient_id") @db.Uuid
   /// queued | running | failed
   status      String    @default("queued")
   attempts    Int       @default(0)
@@ -1345,8 +1347,10 @@ model IdempotencyKey {
   /// running | done
   status      String   @default("running")
   httpStatus  Int?     @map("http_status")
-  /// JSON, encrypted; removed early when a patient is erased
+  /// JSON, encrypted; removed early when the patient in it is erased
   response    String?
+  /// The patient whose details are in the answer. clinicId is then that patient's clinic.
+  patientId   String?  @map("patient_id") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@id([userId, key])

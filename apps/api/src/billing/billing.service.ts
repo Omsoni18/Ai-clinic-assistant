@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException,
+  BadGatewayException, BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException,
   type OnModuleInit,
 } from '@nestjs/common';
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
@@ -16,7 +16,7 @@ import { type JobRun, JobsService, PermanentJobError } from '../jobs/jobs.servic
 import { MessagingService } from '../whatsapp/messaging.service';
 import { InvoiceStatus, MessageAuthor, PackageStatus, PaymentMethod, PaymentStatus, RefundStatus } from '../../generated/prisma/enums';
 import { lang, templateMessage } from '../reminders/reminder-texts';
-import { RazorpayClient, type RazorpayCreds, RazorpayUnknownError, type RefundResult } from './razorpay.client';
+import { RazorpayAccessError, RazorpayClient, type RazorpayCreds, RazorpayUnknownError } from './razorpay.client';
 
 /** GST slabs in force since 22 Sep 2025. Most clinical care is exempt (0%). */
 export const GST_RATES = [0, 5, 18, 40] as const;
@@ -363,7 +363,7 @@ export class BillingService implements OnModuleInit {
       });
       if (!viaGateway) await this.recompute(tx, p.invoiceId);
       // In case the call below gets no clear answer, or this server stops before it does.
-      else await this.jobs.enqueue(tx, { clinicId: auth.clinicId, kind: REFUND_JOB, payload: { refundId: refund.id }, dedupeKey: `refund:${refund.id}`, delaySeconds: 60, maxAttempts: 12 });
+      else await this.jobs.enqueue(tx, { clinicId: auth.clinicId, kind: REFUND_JOB, payload: { refundId: refund.id }, dedupeKey: `refund:${refund.id}`, delaySeconds: 60, maxAttempts: 48 });
       await this.audit.log(tx, auth, 'refund', 'invoice', p.invoiceId, { paymentId, refundId: refund.id, amountPaise: input.amountPaise, reason: input.reason });
       return { refund, payment: p, creds };
     });
@@ -382,37 +382,52 @@ export class BillingService implements OnModuleInit {
   /**
    * Sends a pending refund to Razorpay and notes the answer. The refund's id is the idempotency
    * key, so sending it again after an unclear answer never refunds twice. A clear refusal marks it
-   * failed; an unclear answer leaves it pending.
+   * failed; an unclear answer leaves it pending. When asking again, Razorpay's own list of refunds
+   * is read first: an earlier try may have worked, and only that list can say it did not.
    */
-  private async sendRefund(clinicId: string, refundId: string, background = false) {
+  private async sendRefund(clinicId: string, refundId: string, again = false) {
     const { refund, creds } = await this.db.tenant(clinicId, async (tx) => ({
       refund: await tx.refund.findFirstOrThrow({ where: { id: refundId, clinicId }, include: { payment: true } }),
       creds: await this.creds(tx, clinicId),
     }));
-    if (refund.status !== RefundStatus.PENDING || refund.gatewayRefundId) return refund; // settled meanwhile, e.g. by the webhook
-    let r: RefundResult;
+    if (refund.status !== RefundStatus.PENDING || (refund.gatewayRefundId && !again)) return refund; // settled meanwhile, e.g. by the webhook
+    let r = again ? await this.razorpay.findRefund(creds, refund.payment.gatewayPaymentId!, refund.id) : null;
+    if (!r && refund.gatewayRefundId) return refund;
     try {
-      r = await this.razorpay.refund(creds, refund.payment.gatewayPaymentId!, refund.amountPaise, { refund_id: refund.id });
+      r ??= await this.razorpay.refund(creds, refund.payment.gatewayPaymentId!, refund.amountPaise, { refund_id: refund.id });
     } catch (e) {
-      // Not called at all: a first try can be refused, but in the background an earlier try may have worked.
-      const unclear = e instanceof RazorpayUnknownError || (background && e instanceof CircuitOpenError);
+      // Not looked at by Razorpay: ends a first try, but says nothing about an earlier one.
+      const unclear = e instanceof RazorpayUnknownError || (again && (e instanceof CircuitOpenError || e instanceof RazorpayAccessError));
       if (!unclear) {
         await this.db.tenant(clinicId, (tx) => tx.refund.updateMany({ where: { id: refund.id, status: RefundStatus.PENDING }, data: { status: RefundStatus.FAILED } }));
-        if (background) throw new PermanentJobError((e as Error).message);
+        if (again) throw new PermanentJobError((e as Error).message);
       }
       throw e;
     }
     // The refund API is an authenticated call to Razorpay, so its answer can be trusted;
     // a "pending" refund is finished by the refund.processed webhook.
+    const { id: gatewayRefundId, status } = r;
     return this.db.tenant(clinicId, async (tx) => {
-      const processed = r.status === 'processed';
+      const processed = status === 'processed';
       const updated = await tx.refund.update({
         where: { id: refund.id },
-        data: { gatewayRefundId: r.id, ...(processed ? { status: RefundStatus.PROCESSED, processedAt: new Date() } : {}) },
+        data: { gatewayRefundId, ...(processed ? { status: RefundStatus.PROCESSED, processedAt: new Date() } : status === 'failed' ? { status: RefundStatus.FAILED } : {}) },
       });
       if (processed) await this.recompute(tx, refund.payment.invoiceId);
       return updated;
     });
+  }
+
+  /** Staff ask what became of a refund that is still waiting, e.g. after the automatic tries ended. */
+  async checkRefund(auth: AuthContext, refundId: string) {
+    const found = await this.db.tenant(auth.clinicId, (tx) => tx.refund.findFirst({ where: { id: refundId, clinicId: auth.clinicId }, select: { id: true } }));
+    if (!found) throw new NotFoundException('Refund not found');
+    try {
+      return await this.sendRefund(auth.clinicId, refundId, true);
+    } catch (e) {
+      if (e instanceof PermanentJobError) throw new BadGatewayException(e.message);
+      throw e;
+    }
   }
 
   // ---------- Razorpay webhook ----------

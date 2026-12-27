@@ -254,7 +254,7 @@ export class BotService implements OnModuleInit {
       return;
     }
     // STOP / START and the one-tap reminder buttons work the same in every mode, without AI.
-    if (await this.handleOptOut(m, text)) return;
+    if (await this.handleOptOut(m, text, messageId)) return;
     if (resumed) {
       await this.flag(m.clinicId, conv.id, 'Please check this chat: answering the last message was interrupted');
       return;
@@ -637,13 +637,21 @@ export class BotService implements OnModuleInit {
   }
 
   /** STOP turns automatic reminders off for every patient on this number; START turns them on. */
-  private async handleOptOut(m: Inbound, text: string): Promise<boolean> {
-    const word = text.trim().toUpperCase();
-    const stop = ['STOP', 'UNSUBSCRIBE'].includes(word);
-    const start = word === 'START';
-    if (!stop && !start) return false;
+  private async handleOptOut(m: Inbound, text: string, messageId: string): Promise<boolean> {
+    const word = optWord(text);
+    if (!word) return false;
+    const stop = word === 'stop';
     const l = await this.db.tenant(m.clinicId, async (tx) => {
       const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId } });
+      // Trying this message again must not undo a later STOP or START, nor note the consent twice.
+      const msg = await tx.message.findUniqueOrThrow({ where: { id: messageId } });
+      const payload = (msg.payload ?? {}) as Record<string, unknown>;
+      if (payload.optSaved) return lang(patients[0]?.language);
+      const later = await tx.message.findMany({
+        where: { conversationId: msg.conversationId, direction: MessageDirection.IN, createdAt: { gt: msg.createdAt } }, select: { content: true },
+      });
+      if (later.some((x) => optWord(x.content.replace(/^\[voice note\] /, '')))) return null;
+      await tx.message.update({ where: { id: messageId }, data: { payload: { ...payload, optSaved: true } } });
       for (const p of patients) {
         await tx.patient.update({ where: { id: p.id }, data: { remindersOptOut: stop, ...(stop ? { promoOptIn: false } : {}) } });
         if (stop) {
@@ -657,7 +665,7 @@ export class BotService implements OnModuleInit {
       }
       return lang(patients[0]?.language);
     });
-    await this.messaging.sendText(m.clinicId, m.waId, stop ? REPLY.stopped[l] : REPLY.started[l], MessageAuthor.SYSTEM);
+    if (l) await this.messaging.sendText(m.clinicId, m.waId, stop ? REPLY.stopped[l] : REPLY.started[l], MessageAuthor.SYSTEM);
     return true;
   }
 
@@ -705,6 +713,11 @@ export class BotService implements OnModuleInit {
       }
     });
   }
+}
+
+function optWord(text: string): 'stop' | 'start' | null {
+  const word = text.trim().toUpperCase();
+  return ['STOP', 'UNSUBSCRIBE'].includes(word) ? 'stop' : word === 'START' ? 'start' : null;
 }
 
 function render(m: Message): string {

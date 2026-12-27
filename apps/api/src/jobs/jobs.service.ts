@@ -1,10 +1,15 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { AsyncLocalStorage } from 'async_hooks';
 import { randomUUID } from 'crypto';
 import { decrypt, encrypt, encryptionReady } from '../common/crypto';
 import { PrismaService, type Tx } from '../db/prisma.service';
+import type { Prisma } from '../../generated/prisma/client';
 
 /** Thrown by a handler when trying again cannot help (e.g. a number that is not on WhatsApp). */
 export class PermanentJobError extends Error {}
+
+/** The job was deleted while it ran, because the patient it is about was erased. */
+export class JobRemovedError extends Error {}
 
 export interface JobRun<T> {
   payload: T;
@@ -15,11 +20,11 @@ export interface JobRun<T> {
 
 interface Handler<T = any> {
   run: (job: JobRun<T>) => Promise<void>;
-  /** Called once when the job has given up. */
+  /** Called when the job has given up. If it fails it is called again, so it must cope with that. */
   gaveUp?: (job: JobRun<T>, error: Error) => Promise<void>;
 }
 
-interface Claimed { id: string; clinic_id: string; kind: string; payload: string; attempts: number; max_attempts: number }
+interface Claimed { id: string; clinic_id: string; kind: string; payload: string; subject: string | null; attempts: number; max_attempts: number; last_error: string | null }
 
 /** Wait before each new try. */
 const BACKOFF_SECONDS = [10, 60, 300, 900, 3600];
@@ -27,6 +32,8 @@ const BACKOFF_SECONDS = [10, 60, 300, 900, 3600];
 const LEASE_SECONDS = 60;
 /** A handler still going after this long is taken to be stuck and stops being renewed. */
 const MAX_RUN_MS = 10 * 60_000;
+/** Tries at noting that a job gave up, after its own tries are used up. */
+const GIVE_UP_TRIES = 10;
 const KEEP_FAILED_DAYS = 7;
 const SHUTDOWN_WAIT_MS = 20_000;
 
@@ -48,6 +55,8 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
   private readonly worker = randomUUID();
   private readonly active = new Set<Promise<void>>();
   private readonly concurrency = Math.max(1, Number(process.env.JOBS_CONCURRENCY) || 4);
+  /** The job the current code is running for. */
+  private readonly current = new AsyncLocalStorage<{ id: string; subject: string | null; over: boolean }>();
   private timer?: NodeJS.Timeout;
   private pumping?: Promise<void>;
   private again = false;
@@ -80,14 +89,26 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Adds a job inside the caller's transaction. Call kick() once that has committed. */
-  async enqueue(tx: Tx, job: { clinicId: string; kind: string; payload: unknown; dedupeKey?: string; subject?: string; delaySeconds?: number; maxAttempts?: number }) {
+  async enqueue(tx: Tx, job: { clinicId: string; kind: string; payload: unknown; dedupeKey?: string; subject?: string; patientId?: string; delaySeconds?: number; maxAttempts?: number }) {
     await tx.job.createMany({
       data: [{
-        clinicId: job.clinicId, kind: job.kind, payload: seal(job.payload), dedupeKey: job.dedupeKey, subject: job.subject, maxAttempts: job.maxAttempts,
+        clinicId: job.clinicId, kind: job.kind, payload: seal(job.payload), dedupeKey: job.dedupeKey, subject: job.subject, patientId: job.patientId, maxAttempts: job.maxAttempts,
         runAt: job.delaySeconds ? new Date(Date.now() + job.delaySeconds * 1000) : undefined,
       }],
       skipDuplicates: true,
     });
+  }
+
+  /**
+   * Call before saving something about `subject`. Inside a job about that number it makes sure the
+   * job was not removed by an erasure, and holds off an erasure until this transaction is over
+   * (which then removes what it saved). Elsewhere it does nothing.
+   */
+  async assertNotRemoved(tx: Tx, subject: string) {
+    const job = this.current.getStore();
+    if (!job || job.over || job.subject !== subject) return;
+    const rows = await tx.$queryRaw<unknown[]>`SELECT 1 FROM jobs WHERE id = ${job.id}::uuid FOR KEY SHARE`;
+    if (!rows.length) throw new JobRemovedError('The patient was erased');
   }
 
   /** Starts on waiting jobs now instead of at the next poll. */
@@ -142,11 +163,16 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
           WHERE kind = ANY(${kinds})
             AND ((status = 'queued' AND run_at <= now()) OR (status = 'running' AND locked_until < now()))
           ORDER BY run_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-      RETURNING id, clinic_id, kind, payload, attempts, max_attempts`);
+      RETURNING id, clinic_id, kind, payload, subject, attempts, max_attempts, last_error`);
     return rows[0] ?? null;
   }
 
   private async run(job: Claimed) {
+    const mark = { id: job.id, subject: job.subject, over: false };
+    await this.current.run(mark, () => this.work(job)).finally(() => { mark.over = true; });
+  }
+
+  private async work(job: Claimed) {
     const handler = this.handlers.get(job.kind)!;
     // locked_by and attempts together make sure a server that lost its hold cannot touch the job.
     const mine = { id: job.id, lockedBy: this.worker, attempts: job.attempts, status: 'running' };
@@ -160,23 +186,38 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
     try {
       ctx = { payload: unseal(job.payload), clinicId: job.clinic_id, attempt: job.attempts };
       // Over the limit already: every earlier try took its server down with it.
-      if (job.attempts > job.max_attempts) throw new PermanentJobError('Stopped partway too many times');
+      if (job.attempts > job.max_attempts) throw new PermanentJobError(job.last_error ?? 'Stopped partway too many times');
       await handler.run(ctx);
       await this.db.system((tx) => tx.job.deleteMany({ where: mine }));
     } catch (e) {
       const error = e as Error;
       const last = error instanceof PermanentJobError || job.attempts >= job.max_attempts;
       const wait = BACKOFF_SECONDS[Math.min(job.attempts, BACKOFF_SECONDS.length) - 1];
-      const { count } = await this.db.system((tx) => tx.job.updateMany({
-        where: mine,
-        data: {
-          status: last ? 'failed' : 'queued', lockedBy: null, lockedUntil: null, lastError: error.message.slice(0, 300),
-          ...(last ? {} : { runAt: new Date(Date.now() + wait * 1000) }),
-        },
-      }));
-      if (!count) return;
-      this.log[last ? 'error' : 'warn'](`Job ${job.id} (${job.kind}) try ${job.attempts} failed${last ? ', giving up' : `, again in ${wait}s`}: ${error.message}`);
-      if (last && ctx) await handler.gaveUp?.(ctx, error);
+      const lastError = error.message.slice(0, 300);
+      const save = async (data: Prisma.JobUpdateManyMutationInput) =>
+        (await this.db.system((tx) => tx.job.updateMany({ where: mine, data: { lastError, ...data } }))).count > 0;
+      const requeue = (seconds: number) => ({ status: 'queued', lockedBy: null, lockedUntil: null, runAt: new Date(Date.now() + seconds * 1000) });
+      if (!last) {
+        if (await save(requeue(wait))) this.log.warn(`Job ${job.id} (${job.kind}) try ${job.attempts} failed, again in ${wait}s: ${error.message}`);
+        return;
+      }
+      // All tries are marked as used first. If this server stops before gaveUp is through, the next
+      // one to take the job goes straight to gaveUp and does not run the handler again.
+      const attempts = Math.max(job.attempts, job.max_attempts);
+      if (!(await save({ attempts }))) return;
+      mine.attempts = attempts;
+      this.log.error(`Job ${job.id} (${job.kind}) try ${job.attempts} failed, giving up: ${error.message}`);
+      try {
+        if (ctx) await handler.gaveUp?.(ctx, error);
+      } catch (x) {
+        if (x instanceof JobRemovedError) return;
+        this.log.error(`Job ${job.id} (${job.kind}) could not note that it gave up: ${(x as Error).message}`);
+        if (attempts < job.max_attempts + GIVE_UP_TRIES) {
+          await save(requeue(60));
+          return;
+        }
+      }
+      await save({ status: 'failed', lockedBy: null, lockedUntil: null });
     } finally {
       clearInterval(renew);
     }

@@ -80,6 +80,12 @@ export class BillingController {
     return this.billing.refund(auth, id, body);
   }
 
+  /** Asks Razorpay about a refund that is still waiting. */
+  @Roles(Role.ACCOUNTANT) @Post('refunds/:id/check') @HttpCode(200)
+  checkRefund(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.billing.checkRefund(auth, id);
+  }
+
   @Roles(Role.ACCOUNTANT) @Get('reports/daily')
   daily(@Auth() auth: AuthContext, @Query('date') date?: string) {
     const d = parse(dateSchema.optional(), date) ?? istDate();

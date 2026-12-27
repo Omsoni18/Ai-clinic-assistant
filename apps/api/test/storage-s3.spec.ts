@@ -1,6 +1,12 @@
 import { createServer, type Server } from 'http';
 import type { AddressInfo } from 'net';
+import { mkdtemp, mkdir, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { env } from '../src/config/env';
+import { checkProductionSettings } from '../src/config/production-check';
+import { copyToBucket } from '../src/storage/copy-to-bucket';
+import { bucketFromEnv } from '../src/storage/s3';
 import { StorageService } from '../src/storage/storage.service';
 
 /** Files in a bucket: written encrypted by one server, readable by another. */
@@ -60,6 +66,24 @@ describe('File storage in an S3-compatible bucket', () => {
     } finally {
       names.forEach((n, i) => { process.env[n] = saved[i]; });
     }
+  });
+
+  it('a production server accepts only an https address', () => {
+    const wrong = (STORAGE_S3_ENDPOINT: string) => checkProductionSettings({
+      NODE_ENV: 'production', STORAGE_S3_ENDPOINT, STORAGE_S3_BUCKET: 'b', STORAGE_S3_ACCESS_KEY_ID: 'a', STORAGE_S3_SECRET_ACCESS_KEY: 's',
+    }).errors.some((e) => /STORAGE_S3_ENDPOINT/.test(e));
+    expect(['s3.us-east-005.backblazeb2.com', 'https://x.storage.supabase.co/storage/v1/s3'].map(wrong)).toEqual([false, false]);
+    expect(['http://s3.example.com', '/', 'https://'].map(wrong)).toEqual([true, true, true]);
+  });
+
+  it('copies the files of a disk once, unchanged', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'disk-'));
+    await mkdir(join(dir, 'files/c2'), { recursive: true });
+    await writeFile(join(dir, 'files/c2/a.png'), 'sealed bytes');
+    await writeFile(join(dir, 'files/c2/b.pdf.1234.tmp'), 'half');
+    expect(await copyToBucket(dir, bucketFromEnv()!)).toEqual({ copied: 1, there: 0 });
+    expect(objects.get('/storage/v1/s3/clinic/files/c2/a.png')!.toString()).toBe('sealed bytes');
+    expect(await copyToBucket(dir, bucketFromEnv()!)).toEqual({ copied: 0, there: 1 });
   });
 
   it('still reads files saved on the disk before the bucket was set up', async () => {

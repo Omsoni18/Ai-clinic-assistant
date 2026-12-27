@@ -16,6 +16,7 @@
     "backup:list": "ts-node --transpile-only src/backup/cli.ts list",
     "backup:fetch": "ts-node --transpile-only src/backup/cli.ts fetch",
     "restore": "ts-node --transpile-only src/backup/cli.ts restore",
+    "storage:copy": "ts-node --transpile-only src/storage/copy-to-bucket.ts",
     "platform-admin": "ts-node --transpile-only src/admin/cli.ts",
     "admin-passcode-hash": "ts-node --transpile-only src/admin/passcode-hash.ts",
     "access-code": "ts-node --transpile-only src/access-codes/cli.ts"

@@ -65,7 +65,7 @@ export class CircuitBreaker {
       this.openUntil = 0;
       return;
     }
-    if (now - this.firstFailureAt > WINDOW_MS) {
+    if (!this.failures || now - this.firstFailureAt > WINDOW_MS) {
       this.failures = 0;
       this.firstFailureAt = now;
     }

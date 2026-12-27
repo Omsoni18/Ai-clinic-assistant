@@ -7,6 +7,7 @@ CREATE TABLE "jobs" (
   "payload"      TEXT NOT NULL,
   "dedupe_key"   TEXT,
   "subject"      TEXT,
+  "patient_id"   UUID,
   "status"       TEXT NOT NULL DEFAULT 'queued',
   "attempts"     INTEGER NOT NULL DEFAULT 0,
   "max_attempts" INTEGER NOT NULL DEFAULT 6,
@@ -34,6 +35,7 @@ CREATE TABLE "idempotency_keys" (
   "status"       TEXT NOT NULL DEFAULT 'running',
   "http_status"  INTEGER,
   "response"     TEXT,
+  "patient_id"   UUID,
   "created_at"   TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY ("user_id", "key")
 );

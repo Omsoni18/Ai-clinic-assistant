@@ -1,4 +1,5 @@
 import { isOldPasscodeHash } from '../auth/admin-passcode';
+import { bucketEndpoint } from './env';
 
 /**
  * Refuses to start a production server with settings that would make it easy to break into:
@@ -57,6 +58,9 @@ export function checkProductionSettings(e: NodeJS.ProcessEnv = process.env): Che
   const unset = s3.filter((n) => !(e[n] ?? '').trim());
   if (unset.length && unset.length < s3.length) {
     errors.push(`File storage is only half set up: also set ${unset.join(', ')}, or clear all STORAGE_S3_ settings to keep files on this server.`);
+  } else if (!unset.length && !/^https:\/\/[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(bucketEndpoint(e.STORAGE_S3_ENDPOINT!))) {
+    // Over plain HTTP someone in between could swap a patient's file.
+    errors.push('STORAGE_S3_ENDPOINT must be an https:// address, such as s3.us-east-005.backblazeb2.com.');
   }
 
   return { errors, warnings };

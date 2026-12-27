@@ -18,7 +18,7 @@ export class PatientsController {
   }
 
   @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE)
-  @Idempotent() @Post()
+  @Idempotent((patient) => patient?.id) @Post()
   create(@Auth() auth: AuthContext, @Body() body: unknown) {
     return this.patients.create(auth, parse(patientInput, body));
   }

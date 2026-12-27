@@ -70,6 +70,7 @@ git pull
 $C build
 $C run --rm api npx prisma migrate deploy
 $C up -d
+$C up -d --force-recreate caddy   # reads a changed Caddyfile
 ```
 
 Take a backup before every update.

@@ -8,6 +8,14 @@ describe('Circuit breaker', () => {
   beforeEach(() => { b = new CircuitBreaker('Test', () => clock); });
   const fail = async (n: number) => { for (let i = 0; i < n; i++) await expect(b.fetch(down)).rejects.toThrow('fetch failed'); };
 
+  it('counts a new run of failures from its own start', async () => {
+    const start = clock;
+    await fail(1);
+    await b.run(async () => 'ok');
+    for (const s of [55, 56, 57, 58, 61]) { clock = start + s * 1000; await fail(1); }
+    expect(b.open).toBe(true);
+  });
+
   it('stops calling after 5 failures in a row, then tries again after 30 seconds', async () => {
     await fail(5);
     const call = vi.fn(answer(200));

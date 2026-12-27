@@ -90,8 +90,9 @@ async function sendOnce<T>(action: string, path: string, init: RequestInit & { j
     openKeys.delete(action);
     return r;
   } catch (e) {
-    // A clear refusal ends this action. No answer, a server error or "already being saved" does not.
-    if (e instanceof ApiError && e.status >= 400 && e.status < 500 && errorCode(e) !== 'IDEMPOTENCY_RUNNING') openKeys.delete(action);
+    // A clear refusal ends this action. No answer, a server error, or word that it is being saved, was
+    // saved or was cut off does not: a new key could then do it twice. Reloading the page starts afresh.
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500 && !errorCode(e)?.startsWith('IDEMPOTENCY_')) openKeys.delete(action);
     throw e;
   }
 }
