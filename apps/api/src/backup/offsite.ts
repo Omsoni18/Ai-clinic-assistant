@@ -4,8 +4,8 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 
 /**
- * Copies backup files to an S3-compatible bucket away from the server (Cloudflare R2, AWS S3,
- * Supabase Storage...). Files are already encrypted, so the storage company cannot read them.
+ * Copies backup files to an S3-compatible bucket away from the server (Backblaze B2, Cloudflare
+ * R2, AWS S3...). Files are already encrypted, so the storage company cannot read them.
  * Only the four calls backups need, signed with AWS Signature V4.
  */
 export interface OffsiteConfig { endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string }
@@ -17,6 +17,9 @@ const PREFIX = 'clinic-backups/';
 const TRANSFER_MS = 15 * 60_000;
 const CALL_MS = 30_000;
 
+/** The region is part of the signature. Backblaze and AWS name it in the address; Cloudflare R2 uses "auto". */
+const regionOf = (endpoint: string) => endpoint.match(/\/\/s3[.-]([a-z0-9-]+)\.(?:backblazeb2|amazonaws)\.com$/)?.[1] ?? 'auto';
+
 /** The bucket settings, or null when none are set. Half-filled settings are an error, not "off". */
 export function offsiteConfig(e: NodeJS.ProcessEnv = process.env): OffsiteConfig | null {
   const v = (n: string) => (e[n] ?? '').trim();
@@ -24,9 +27,11 @@ export function offsiteConfig(e: NodeJS.ProcessEnv = process.env): OffsiteConfig
   const missing = need.filter((n) => !v(n));
   if (missing.length === need.length) return null;
   if (missing.length) throw new Error(`Backup storage is not fully set up: ${missing.join(', ')} missing`);
-  const endpoint = v('BACKUP_S3_ENDPOINT').replace(/\/+$/, '');
+  // Backblaze shows its endpoint without https://, so a bare address is accepted.
+  const given = v('BACKUP_S3_ENDPOINT').replace(/\/+$/, '');
+  const endpoint = given.includes('://') ? given : `https://${given}`;
   if (!/^https:\/\//.test(endpoint) && !/^http:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(endpoint)) throw new Error('BACKUP_S3_ENDPOINT must start with https://');
-  return { endpoint, bucket: v('BACKUP_S3_BUCKET'), region: v('BACKUP_S3_REGION') || 'auto', accessKeyId: v('BACKUP_S3_ACCESS_KEY_ID'), secretAccessKey: v('BACKUP_S3_SECRET_ACCESS_KEY') };
+  return { endpoint, bucket: v('BACKUP_S3_BUCKET'), region: v('BACKUP_S3_REGION') || regionOf(endpoint), accessKeyId: v('BACKUP_S3_ACCESS_KEY_ID'), secretAccessKey: v('BACKUP_S3_SECRET_ACCESS_KEY') };
 }
 
 const hmac = (key: string | Buffer, data: string) => createHmac('sha256', key).update(data).digest();

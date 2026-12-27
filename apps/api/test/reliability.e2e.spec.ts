@@ -73,6 +73,15 @@ describe('reliability', () => {
       expect(() => offsiteConfig({ BACKUP_S3_ENDPOINT: 'http://far.example', BACKUP_S3_BUCKET: 'b', BACKUP_S3_ACCESS_KEY_ID: 'a', BACKUP_S3_SECRET_ACCESS_KEY: 's' })).toThrow(/https/);
     });
 
+    it('works out the address and region from what the storage company shows', () => {
+      const cfg = (endpoint: string, region?: string) =>
+        offsiteConfig({ BACKUP_S3_ENDPOINT: endpoint, BACKUP_S3_REGION: region, BACKUP_S3_BUCKET: 'b', BACKUP_S3_ACCESS_KEY_ID: 'a', BACKUP_S3_SECRET_ACCESS_KEY: 's' });
+      expect(cfg('s3.us-east-005.backblazeb2.com')).toMatchObject({ endpoint: 'https://s3.us-east-005.backblazeb2.com', region: 'us-east-005' });
+      expect(cfg('https://s3.ap-south-1.amazonaws.com/')).toMatchObject({ endpoint: 'https://s3.ap-south-1.amazonaws.com', region: 'ap-south-1' });
+      expect(cfg('https://abc.r2.cloudflarestorage.com')).toMatchObject({ region: 'auto' });
+      expect(cfg('https://storage.example', 'eu-1')).toMatchObject({ region: 'eu-1' });
+    });
+
     it('signs requests as in the example AWS publishes', () => {
       const h = signV4(
         { region: 'us-east-1', accessKeyId: 'AKIAIOSFODNN7EXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY' },

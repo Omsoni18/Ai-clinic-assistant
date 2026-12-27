@@ -70,7 +70,7 @@ services:
         generateValue: true
       - key: BACKUP_ENCRYPTION_KEY
         generateValue: true
-      # Daily encrypted backup to an S3-compatible bucket (Cloudflare R2, free up to 10 GB).
+      # Daily encrypted backup to an S3-compatible bucket (Backblaze B2, free up to 10 GB, no card).
       # Steps: docs/BACKUP.md, "Turn on daily backups". Until all four are set there are no backups.
       - key: BACKUP_S3_ENDPOINT
         sync: false

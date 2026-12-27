@@ -27,13 +27,15 @@ The API makes one backup a day by itself and copies it to a storage bucket away 
 off until the four `BACKUP_S3_*` settings are filled in, because a free server has no disk that lasts.
 Supabase's free plan makes no automatic backups, so until this is on there are none.
 
-With Cloudflare R2 (free up to 10 GB a month; Cloudflare may ask for a payment card):
+With Backblaze B2 (the first 10 GB are free with no time limit, and a private bucket needs no payment card):
 
-1. Sign in at dash.cloudflare.com, open **R2 Object Storage**, and create a bucket, for example
-   `clinic-backups`. Leave public access off.
-2. On the R2 page open **Manage API tokens** and create a token with **Object Read & Write**, limited to
-   that bucket. Copy the **Access Key ID**, the **Secret Access Key** and the **S3 endpoint**
-   (`https://<account>.r2.cloudflarestorage.com`). The secret is shown once.
+1. Sign up at backblaze.com (**Start Free**) and confirm your email. If you are asked for a region, note that
+   it cannot be changed later. Under **My Settings → Enabled Products**, tick **B2 Cloud Storage**.
+2. **Buckets → Create a Bucket**: a name nobody else has used, **Private**. Copy the **Endpoint** it shows
+   (`s3.<region>.backblazeb2.com`). In the bucket's **Lifecycle Settings** choose **Keep only the last
+   version of the file**; otherwise deleted old backups stay hidden and use up the free space.
+   **Application Keys → Add a New Application Key**: allow only that bucket, **Read and Write**. Copy the
+   **keyID** (the access key ID) and the **applicationKey** (the secret), which is shown once.
 3. In Render, **clinic-app → Environment**, set `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`,
    `BACKUP_S3_ACCESS_KEY_ID` and `BACKUP_S3_SECRET_ACCESS_KEY`, then save and deploy.
 4. While there, copy `BACKUP_ENCRYPTION_KEY` and `DATA_ENCRYPTION_KEY` into your password manager.
@@ -42,8 +44,8 @@ With Cloudflare R2 (free up to 10 GB a month; Cloudflare may ask for a payment c
 The first backup is made a few minutes after the server starts. **Platform admin → Reliability** shows
 the last one, and turns red when backups are off or more than two days old. Each backup is opened
 and read through before it is uploaded, and the newest `BACKUP_KEEP` (default 14) are kept. A failed
-one is tried again an hour later. `BACKUP_SCHEDULE_ENABLED=false` stops the schedule. For AWS S3 or Supabase
-Storage also set `BACKUP_S3_REGION`.
+one is tried again an hour later. `BACKUP_SCHEDULE_ENABLED=false` stops the schedule. Any other
+S3-compatible storage works too, such as Cloudflare R2 or AWS S3; some need `BACKUP_S3_REGION`.
 
 ## Commands
 

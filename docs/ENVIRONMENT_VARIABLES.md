@@ -81,7 +81,7 @@ With `NODE_ENV=production` the API refuses to start when `JWT_SECRET` is missing
 | `BACKUP_ENCRYPTION_KEY` | Rec | 64 hex characters. Key for backup files (falls back to `DATA_ENCRYPTION_KEY`; keep a copy off the server). |
 | `BACKUP_DIR`, `BACKUP_KEEP` | Opt | Where backups go and how many to keep (default 14). |
 | `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | Rec | Bucket for the daily automatic backup (`docs/BACKUP.md`). Off until all four are set. |
-| `BACKUP_S3_REGION`, `BACKUP_SCHEDULE_ENABLED` | Opt | Region (default `auto`, right for Cloudflare R2). `false` stops the daily schedule. |
+| `BACKUP_S3_REGION`, `BACKUP_SCHEDULE_ENABLED` | Opt | Region, worked out from the endpoint for Backblaze B2, Cloudflare R2 and AWS; set it for others. `false` stops the daily schedule. |
 
 ### Logs, speed, tracing, time limits
 
