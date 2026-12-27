@@ -55,7 +55,7 @@ async function main() {
     console.error('Usage: access-code org <id|name> [days] | orgs-missing | issue-missing [days] | admin <mobile> [days]');
     process.exitCode = 2;
   } finally {
-    await db.onModuleDestroy();
+    await db.onApplicationShutdown();
   }
 }
 

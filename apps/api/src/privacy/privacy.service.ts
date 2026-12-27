@@ -1,10 +1,11 @@
 import { randomBytes } from 'crypto';
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth';
 import { fromDbDate } from '../common/time';
 import { zip } from '../common/zip';
 import { PrismaService } from '../db/prisma.service';
+import { type JobRun, JobsService } from '../jobs/jobs.service';
 import { StorageService } from '../storage/storage.service';
 import { AppointmentStatus, WaitlistOfferStatus, WaitlistStatus } from '../../generated/prisma/enums';
 
@@ -17,6 +18,9 @@ files/            X-rays, reports and other files on your record
 
 Amounts are in rupees. Times are in Indian Standard Time (UTC+05:30) unless they end in Z (UTC).
 `;
+
+/** Deletes the files of an erased patient, for as long as it takes when storage is down. */
+const DELETE_FILES_JOB = 'privacy.delete-files';
 
 const EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const rupees = (paise: number) => paise / 100;
@@ -32,10 +36,21 @@ const safe = (s: string) => s.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().sli
  * so those rows stay, no longer linked to a name or number.
  */
 @Injectable()
-export class PrivacyService {
+export class PrivacyService implements OnModuleInit {
   private readonly log = new Logger(PrivacyService.name);
 
-  constructor(private readonly db: PrismaService, private readonly storage: StorageService, private readonly audit: AuditService) {}
+  constructor(private readonly db: PrismaService, private readonly storage: StorageService, private readonly audit: AuditService, private readonly jobs: JobsService) {}
+
+  onModuleInit() {
+    this.jobs.register<{ keys: string[] }>(
+      DELETE_FILES_JOB,
+      async (job) => {
+        const left = await this.deleteFiles(job.payload.keys);
+        if (left.length) throw new Error(`${left.length} files of an erased patient could not be deleted`);
+      },
+      async (job: JobRun<{ keys: string[] }>) => this.log.error(`Delete these files of an erased patient by hand: ${job.payload.keys.join(', ')}`),
+    );
+  }
 
   async export(auth: AuthContext, patientId: string): Promise<{ filename: string; data: Buffer }> {
     const { record, pdfs, files, name } = await this.db.tenant(auth.clinicId, async (tx) => {
@@ -127,6 +142,8 @@ export class PrivacyService {
       if (confirmName.trim().toLowerCase() !== p.name.trim().toLowerCase()) {
         throw new BadRequestException('Type the patient’s name exactly to confirm');
       }
+      // From here on nothing can save an answer about this patient (src/idempotency) until this is done.
+      await tx.$queryRaw`SELECT 1 FROM patients WHERE id = ${patientId}::uuid FOR NO KEY UPDATE`;
       const now = new Date();
       const files = await tx.patientFile.findMany({ where: { clinicId: auth.clinicId, patientId }, select: { storageKey: true } });
       const rxs = await tx.prescription.findMany({ where: { clinicId: auth.clinicId, patientId, pdfPath: { not: null } }, select: { pdfPath: true } });
@@ -134,6 +151,12 @@ export class PrivacyService {
       // Chats: removed unless family members still use the same number, in which case the
       // chat is only unlinked from this patient.
       const sharing = await tx.patient.count({ where: { clinicId: auth.clinicId, mobile: p.mobile, id: { not: patientId }, erasedAt: null } });
+      // Messages still waiting to be sent or answered; with a shared number only the ones about this
+      // patient. Goes first: it waits for a job that is saving something now, which is then removed below.
+      const waiting = { clinicId: auth.clinicId, OR: [{ patientId }, ...(sharing ? [] : [{ subject: p.mobile }])] };
+      const unsent = (await tx.job.findMany({ where: { ...waiting, dedupeKey: { startsWith: 'send:' } }, select: { dedupeKey: true } })).map((j) => j.dedupeKey!.slice(5));
+      await tx.job.deleteMany({ where: waiting });
+      await tx.message.updateMany({ where: { id: { in: unsent }, status: 'queued' }, data: { status: 'failed' } });
       const convs = await tx.conversation.findMany({
         where: { clinicId: auth.clinicId, OR: [{ patientId }, ...(sharing ? [] : [{ waId: p.mobile }])] },
         select: { id: true, waId: true },
@@ -146,6 +169,8 @@ export class PrivacyService {
       await tx.conversation.updateMany({ where: { clinicId: auth.clinicId, patientId }, data: { patientId: null } });
 
       await tx.reminder.deleteMany({ where: { clinicId: auth.clinicId, patientId } });
+      // Answers kept for repeated requests that show this patient; the keys stay, so nothing is done twice.
+      await tx.idempotencyKey.updateMany({ where: { clinicId: auth.clinicId, patientId }, data: { response: null } });
       await tx.appointment.updateMany({
         where: { clinicId: auth.clinicId, patientId, status: AppointmentStatus.BOOKED, startsAt: { gte: now } },
         data: { status: AppointmentStatus.CANCELLED, notes: 'Cancelled: patient data erased' },
@@ -181,18 +206,26 @@ export class PrivacyService {
       await this.audit.log(tx, auth, 'erase', 'patient', patientId, {
         files: files.length, prescriptionPdfs: rxs.length, conversationsRemoved: own.length, keptForLaw: ['visits', 'prescriptions', 'bills'],
       });
-      return [...files.map((f) => f.storageKey), ...rxs.map((r) => r.pdfPath!)];
+      const keys = [...files.map((f) => f.storageKey), ...rxs.map((r) => r.pdfPath!)];
+      // In case the deletion below fails or is cut off. Deleting a file twice does no harm.
+      if (keys.length) await this.jobs.enqueue(tx, { clinicId: auth.clinicId, kind: DELETE_FILES_JOB, payload: { keys }, delaySeconds: 60, maxAttempts: 200 });
+      return keys;
     });
 
-    // The database is committed first; then the bytes go. A failure here is logged and can be
-    // retried from the keys in the audit log, but the record no longer points to them.
-    let failed = 0;
-    for (const key of toDelete) {
+    // The database is committed first; then the bytes go. What fails here is tried again by the job.
+    const left = await this.deleteFiles(toDelete);
+    return { erased: true, filesDeleted: toDelete.length - left.length };
+  }
+
+  /** Returns the ones that could not be deleted. */
+  private async deleteFiles(keys: string[]) {
+    const left: string[] = [];
+    for (const key of keys) {
       await this.storage.delete(key).catch((e) => {
-        failed++;
-        this.log.error(`Erase ${patientId}: could not delete ${key}: ${(e as Error).message}`);
+        left.push(key);
+        this.log.error(`Could not delete ${key} of an erased patient: ${(e as Error).message}`);
       });
     }
-    return { erased: true, filesDeleted: toDelete.length - failed };
+    return left;
   }
 }

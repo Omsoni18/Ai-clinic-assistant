@@ -4,6 +4,7 @@ import { PlatformAdmin, StepUp, type UserOnlyContext } from '../common/auth';
 import { dateSchema, emailSchema, mobileSchema, parse } from '../common/validate';
 import { PLAN_CODES } from '../plans/plans';
 import { PlatformRole } from '../../generated/prisma/enums';
+import { Idempotent } from '../idempotency/idempotency.interceptor';
 import { BackupScheduler } from '../backup/scheduler';
 import { LatencyMonitor } from '../observability/latency-monitor';
 import { AdminService } from './admin.service';
@@ -76,7 +77,7 @@ export class AdminController {
     return this.svc.setPlan(actor(req), id, input as never);
   }
 
-  @PlatformAdmin(BILLING) @Post('clinics/:id/payments')
+  @PlatformAdmin(BILLING) @Idempotent() @Post('clinics/:id/payments')
   recordPayment(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const input = parse(z.object({
       method: z.enum(['upi', 'bank_transfer', 'card', 'cash', 'cheque']),

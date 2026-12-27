@@ -59,6 +59,8 @@ export const hi: Record<string, string> = {
   'Reason': 'कारण',
   'Refund reason': 'रिफ़ंड का कारण',
   'Refund requested from Razorpay.': 'Razorpay से रिफ़ंड माँगा गया।',
+  'Refund checked with Razorpay.': 'Razorpay से रिफ़ंड की स्थिति देख ली गई।',
+  'Check now': 'अभी जाँचें',
   'Refund recorded. Hand the money back to the patient.': 'रिफ़ंड दर्ज हो गया। पैसे मरीज़ को लौटा दें।',
   'Back': 'वापस',
   'Refund…': 'रिफ़ंड…',

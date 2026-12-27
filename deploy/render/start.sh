@@ -49,7 +49,21 @@ api=$!
 (cd /app/apps/web && PORT="$WEB_PORT" exec node_modules/.bin/next start -p "$WEB_PORT") &
 web=$!
 
+# Render stops a server with TERM (on every update, and when it scales down). Pass it on and wait,
+# so requests and jobs being worked on can finish.
+stop() {
+  trap - TERM INT
+  kill -TERM "$api" "$web" 2>/dev/null || true
+  wait "$web" 2>/dev/null || true
+  wait "$api" 2>/dev/null || true
+  exit 0
+}
+trap stop TERM INT
+
 # Stop both when either exits.
-while kill -0 "$api" 2>/dev/null && kill -0 "$web" 2>/dev/null; do sleep 5; done
+while kill -0 "$api" 2>/dev/null && kill -0 "$web" 2>/dev/null; do
+  sleep 5 &
+  wait $! || true
+done
 kill "$api" "$web" 2>/dev/null || true
 exit 1

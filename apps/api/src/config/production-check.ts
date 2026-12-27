@@ -1,4 +1,5 @@
 import { isOldPasscodeHash } from '../auth/admin-passcode';
+import { bucketEndpoint } from './env';
 
 /**
  * Refuses to start a production server with settings that would make it easy to break into:
@@ -52,6 +53,15 @@ export function checkProductionSettings(e: NodeJS.ProcessEnv = process.env): Che
   if (e.OTP_DEV_MODE === 'true') warnings.push('OTP_DEV_MODE=true is ignored in production (sign-in codes are never shown on screen).');
   if ((e.COOKIE_SECURE ?? '').trim() === 'false') warnings.push('COOKIE_SECURE=false: session cookies can travel over plain HTTP. Use HTTPS and remove it.');
   if (/^\s*\*\s*$/.test(e.WEB_ORIGIN ?? '')) errors.push('WEB_ORIGIN must be the site address, not "*".');
+
+  const s3 = ['ENDPOINT', 'BUCKET', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY'].map((n) => `STORAGE_S3_${n}`);
+  const unset = s3.filter((n) => !(e[n] ?? '').trim());
+  if (unset.length && unset.length < s3.length) {
+    errors.push(`File storage is only half set up: also set ${unset.join(', ')}, or clear all STORAGE_S3_ settings to keep files on this server.`);
+  } else if (!unset.length && !/^https:\/\/[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(bucketEndpoint(e.STORAGE_S3_ENDPOINT!))) {
+    // Over plain HTTP someone in between could swap a patient's file.
+    errors.push('STORAGE_S3_ENDPOINT must be an https:// address, such as s3.us-east-005.backblazeb2.com.');
+  }
 
   return { errors, warnings };
 }

@@ -490,7 +490,7 @@ export class DiscoveryService {
       const appt = await this.appts.book(tx, c.id, { patientId: patientId!, doctorId: input.doctorId, startsAt, source: AppointmentSource.PORTAL });
       await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'appointment', entityId: appt.id, ip, meta: { via: 'directory' } } });
       return {
-        appointmentId: appt.id, token: appt.token, startsAt: appt.startsAt, patientName: appt.patient.name,
+        appointmentId: appt.id, token: appt.token, startsAt: appt.startsAt, patientId: appt.patientId, patientName: appt.patient.name,
         doctorName: appt.doctor.name, clinicName: c.name, address: c.address, directionsUrl: directionsUrl(c),
       };
     });

@@ -16,6 +16,7 @@
     "backup:list": "ts-node --transpile-only src/backup/cli.ts list",
     "backup:fetch": "ts-node --transpile-only src/backup/cli.ts fetch",
     "restore": "ts-node --transpile-only src/backup/cli.ts restore",
+    "storage:copy": "ts-node --transpile-only src/storage/copy-to-bucket.ts",
     "platform-admin": "ts-node --transpile-only src/admin/cli.ts",
     "admin-passcode-hash": "ts-node --transpile-only src/admin/passcode-hash.ts",
     "access-code": "ts-node --transpile-only src/access-codes/cli.ts"
@@ -35,6 +36,7 @@
     "@opentelemetry/sdk-trace": "^3.2.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "aws4fetch": "^1.0.20",
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "pdfkit": "^0.21.0",

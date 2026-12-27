@@ -4,6 +4,7 @@ import { Auth, type AuthContext, Roles } from '../common/auth';
 import { parse } from '../common/validate';
 import { GST_RATES } from '../billing/billing.service';
 import { Role } from '../../generated/prisma/enums';
+import { Idempotent } from '../idempotency/idempotency.interceptor';
 import { PackagesService } from './packages.service';
 
 const packageInput = z.object({
@@ -38,13 +39,13 @@ export class PackagesController {
   }
 
   /** Selling a package issues its bill, so it is for the desk and the doctor. */
-  @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.ACCOUNTANT) @Post('patients/:id/packages')
+  @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.ACCOUNTANT) @Idempotent() @Post('patients/:id/packages')
   enrol(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { packageId } = parse(z.object({ packageId: z.uuid() }), body);
     return this.svc.enrol(auth, id, packageId);
   }
 
-  @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE) @Post('patient-packages/:id/sittings')
+  @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE) @Idempotent() @Post('patient-packages/:id/sittings')
   sitting(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.svc.recordSitting(auth, id, parse(z.object({ appointmentId: z.uuid().optional(), note: z.string().trim().max(300).optional() }), body));
   }

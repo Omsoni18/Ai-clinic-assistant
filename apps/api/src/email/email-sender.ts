@@ -1,4 +1,5 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { circuit } from '../common/circuit-breaker';
 import { env } from '../config/env';
 
 /** Sends a sign-in code by email. Implementations must never log or store the code. */
@@ -60,7 +61,7 @@ export class HttpEmailSender implements EmailCodeSender {
         };
     let res: Response;
     try {
-      res = await this.fetchFn(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.body), signal: AbortSignal.timeout(10_000) });
+      res = await circuit(`Email (${this.provider})`).fetch(() => this.fetchFn(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.body), signal: AbortSignal.timeout(10_000) }));
     } catch (e) {
       this.log.error(`${this.provider} unreachable for ${maskEmail(to)}: ${(e as Error).name}`);
       throw new ServiceUnavailableException(FAILED);
@@ -104,13 +105,13 @@ export class GmailScriptSender implements EmailCodeSender {
     let res: Response;
     try {
       // Apps Script answers a POST with a redirect to its result; fetch follows it.
-      res = await this.fetchFn(this.scriptUrl, {
+      res = await circuit('Email (gmail)').fetch(() => this.fetchFn(this.scriptUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ secret: this.secret, to, code, name: this.name }),
         redirect: 'follow',
         signal: AbortSignal.timeout(15_000),
-      });
+      }));
     } catch (e) {
       this.log.error(`gmail script unreachable for ${maskEmail(to)}: ${(e as Error).name}`);
       throw new ServiceUnavailableException(FAILED);

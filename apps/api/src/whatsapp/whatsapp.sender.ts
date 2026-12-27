@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { circuit } from '../common/circuit-breaker';
 import { env } from '../config/env';
+import { PermanentJobError } from '../jobs/jobs.service';
 
 export interface Choice { id: string; title: string; description?: string }
 
@@ -25,18 +27,21 @@ export class WhatsAppSender {
   async send(phoneNumberId: string | null, to: string, msg: Outgoing): Promise<string | null> {
     if (env.whatsappMode !== 'cloud') return null;
     if (!phoneNumberId || !env.whatsappAccessToken) {
-      throw new Error('WhatsApp is not connected for this clinic');
+      throw new PermanentJobError('WhatsApp is not connected for this clinic');
     }
-    const res = await fetch(`https://graph.facebook.com/${env.whatsappGraphVersion}/${phoneNumberId}/messages`, {
+    const res = await circuit('WhatsApp').fetch(() => fetch(`https://graph.facebook.com/${env.whatsappGraphVersion}/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.whatsappAccessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, ...toCloudPayload(msg) }),
       signal: AbortSignal.timeout(15_000),
-    });
+    }));
     const body = (await res.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message: string } };
     if (!res.ok) {
       this.log.error(`WhatsApp send failed (${res.status}): ${body.error?.message ?? 'unknown'}`);
-      throw new Error(body.error?.message ?? `WhatsApp send failed (${res.status})`);
+      const message = body.error?.message ?? `WhatsApp send failed (${res.status})`;
+      // Meta refused this message itself; too many requests or trouble on their side is worth another try.
+      const refused = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
+      throw refused ? new PermanentJobError(message) : new Error(message);
     }
     return body.messages?.[0]?.id ?? null;
   }
