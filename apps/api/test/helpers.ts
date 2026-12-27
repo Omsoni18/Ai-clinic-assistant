@@ -233,7 +233,7 @@ export const TEST_ADMIN_PASSCODE = 'test admin passcode';
 let testPasscodeHash: string | null = null;
 export async function useAdminPasscodeFor(mobile: string) {
   const { hashPasscode } = await import('../src/auth/admin-passcode');
-  testPasscodeHash ??= hashPasscode(TEST_ADMIN_PASSCODE);
+  testPasscodeHash ??= await hashPasscode(TEST_ADMIN_PASSCODE);
   process.env.ADMIN_PASSCODE_HASH = testPasscodeHash;
   process.env.ADMIN_PASSCODE_MOBILE = mobile;
 }

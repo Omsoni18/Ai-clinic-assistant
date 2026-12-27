@@ -47,12 +47,12 @@ With `NODE_ENV=production` the API refuses to start when `JWT_SECRET` is missing
 | `GOOGLE_CLIENT_ID` | Opt | Turns on "Continue with Google" at `/login`. A Web application OAuth client from Google Cloud with the redirect URI `PUBLIC_BASE_URL/login/google` (see `docs/RENDER.md`). Google only proves the email; access codes, roles and the admin passcode still apply. |
 | `GOOGLE_CLIENT_SECRET` | With Google | That client's secret. Keep it in the host's secret settings, never in git. |
 | `MSG91_CONTACT_TEMPLATE_ID` | Opt | DLT template for provider phone verification codes. Empty uses the sign-in OTP template. |
-| `ADMIN_PASSCODE_HASH` | Req for admin | The **only** way into platform admin: sign-in with a passcode at `/login/admin` (SMS codes never open admin). Empty = admin is closed. Only the salted scrypt hash, made with `pnpm --filter @clinic/api admin-passcode-hash`; never the passcode itself. The authenticator app is still required (set up on the first passcode sign-in). Five wrong tries lock it for an hour. |
+| `ADMIN_PASSCODE_HASH` | Req for admin | The **only** way into platform admin: sign-in with a passcode at `/login/admin` (SMS codes never open admin). Empty = admin is closed. Only the salted Argon2id hash, made with `pnpm --filter @clinic/api admin-passcode-hash`; never the passcode itself. A scrypt hash made before 27 December 2026 still works. The authenticator app is still required (set up on the first passcode sign-in). Five wrong tries lock it for an hour. |
 | `ADMIN_PASSCODE_MOBILE` | Req for admin | The one mobile number the passcode works for. That number becomes a Super admin on its first passcode sign-in. Changing it closes admin for the previous number at once. |
 | `OTP_RESEND_SECONDS`, `OTP_CODES_PER_15_MIN`, `OTP_IP_REQUESTS_PER_15_MIN`, `OTP_IP_VERIFIES_PER_15_MIN`, `OTP_FAILURES_BEFORE_LOCK`, `OTP_LOCK_MINUTES` | Opt | Code limits and lockouts (defaults 30 s, 5, 30, 60, 10, 60 min). |
 | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Opt | Session expiry (defaults 240 min idle, 12 h). |
 | `STEP_UP_MINUTES` | Opt | How long a second check counts for refunds, exports and similar (default 10). |
-| `COOKIE_SECURE` | Opt | Force `Secure` cookies on or off outside production. |
+| `COOKIE_SECURE` | Opt | Force `Secure` cookies on or off outside production. Over HTTPS the session, device and Google sign-in cookies are also named with the `__Host-` prefix (not `cs_csrf`, which the page has to read). |
 
 ### AI and speech
 

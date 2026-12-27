@@ -18,17 +18,18 @@ const perMinute = (name: string, fallback: number) => {
 
 const SKIP = [/^\/health\b/, /^\/whatsapp\/webhook\b/, /^\/payments\/razorpay\/webhook\//];
 
-export function requestLimit(req: Request, res: Response, next: NextFunction) {
+export async function requestLimit(req: Request, res: Response, next: NextFunction) {
   const path = req.path;
   if (SKIP.some((r) => r.test(path))) return next();
   try {
     const session = peekToken(requestToken(req).token);
-    if (session) rateLimit(`api-session:${session.sid}`, perMinute('API_RATE_LIMIT_PER_MIN', 600), 60_000);
-    else rateLimit(`api-ip:${req.ip ?? 'unknown'}`, perMinute('API_ANON_RATE_LIMIT_PER_MIN', 300), 60_000);
-    next();
+    if (session) await rateLimit(`api-session:${session.sid}`, perMinute('API_RATE_LIMIT_PER_MIN', 600), 60_000);
+    else await rateLimit(`api-ip:${req.ip ?? 'unknown'}`, perMinute('API_ANON_RATE_LIMIT_PER_MIN', 300), 60_000);
   } catch (e) {
     const body = (e as { getResponse?: () => { retryAfterSeconds?: number } }).getResponse?.() ?? {};
     res.setHeader('Retry-After', String(body.retryAfterSeconds ?? 60));
     res.status(429).json({ statusCode: 429, message: 'Too many requests. Please wait a minute and try again.' });
+    return;
   }
+  next();
 }

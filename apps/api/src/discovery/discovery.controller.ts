@@ -54,8 +54,8 @@ export class DiscoveryController {
   constructor(private readonly svc: DiscoveryService, private readonly assistant: AssistantService) {}
 
   @Public() @Get('featured')
-  featured(@Req() req: Request) {
-    rateLimit(`dir:${ip(req)}`, 120, 60_000);
+  async featured(@Req() req: Request) {
+    await rateLimit(`dir:${ip(req)}`, 120, 60_000);
     return this.svc.featured();
   }
 
@@ -65,27 +65,27 @@ export class DiscoveryController {
   }
 
   @Public() @Get('search')
-  search(@Req() req: Request, @Query() query: unknown) {
-    rateLimit(`dir:${ip(req)}`, 120, 60_000);
+  async search(@Req() req: Request, @Query() query: unknown) {
+    await rateLimit(`dir:${ip(req)}`, 120, 60_000);
     return this.svc.search(parse(searchQuery, query));
   }
 
   @Public() @Get('providers/:id')
-  provider(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
-    rateLimit(`dir:${ip(req)}`, 120, 60_000);
+  async provider(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    await rateLimit(`dir:${ip(req)}`, 120, 60_000);
     return this.svc.provider(id);
   }
 
   @Public() @Get('doctors/:id')
-  doctor(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
-    rateLimit(`dir:${ip(req)}`, 120, 60_000);
+  async doctor(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    await rateLimit(`dir:${ip(req)}`, 120, 60_000);
     return this.svc.doctor(id);
   }
 
   /** Website assistant. Same medical policy as WhatsApp; no patient data. */
   @Public() @Post('assistant') @HttpCode(200)
-  ask(@Req() req: Request, @Body() body: unknown) {
-    rateLimit(`assist:${ip(req)}`, 20, 60_000);
+  async ask(@Req() req: Request, @Body() body: unknown) {
+    await rateLimit(`assist:${ip(req)}`, 20, 60_000);
     const input = parse(z.object({
       message: z.string().trim().min(1).max(1000),
       city: text(60),
@@ -97,8 +97,8 @@ export class DiscoveryController {
 
   /** Book a slot as the signed-in person, for themselves or family on their own number. */
   @UserOnly() @Idempotent() @Post('book')
-  book(@Req() req: Request & { auth: UserOnlyContext }, @Body() body: unknown) {
-    rateLimit(`book:${req.auth.userId}`, 10, 10 * 60_000);
+  async book(@Req() req: Request & { auth: UserOnlyContext }, @Body() body: unknown) {
+    await rateLimit(`book:${req.auth.userId}`, 10, 10 * 60_000);
     const input = parse(z.object({
       clinicId: z.string().uuid(),
       doctorId: z.string().uuid(),

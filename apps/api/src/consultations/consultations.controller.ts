@@ -11,6 +11,7 @@ import { PrismaService } from '../db/prisma.service';
 import { DrugsService } from '../drugs/drugs.service';
 import { Role } from '../../generated/prisma/enums';
 import { ConsultationsService, draftUpdateSchema, vitalsSchema } from './consultations.service';
+import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
 @Controller()
 export class ConsultationsController {
@@ -38,6 +39,7 @@ export class ConsultationsController {
   }
 
   /** Send either `transcript` (typed or pasted) or an `audio` file. */
+  @RateLimit('dictation', 40, 10 * MINUTE)
   @Roles(Role.DOCTOR) @Post('visits/:id/dictation')
   @UseInterceptors(FileInterceptor('audio', { limits: { fileSize: 15 * 1024 * 1024 } }))
   async dictate(
@@ -68,6 +70,7 @@ export class ConsultationsController {
   }
 
   /** Receptionists can re-send a signed prescription to the patient without seeing it. */
+  @RateLimit('rx-resend', 30, 10 * MINUTE)
   @Roles(Role.DOCTOR, Role.RECEPTIONIST) @Post('prescriptions/:id/resend') @HttpCode(200)
   resend(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.resend(auth, id);
@@ -85,11 +88,13 @@ export class ConsultationsController {
     return this.db.tenant(auth.clinicId, (tx) => this.drugs.search(tx, q));
   }
 
+  @RateLimit('rx-verify', 60, MINUTE)
   @Public() @Get('public/rx/:token/verify')
   verify(@Param('token', ParseUUIDPipe) token: string) {
     return this.svc.verify(token);
   }
 
+  @RateLimit('rx-pdf', 60, MINUTE)
   @Public() @Get('public/rx/:token/pdf')
   async publicPdf(@Param('token', ParseUUIDPipe) token: string, @Query('sig') sig = '', @Res() res: Response) {
     const buf = await this.svc.publicPdf(token, sig);

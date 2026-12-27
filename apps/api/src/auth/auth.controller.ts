@@ -6,17 +6,18 @@ import { AuthService } from './auth.service';
 import { GOOGLE_COOKIE, GoogleAuthService, type NewAccountTicket, seal, unseal } from './google';
 import { RateLimitService } from '../security/rate-limit.service';
 import {
-  AllowPendingMfa, clearSessionCookies, csrfOk, deviceHashFor, peekToken, requestToken, hashDevice, Public, readCookie, DEVICE_COOKIE,
+  AllowPendingMfa, clearSessionCookies, cookieName, csrfOk, deviceHashFor, peekToken, requestToken, hashDevice, Public, readCookie, DEVICE_COOKIE,
   refuseInPatientPortal, secureCookies, type SessionMeta, setSessionCookies, StepUp, STEP_UP_MINUTES, UserOnly, type UserOnlyContext,
 } from '../common/auth';
 import { emailSchema, mobileSchema, parse } from '../common/validate';
 import { Workspace } from '../../generated/prisma/enums';
 import { env } from '../config/env';
+import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
 type AuthedReq = Request & { auth: UserOnlyContext };
 
 const meta = (req: Request): SessionMeta => {
-  const device = readCookie(req, DEVICE_COOKIE);
+  const device = (readCookie(req, cookieName(DEVICE_COOKIE)) ?? readCookie(req, DEVICE_COOKIE));
   return { ip: req.ip, userAgent: req.headers['user-agent'], deviceHash: device ? hashDevice(device) : null };
 };
 /** The portal chosen on the login page. A request only: the server decides what opens. ('doctor' is the old clinic name.) */
@@ -56,7 +57,7 @@ export class AuthController {
     const { portal, register } = parse(z.object({ portal: intentSchema, register: registerSchema }), body);
     await this.limits.enforce(`google-start:${req.ip ?? 'unknown'}`, 60, 15 * 60_000, 'Too many tries from this network. Try again in 15 minutes.');
     const { url, cookie } = this.google.start(portal, register);
-    res.cookie(GOOGLE_COOKIE, cookie, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/', maxAge: 10 * 60_000 });
+    res.cookie(cookieName(GOOGLE_COOKIE), cookie, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/', maxAge: 10 * 60_000 });
     return { url };
   }
 
@@ -77,8 +78,8 @@ export class AuthController {
     let mobile: string | undefined;
     let register = true; // a ticket is only ever given while registering
     if ('code' in input) {
-      ({ email, portal, register } = await this.google.finish(input.code, input.state, readCookie(req, GOOGLE_COOKIE)));
-      res.clearCookie(GOOGLE_COOKIE, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/' });
+      ({ email, portal, register } = await this.google.finish(input.code, input.state, readCookie(req, cookieName(GOOGLE_COOKIE))));
+      res.clearCookie(cookieName(GOOGLE_COOKIE), { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/' });
     } else {
       const t = unseal<NewAccountTicket>(input.ticket);
       if (!t) throw new BadRequestException({ message: 'That took too long. Please sign in with Google again.', code: 'GOOGLE_FAILED' });
@@ -174,6 +175,7 @@ export class AuthController {
     return deliver(res, out, !req.auth.viaCookie);
   }
 
+  @RateLimit('new-org', 10, 60 * MINUTE)
   @UserOnly() @Post('clinics')
   async createClinic(@Req() req: AuthedReq, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
     const input = parse(

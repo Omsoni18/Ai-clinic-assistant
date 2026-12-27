@@ -5,6 +5,7 @@ import { parse } from '../common/validate';
 import { Role } from '../../generated/prisma/enums';
 import { Idempotent } from '../idempotency/idempotency.interceptor';
 import { patientInput, patientPatch, PatientsService, preferencesInput } from './patients.service';
+import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
 @Controller('patients')
 export class PatientsController {
@@ -43,6 +44,7 @@ export class PatientsController {
 
   /** Break-glass access for a doctor who does not treat this patient. */
   @Roles(Role.DOCTOR)
+  @RateLimit('emergency-access', 20, 60 * MINUTE)
   @Post(':id/emergency-access')
   emergency(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { reason } = parse(z.object({ reason: z.string().trim().min(10, 'Write why you need the record (at least 10 characters)').max(500) }), body);

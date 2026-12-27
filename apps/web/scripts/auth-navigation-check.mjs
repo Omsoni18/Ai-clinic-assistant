@@ -57,7 +57,7 @@ async function logoutAndCheck(page) {
   const keys = await page.evaluate(() => Object.keys(localStorage).filter((k) => k !== 'lang'));
   assert(keys.length === 0, `localStorage still has ${keys.join(', ')}`);
   const cookies = (await page.context().cookies()).map((c) => c.name);
-  assert(!cookies.includes('cs_session') && !cookies.includes('cs_csrf'), `cookies left: ${cookies.join(', ')}`);
+  assert(!cookies.includes('cs_session') && !cookies.includes('__Host-cs_session') && !cookies.includes('cs_csrf'), `cookies left: ${cookies.join(', ')}`);
   assert(!(await page.locator('#mobile').count()), 'homepage shows the login form');
 }
 
