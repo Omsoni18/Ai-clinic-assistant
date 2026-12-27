@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiPage } from './api';
+import { useFreshReads } from './fresh';
 
 /** The value, once it has stopped changing for a moment: what to search for while someone is typing. */
 export function useDebounced<T>(value: T, ms = 250): T {
@@ -14,7 +15,8 @@ export function useDebounced<T>(value: T, ms = 250): T {
 /**
  * A list read one page at a time. Pass null for the path to wait. `refresh` re-reads the newest
  * page and keeps the older ones already on screen. Answers to an earlier path are dropped, so a
- * slow old search never replaces a newer one.
+ * slow old search never replaces a newer one, and neither does a slow poll. `patch` changes rows on
+ * screen after an accepted change, and ignores reads asked for before it.
  */
 export function usePaged<T extends { id: string }>(path: string | null, onError: (message: string | null) => void) {
   const [list, setList] = useState<{ rows: T[] | null; next: string | null }>({ rows: null, next: null });
@@ -22,6 +24,7 @@ export function usePaged<T extends { id: string }>(path: string | null, onError:
   const shown = useRef(list);
   const current = useRef(path);
   const head = useRef(0); // how many of the rows came from the newest page
+  const reads = useFreshReads();
   const report = useRef(onError);
   report.current = onError;
 
@@ -29,9 +32,11 @@ export function usePaged<T extends { id: string }>(path: string | null, onError:
 
   const refresh = useCallback(async (keepOlder = true) => {
     if (!path) return;
+    const read = reads.ask();
     try {
       const p = await apiPage<T>(path);
-      if (current.current !== path) return;
+      if (current.current !== path || !reads.counts(read)) return;
+      reads.show(read);
       const fresh = new Set(p.rows.map((r) => r.id));
       const older = keepOlder && p.next ? (shown.current.rows ?? []).slice(head.current).filter((r) => !fresh.has(r.id)) : [];
       head.current = p.rows.length;
@@ -40,7 +45,12 @@ export function usePaged<T extends { id: string }>(path: string | null, onError:
     } catch (e) {
       if (current.current === path) report.current((e as Error).message);
     }
-  }, [path]);
+  }, [path, reads]);
+
+  const patch = useCallback((change: (row: T) => T) => {
+    reads.drop();
+    show(shown.current.rows && shown.current.rows.map(change), shown.current.next);
+  }, [reads]);
 
   useEffect(() => {
     current.current = path;
@@ -65,5 +75,5 @@ export function usePaged<T extends { id: string }>(path: string | null, onError:
     }
   }, [path]);
 
-  return { rows: list.rows, more, hasMore: !!list.next, loadingMore, refresh };
+  return { rows: list.rows, more, hasMore: !!list.next, loadingMore, refresh, patch };
 }

@@ -97,8 +97,8 @@ export function PortalShell({ children, hero }: { children: React.ReactNode; her
           <div className="relative z-10 mx-auto mt-5 max-w-7xl px-4 sm:px-6 print:hidden"><div className="rule-plus" /></div>
           <PortalNav items={nav} active={active} />
           <main className="relative z-10">
-            {hero && <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">{hero}</div>}
-            <div className={`mx-auto max-w-7xl px-4 pb-24 sm:px-6 ${hero ? 'pt-8' : 'pt-6'}`}>{children}</div>
+            {hero && <div className="animate-page mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">{hero}</div>}
+            <div className={`animate-page mx-auto max-w-7xl px-4 pb-24 sm:px-6 ${hero ? 'pt-8' : 'pt-6'}`}>{children}</div>
           </main>
           <FloatingWhatsApp
             label={(p) => (p ? t('WhatsApp {name}', { name: p.name }) : t('WhatsApp support'))}

@@ -10,6 +10,7 @@ import { tk, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { ContactsReview } from '@/components/admin/ContactsReview';
 import { AccessManagement } from '@/components/admin/AccessManagement';
+import { EmptyState, LinesSkeleton, RowsSkeleton } from '@/components/States';
 import { Reliability } from '@/components/admin/Reliability';
 
 interface ClinicRow {
@@ -102,7 +103,7 @@ function Clinics({ role }: { role: string | null | undefined }) {
         <input type="search" className="input w-auto" aria-label={t('Search name or city')} placeholder={t('Search name or city')} value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <ErrorNote error={error} />
-      {rows === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : (
+      {rows === null ? !error && <div className="card p-0"><RowsSkeleton rows={6} /></div> : (
         <div className="card overflow-x-auto p-0">
           <table className="w-full min-w-[720px] text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
@@ -377,7 +378,7 @@ function SupportTab() {
     <div className="space-y-4">
       <h2 className="h1">{t('Support tickets')}</h2>
       <ErrorNote error={error} />
-      {rows === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : rows.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing yet.')}</p> : (
+      {rows === null ? !error && <div className="card p-0"><RowsSkeleton rows={3} /></div> : rows.length === 0 ? <EmptyState icon="chat" framed title={t('Nothing yet.')} /> : (
         <ul className="card divide-y divide-slate-100 text-sm">
           {rows.map((r) => (
             <li key={r.id} className="space-y-2 py-3">
@@ -438,7 +439,7 @@ function ManagePlan({ clinicId, onChange }: { clinicId: string; onChange: () => 
     setBusy(true); setError(null); setDone(null);
     try { setDone(await fn()); await load(); onChange(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  if (!s) return <p className="text-sm text-slate-500">{error ?? t('Loading…')}</p>;
+  if (!s) return error ? <p className="text-sm text-slate-500">{error}</p> : <LinesSkeleton />;
   return (
     <div className="grid gap-4 md:grid-cols-3">
       <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); act(async () => {

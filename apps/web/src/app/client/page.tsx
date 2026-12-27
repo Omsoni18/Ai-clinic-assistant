@@ -8,7 +8,7 @@ import { tk, useT } from '@/lib/i18n';
 import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
 import { Spotlight } from '@/components/Paper';
 import { LockIcon } from '@/components/StepUp';
-import { Loading } from '@/components/ClientUi';
+import { CardsSkeleton } from '@/components/States';
 
 interface Overview {
   clinic: { name: string; city: string | null; specialty: string | null };
@@ -53,7 +53,7 @@ export default function ClientWorkspace() {
   const hero = (
     <div className="space-y-3">
       <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
-        {data ? `${data.clinic.name}${data.clinic.city ? ` · ${data.clinic.city}` : ''} · ${t(ROLE_LABEL[data.role] ?? data.role)}` : ' '}
+        {data ? `${data.clinic.name}${data.clinic.city ? ` · ${data.clinic.city}` : ''} · ${t(ROLE_LABEL[data.role] ?? data.role)}` : '\u00a0'}
       </div>
       <h1 className="font-heavy text-[clamp(2.75rem,13vw,6rem)] leading-[0.85] tracking-tight">{t('Workspace')}</h1>
       <p className="max-w-xl text-sm text-slate-600">{t('Three areas, each with its own permissions. Open what your role allows.')}</p>
@@ -63,7 +63,7 @@ export default function ClientWorkspace() {
   return (
     <Shell hero={hero}>
       <ErrorNote error={error} />
-      {!data ? <Loading /> : (
+      {!data ? !error && <CardsSkeleton n={3} grid="gap-4 md:grid-cols-3" box="h-72" /> : (
         <>
           <div className="grid gap-4 md:grid-cols-3">
             {AREAS.map((a, i) => {

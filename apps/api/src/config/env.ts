@@ -47,7 +47,7 @@ export const env = {
   get msg91OtpTemplateId() { return (process.env.MSG91_OTP_TEMPLATE_ID ?? '').trim(); },
   /** Optional DLT template for provider contact verification codes; the sign-in template is used when empty. */
   get msg91ContactTemplateId() { return (process.env.MSG91_CONTACT_TEMPLATE_ID ?? '').trim(); },
-  /** Platform-admin passcode sign-in: scrypt hash (see src/auth/admin-passcode.ts). Empty turns it off. */
+  /** Platform-admin passcode sign-in: Argon2id hash (see src/auth/admin-passcode.ts). Empty turns it off. */
   get adminPasscodeHash() { return (process.env.ADMIN_PASSCODE_HASH ?? '').trim(); },
   /** The one mobile number the admin passcode works for (10 digits or with 91). */
   get adminPasscodeMobile() {

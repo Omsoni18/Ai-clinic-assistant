@@ -7,6 +7,7 @@ import { isPublicPath, loginUrl, pageAllows } from './routes';
 import { useLang } from './i18n';
 import { isClinic } from './specialties';
 import { StepUpDialog } from '@/components/StepUp';
+import { FrameSkeleton } from '@/components/States';
 
 export type WorkspaceOption =
   | {
@@ -172,7 +173,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Nothing private is drawn until the server has confirmed the session may see this page.
-  if (!isPublic && (!ready || !allowed)) return <div className="p-8 text-sm text-slate-500">Loading…</div>;
+  if (!isPublic && (!ready || !allowed)) return <FrameSkeleton />;
   return (
     <Ctx.Provider value={{ session, refresh, signOut }}>
       {children}

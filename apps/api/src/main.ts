@@ -5,6 +5,8 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { env } from './config/env';
 import { assertProductionSettings } from './config/production-check';
+import { redis } from './cache/redis';
+import { redisCounterStore, setCounterStore } from './common/rate-limit';
 import { requestLimit } from './common/request-limit';
 import { appLogger } from './observability/json-logger';
 import { observeRequests } from './observability/request-observer';
@@ -30,6 +32,9 @@ export function configureApp(app: NestExpressApplication) {
   app.enableCors({ origin: env.webOrigin.split(',').map((o) => o.trim()).filter((o) => o && o !== '*'), credentials: false });
   // The user's real address (device list, audit log, rate limits) comes from trusted proxies only.
   app.set('trust proxy', env.trustProxy);
+  // With Redis, the counts are shared by all servers and survive a restart.
+  const shared = redis();
+  setCounterStore(shared && redisCounterStore(shared));
   // A ceiling on requests per session (or per address before sign-in) for every endpoint.
   app.use(requestLimit);
   // JSON bodies up to 2 MB (simulator voice notes, base64). Files use multipart uploads instead.

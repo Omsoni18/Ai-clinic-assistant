@@ -39,6 +39,12 @@ WEB_PORT="${PORT:-10000}"
   if [ "${DEMO_MODE:-false}" = "true" ]; then export NODE_ENV=development OTP_DEV_MODE=true; fi
   exec node dist/src/main.js
 ) &
+# The web app opens the public port, so it starts only once the API answers. Otherwise the first
+# requests, such as Render's health check, fail and log ECONNREFUSED. If the API stops, stop waiting.
+until curl -fs -m 5 -o /dev/null http://127.0.0.1:4000/health; do
+  kill -0 $! 2>/dev/null || { echo "The API stopped before it was ready." >&2; exit 1; }
+  sleep 0.5
+done
 api=$!
 (cd /app/apps/web && PORT="$WEB_PORT" exec node server.mjs) &
 web=$!

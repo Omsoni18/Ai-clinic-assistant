@@ -40,7 +40,8 @@ export interface UserOnlyContext {
 
 export interface SessionMeta { ip?: string; userAgent?: string; deviceHash?: string | null }
 
-interface TokenPayload { sub: string; sid: string }
+/** `h` marks tokens made since the session cookie got its __Host- name (see requestToken). */
+interface TokenPayload { sub: string; sid: string; h?: 1 }
 
 const MAX_HOURS = () => Number(process.env.SESSION_MAX_HOURS ?? 12);
 const IDLE_MINUTES = () => Number(process.env.SESSION_IDLE_MINUTES ?? 240);
@@ -53,6 +54,13 @@ export const SESSION_COOKIE = 'cs_session';
 export const CSRF_COOKIE = 'cs_csrf';
 export const DEVICE_COOKIE = 'cs_device';
 export const CSRF_HEADER = 'x-csrf-token';
+
+/**
+ * Over HTTPS the HttpOnly cookies are named with the __Host- prefix. Browsers accept such a cookie
+ * only when it is Secure, for the whole site and set by this exact address, so neither another
+ * subdomain nor a plain-HTTP page can plant one. Plain names are kept for local http development.
+ */
+export const cookieName = (name: string) => (secureCookies() ? `__Host-${name}` : name);
 
 export const secureCookies = () => process.env.COOKIE_SECURE === 'true' || (process.env.NODE_ENV === 'production' && process.env.COOKIE_SECURE !== 'false');
 
@@ -79,22 +87,24 @@ export function readCookie(req: Request, name: string): string | undefined {
  */
 export function setSessionCookies(res: Response, token: string, sessionId: string) {
   const base = { sameSite: 'strict' as const, secure: secureCookies(), path: '/', maxAge: MAX_HOURS() * 3600_000 };
-  res.cookie(SESSION_COOKIE, token, { ...base, httpOnly: true });
+  res.cookie(cookieName(SESSION_COOKIE), token, { ...base, httpOnly: true });
   res.cookie(CSRF_COOKIE, csrfFor(sessionId), { ...base, httpOnly: false });
 }
 
 export function clearSessionCookies(res: Response) {
   const base = { sameSite: 'strict' as const, secure: secureCookies(), path: '/' };
-  res.clearCookie(SESSION_COOKIE, { ...base, httpOnly: true });
+  for (const name of new Set([cookieName(SESSION_COOKIE), SESSION_COOKIE])) res.clearCookie(name, { ...base, httpOnly: true });
   res.clearCookie(CSRF_COOKIE, base);
 }
 
 /** A long-lived random id for this browser, so a sign-in from a new device can be noticed. */
 export function deviceHashFor(req: Request, res: Response): string {
-  let raw = readCookie(req, DEVICE_COOKIE);
+  let raw = readCookie(req, cookieName(DEVICE_COOKIE));
+  const old = raw ? undefined : readCookie(req, DEVICE_COOKIE);
   if (!raw || !/^[A-Za-z0-9_-]{20,64}$/.test(raw)) {
-    raw = randomBytes(24).toString('base64url');
-    res.cookie(DEVICE_COOKIE, raw, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/', maxAge: 400 * 86_400_000 });
+    // A browser known under the old cookie name keeps its id, so it does not look like a new device.
+    raw = old && /^[A-Za-z0-9_-]{20,64}$/.test(old) ? old : randomBytes(24).toString('base64url');
+    res.cookie(cookieName(DEVICE_COOKIE), raw, { httpOnly: true, sameSite: 'strict', secure: secureCookies(), path: '/', maxAge: 400 * 86_400_000 });
   }
   return hashDevice(raw);
 }
@@ -127,11 +137,12 @@ export async function startSession(
       expiresAt: new Date(Date.now() + MAX_HOURS() * 3600_000),
     },
   });
-  const payload: TokenPayload = { sub: userId, sid: session.id };
+  const payload: TokenPayload = { sub: userId, sid: session.id, h: 1 };
   return { token: jwt.sign(payload, env.jwtSecret, { expiresIn: `${MAX_HOURS()}h` }), sessionId: session.id };
 }
 
 const ROLES_KEY = 'roles';
+const ANY_STAFF_KEY = 'anyStaff';
 const PUBLIC_KEY = 'public';
 const USER_ONLY_KEY = 'userOnly';
 const PLATFORM_KEY = 'platformRoles';
@@ -141,6 +152,11 @@ const PENDING_MFA_KEY = 'allowPendingMfa';
 
 /** Restrict an endpoint to these clinic roles. Owners pass role checks, but never clinical-data checks (see access/clinical-access.ts). */
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
+/**
+ * Any staff member of the clinic, whatever their role (e.g. the clinic's name, doctors, holidays).
+ * Said out loud on purpose: a clinic endpoint with neither @Roles nor @AnyStaff is refused.
+ */
+export const AnyStaff = () => SetMetadata(ANY_STAFF_KEY, true);
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
 /** Endpoint needs a signed-in user but not a clinic (e.g. creating the first clinic). */
 export const UserOnly = () => SetMetadata(USER_ONLY_KEY, true);
@@ -173,7 +189,14 @@ export const AllowPendingMfa = () => SetMetadata(PENDING_MFA_KEY, true);
 export function requestToken(req: Request): { token?: string; viaCookie: boolean } {
   const header = req.headers.authorization ?? '';
   const bearer = header.startsWith('Bearer ') ? header.slice(7) : undefined;
-  const cookie = bearer ? undefined : readCookie(req, SESSION_COOKIE);
+  let cookie = bearer ? undefined : readCookie(req, cookieName(SESSION_COOKIE));
+  if (!bearer && !cookie && secureCookies()) {
+    // People signed in before the cookie was renamed stay signed in until that session ends (12
+    // hours at most). A token made since then is refused under the old name.
+    const old = readCookie(req, SESSION_COOKIE);
+    const p = peekToken(old);
+    if (p && !p.h) cookie = old;
+  }
   return { token: bearer ?? cookie, viaCookie: !!cookie };
 }
 
@@ -311,6 +334,9 @@ export class AuthGuard implements CanActivate {
     if (membership.clinic.suspendedAt) throw new ForbiddenException("This clinic's account is paused. Please contact support.");
 
     const roles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, targets);
+    if (!roles && !this.reflector.getAllAndOverride<boolean>(ANY_STAFF_KEY, targets)) {
+      throw new ForbiddenException('This action has no access rule, so it is closed.');
+    }
     if (roles && membership.role !== Role.OWNER && !roles.includes(membership.role)) {
       throw new ForbiddenException('Your role cannot do this');
     }

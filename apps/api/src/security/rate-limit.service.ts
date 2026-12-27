@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { env } from '../config/env';
 import { PrismaService } from '../db/prisma.service';
 
 /**
@@ -17,6 +18,11 @@ export class RateLimitService {
         count = CASE WHEN rate_limits.window_start < now() - make_interval(secs => ${windowMs / 1000}) THEN 1 ELSE rate_limits.count + 1 END,
         window_start = CASE WHEN rate_limits.window_start < now() - make_interval(secs => ${windowMs / 1000}) THEN now() ELSE rate_limits.window_start END
       RETURNING count`);
+    // Now and then, drop counters whose window is long over, so the table stays small. The sign-in
+    // lock can be set longer than two days, and its counters must outlive it.
+    if (Math.random() < 0.005) {
+      await this.db.system((tx) => tx.$executeRaw`DELETE FROM rate_limits WHERE window_start < now() - make_interval(mins => ${Math.max(2 * 1440, 2 * env.otpLockMinutes)}::int)`).catch(() => undefined);
+    }
     return Number(rows[0].count);
   }
 

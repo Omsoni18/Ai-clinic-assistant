@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { isPublicPath, loginUrl } from './lib/routes';
 
 /** The API's HttpOnly session cookie. Only its presence is checked here; the API verifies it. */
-const SESSION_COOKIE = 'cs_session';
+const SESSION_COOKIES = ['__Host-cs_session', 'cs_session']; // the first over HTTPS, the second on http://localhost
 
 /**
  * The session cookie is visible to this server only when the browser talks to the API through
@@ -34,7 +34,7 @@ export function proxy(req: NextRequest) {
 
   if (isPublicPath(path)) return NextResponse.next();
 
-  if (sameSiteApi && !req.cookies.get(SESSION_COOKIE)?.value) {
+  if (sameSiteApi && !SESSION_COOKIES.some((c) => req.cookies.get(c)?.value)) {
     const to = new URL(loginUrl(`${path}${req.nextUrl.search}`), req.url);
     const res = NextResponse.redirect(to);
     res.headers.set('Cache-Control', 'no-store');

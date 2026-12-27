@@ -57,7 +57,7 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
-      # Platform-admin passcode sign-in (instead of an SMS code): the scrypt hash from
+      # Platform-admin passcode sign-in (instead of an SMS code): the Argon2id hash from
       # `pnpm --filter @clinic/api admin-passcode-hash`, and the one mobile number it works for.
       - key: ADMIN_PASSCODE_HASH
         sync: false

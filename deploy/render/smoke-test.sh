@@ -19,16 +19,18 @@ docker run -d --name "$NET-app" --network "$NET" -p 127.0.0.1::10000 \
   -e ACCESS_CODE_PEPPER="$(hex)" "$IMAGE" >/dev/null
 URL="http://$(docker port "$NET-app" 10000/tcp | head -1)"
 
-for _ in $(seq 1 60); do
+for _ in $(seq 1 480); do
   if curl -fsS -m 5 "$URL/api/health" 2>/dev/null | grep -q '"ok":true'; then
     curl -fsS -m 20 -o /dev/null "$URL/login"
     # The backup tools match the database, and a backup made here can be read back.
     docker exec -w /app/apps/api -e MIGRATION_DATABASE_URL="postgresql://postgres:smoke@$NET-db:5432/postgres" "$NET-app" \
       sh -c 'node dist/src/backup/cli.js backup && node dist/src/backup/cli.js verify'
+    # The web app must not take requests before the API is ready.
+    if docker logs "$NET-app" 2>&1 | grep -q ECONNREFUSED; then echo "The web app started before the API was ready." >&2; exit 1; fi
     echo "Image starts and answers."
     exit 0
   fi
-  sleep 2
+  sleep 0.25
 done
 echo "The site did not answer. Log:" >&2
 docker logs "$NET-app" 2>&1 | tail -60 >&2

@@ -8,6 +8,7 @@ import { PrismaService } from '../db/prisma.service';
 import { ConversationMode, MessageAuthor, Role } from '../../generated/prisma/enums';
 import { BotService } from './bot.service';
 import { MessagingService } from './messaging.service';
+import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
 /** An open chat shows its latest messages, oldest of them on top. */
 const LATEST = { orderBy: { createdAt: 'desc' }, take: 200 } as const;
@@ -46,6 +47,7 @@ export class InboxController {
   }
 
   /** Staff reply. The chat switches to staff mode so the AI stops answering. */
+  @RateLimit('wa-reply', 150, 10 * MINUTE)
   @Roles(Role.RECEPTIONIST) @Post('conversations/:id/reply')
   async reply(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { text } = parse(z.object({ text: z.string().min(1).max(4000) }), body);
@@ -75,6 +77,7 @@ export class InboxController {
    * Simulator: pretend to be a patient messaging the clinic. Runs the same pipeline as the
    * real webhook and returns the conversation afterwards.
    */
+  @RateLimit('simulator', 100, 10 * MINUTE)
   @Roles(Role.RECEPTIONIST, Role.DOCTOR) @Post('simulator')
   async simulate(@Auth() auth: AuthContext, @Body() body: unknown) {
     const input = parse(

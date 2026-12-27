@@ -40,8 +40,3 @@ export function Dot({ on, label }: { on: boolean; label: string }) {
     </span>
   );
 }
-
-export function Loading() {
-  const t = useT();
-  return <p className="text-sm text-slate-500" aria-live="polite">{t('Loading…')}</p>;
-}

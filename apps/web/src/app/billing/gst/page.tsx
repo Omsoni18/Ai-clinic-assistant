@@ -7,6 +7,7 @@ import { inr } from '@/lib/billing';
 import { can, useSession } from '@/lib/session';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
+import { CardsSkeleton } from '@/components/States';
 
 interface RateRow { rate: number; taxablePaise: number; gstPaise: number; cgstPaise: number; sgstPaise: number }
 interface Report {
@@ -54,7 +55,7 @@ export default function GstPage() {
         <div>
           <Link href="/billing" className="text-sm text-brand-700 hover:underline">← {t('Billing')}</Link>
           <h1 className="h1">{t('GST summary')}</h1>
-          {r && <p className="text-sm text-slate-500">{r.clinic.name}{r.clinic.gstin ? ` · GSTIN ${r.clinic.gstin}` : ` · ${t('No GSTIN saved')}`}</p>}
+          {allowed && <p className="min-h-5 text-sm text-slate-500">{r && <>{r.clinic.name}{r.clinic.gstin ? ` · GSTIN ${r.clinic.gstin}` : ` · ${t('No GSTIN saved')}`}</>}</p>}
         </div>
         {allowed && (
           <div className="flex flex-wrap items-end gap-2">
@@ -67,6 +68,7 @@ export default function GstPage() {
       </div>
       {!allowed && session && <p className="text-sm text-slate-500">{t('Only the owner and the accountant can see tax reports.')}</p>}
       <ErrorNote error={error} />
+      {allowed && !r && !error && <CardsSkeleton n={4} grid="gap-3 sm:grid-cols-2 lg:grid-cols-4" box="h-28" />}
       {r && (
         <>
           <section className="card mb-4 overflow-x-auto">

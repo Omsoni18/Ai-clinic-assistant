@@ -6,6 +6,7 @@ import { useT } from '@/lib/i18n';
 import { CATEGORY_LABEL } from '@/lib/portal';
 import { ErrorNote } from '@/components/Shell';
 import { Panel, PageTitle, PortalShell, usePortal } from '@/components/portal/PortalShell';
+import { CardsSkeleton } from '@/components/States';
 
 /** My name, my verified number, the people on it and the providers I am linked to. */
 export default function ProfilePage() {
@@ -19,7 +20,7 @@ function Body() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { setName(profile?.name ?? ''); }, [profile?.name]);
-  if (!profile) return <p className="text-sm text-slate-500">{t('Loading…')}</p>;
+  if (!profile) return <div className="space-y-6"><PageTitle title={t('My Profile')} /><CardsSkeleton box="h-64" /></div>;
   return (
     <div className="space-y-6">
       <PageTitle title={t('My Profile')} />

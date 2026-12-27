@@ -88,8 +88,8 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
       <NavLinks items={items} activeHref={activeHref} alerts={alerts} />
       <main className="relative z-10">
         <div className="mt-4"><PlanBanner /></div>
-        {hero && <div className="mx-auto max-w-7xl px-4 pt-4 sm:px-6 sm:pt-10">{hero}</div>}
-        <div className={`mx-auto max-w-7xl px-4 pb-16 sm:px-6 print:p-0 ${hero ? 'pt-6 sm:pt-10' : 'pt-6'}`}>{children}</div>
+        {hero && <div className="animate-page mx-auto max-w-7xl px-4 pt-4 sm:px-6 sm:pt-10">{hero}</div>}
+        <div className={`animate-page mx-auto max-w-7xl px-4 pb-16 sm:px-6 print:p-0 ${hero ? 'pt-6 sm:pt-10' : 'pt-6'}`}>{children}</div>
       </main>
     </div>
   );
@@ -176,7 +176,7 @@ export function PlainShell({ title, children }: { title: string; children: React
         </div>
       </header>
       <div className="relative z-10 mx-auto mt-5 max-w-5xl px-4 print:hidden"><div className="rule-plus" /></div>
-      <main className="relative z-10 mx-auto max-w-5xl px-4 pt-8 pb-12">{children}</main>
+      <main className="relative z-10 mx-auto max-w-5xl px-4 pt-8 pb-12"><div className="animate-page">{children}</div></main>
     </div>
   );
 }

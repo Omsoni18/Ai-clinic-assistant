@@ -12,6 +12,7 @@ import { PatientPrivacy } from '@/components/PatientPrivacy';
 import { PatientPackages } from '@/components/PatientPackages';
 import { tk, useT } from '@/lib/i18n';
 import { LockIcon } from '@/components/StepUp';
+import { Bone, CardsSkeleton, Waiting } from '@/components/States';
 
 export default function PatientPage() {
   const { id } = useParams<{ id: string }>();
@@ -45,7 +46,17 @@ export default function PatientPage() {
     } catch (e) { setError((e as Error).message); }
   };
 
-  if (!p) return <Shell><ErrorNote error={error} /></Shell>;
+  if (!p) return (
+    <Shell>
+      <ErrorNote error={error} />
+      {!error && (
+        <>
+          <Waiting className="mb-5 space-y-2"><Bone className="h-9 w-56" /><Bone className="h-4 w-40" /></Waiting>
+          <CardsSkeleton n={2} grid={`gap-4 ${isClinicBusiness ? 'lg:grid-cols-[1fr_2fr]' : 'lg:max-w-2xl'}`} box="h-72" />
+        </>
+      )}
+    </Shell>
+  );
   return (
     <Shell>
       <ErrorNote error={error} />
@@ -188,24 +199,28 @@ function AccessBanner({ patientId, access, onGranted, onError }: {
 const PURPOSE: Record<string, string> = { whatsapp_reminders: tk('WhatsApp reminders'), promotions: tk('Offers and health camps'), records: tk('Health records'), whatsapp_service: tk('WhatsApp messages') };
 
 /** Reminder and offer preferences, with the consent history behind them. */
-function Preferences({ p, onChange, onError }: { p: any; onChange: () => void; onError: (m: string) => void }) {
+function Preferences({ p, onChange, onError }: { p: any; onChange: () => Promise<unknown> | void; onError: (m: string) => void }) {
   const t = useT();
+  // What was just ticked, shown until the server's answer arrives (or taken back if it refuses).
+  const [want, setWant] = useState<{ remindersOptOut?: boolean; promoOptIn?: boolean }>({});
   const [busy, setBusy] = useState(false);
-  const set = async (json: Record<string, boolean>) => {
+  useEffect(() => { setWant({}); }, [p]); // the patient was read again: that is the truth now
+  const set = async (json: typeof want) => {
+    setWant((w) => ({ ...w, ...json }));
     setBusy(true);
-    try { await api(`/patients/${p.id}/preferences`, { method: 'PATCH', json }); onChange(); }
-    catch (e) { onError((e as Error).message); }
+    try { await api(`/patients/${p.id}/preferences`, { method: 'PATCH', json }); await onChange(); }
+    catch (e) { setWant(({ ...w }) => { for (const k of Object.keys(json) as (keyof typeof json)[]) delete w[k]; return w; }); onError((e as Error).message); }
     finally { setBusy(false); }
   };
   return (
     <section className="card space-y-2">
       <h2 className="h2">{t('Messages and consent')}</h2>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" disabled={busy} checked={!p.remindersOptOut} onChange={(e) => set({ remindersOptOut: !e.target.checked })} />
+        <input type="checkbox" disabled={busy} checked={!(want.remindersOptOut ?? p.remindersOptOut)} onChange={(e) => set({ remindersOptOut: !e.target.checked })} />
         {t('Appointment and follow-up reminders on WhatsApp')}
       </label>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" disabled={busy} checked={p.promoOptIn} onChange={(e) => set({ promoOptIn: e.target.checked })} />
+        <input type="checkbox" disabled={busy} checked={want.promoOptIn ?? p.promoOptIn} onChange={(e) => set({ promoOptIn: e.target.checked })} />
         {t("Offers and health camps (only with the patient's agreement)")}
       </label>
       <p className="text-xs text-slate-500">{t('Patients can also reply STOP or START on WhatsApp.')}</p>

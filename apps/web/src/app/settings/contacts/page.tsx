@@ -6,6 +6,7 @@ import { api } from '@/lib/api';
 import { phoneNice } from '@/lib/directory';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
+import { CardsSkeleton } from '@/components/States';
 
 interface Contact {
   id: string; branchId: string | null; doctorId: string | null; purpose: string; purposeLabel: string;
@@ -63,6 +64,7 @@ export default function ContactSettings() {
       </div>
       <p className="mt-2 max-w-3xl text-sm text-slate-600">{t('Patients and visitors call and message you directly on the numbers you add here. Each number shows on your public profile only after you verify it with a code sent to that number. The WhatsApp number can be different from the calling number.')}</p>
       <ErrorNote error={error} />
+      {!o && !error && <div className="mt-5"><CardsSkeleton n={3} grid="gap-6" box="h-44" /></div>}
       {o && (
         <div className="mt-5 space-y-6">
           {(!o.verification.phone || !o.verification.whatsapp) && (
