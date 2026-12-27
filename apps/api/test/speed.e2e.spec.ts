@@ -132,6 +132,18 @@ describe('speed: batched reads, paging, cache and image previews', () => {
     const first = await http(app, tok.accountant).get('/billing/invoices').expect(200);
     expect(first.body).toHaveLength(50);
     expect(first.headers['x-next-cursor']).toBe(first.body[49].id);
+
+    // The bill a page ended on is paid before the next page is read: the one after it still shows.
+    await asOwner((tx) => tx.invoice.createMany({ data: [inv(301, 'ISSUED', 2), inv(302, 'ISSUED', 3), inv(303, 'ISSUED', 4)] as never }));
+    const numbers = (r: { body: { number: string }[] }) => r.body.map((x) => x.number);
+    const page = await http(app, tok.accountant).get('/billing/invoices?unpaid=true&limit=1').expect(200);
+    expect(numbers(page)).toEqual(['T/301']);
+    await asOwner((tx) => tx.invoice.updateMany({ where: { id: page.body[0].id }, data: { status: 'PAID' } }));
+    const then = await http(app, tok.accountant).get(`/billing/invoices?unpaid=true&limit=1&after=${page.headers['x-next-cursor']}`).expect(200);
+    expect(numbers(then)).toEqual(['T/302']);
+    const last = await http(app, tok.accountant).get(`/billing/invoices?unpaid=true&limit=2&after=${then.headers['x-next-cursor']}`).expect(200);
+    expect(numbers(last)).toEqual(['T/303', 'T/0']);
+    expect(last.headers['x-next-cursor']).toBeUndefined();
   });
 
   it('shows the latest messages of a long chat, not the first ones', async () => {

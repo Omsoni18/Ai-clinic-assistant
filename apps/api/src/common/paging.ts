@@ -14,14 +14,17 @@ export const pageQuery = (fallback: number, max = 200) =>
   });
 
 /**
- * Prisma arguments for one page, starting after the row the last page ended on. One extra row is
- * read to know whether there is more. The ordering must end in the id, so no row is skipped or
- * repeated when several share a time or a name.
+ * Prisma arguments for one page, starting at the row the last page ended on; sendPage leaves that
+ * row out. It is not skipped here, because it may no longer be in the list (a bill paid since, in
+ * the unpaid list), and the skip would then drop the next one instead. One extra row is read to
+ * know whether there is more. The ordering must end in the id, so no row is skipped or repeated
+ * when several share a time or a name.
  */
-export const pageArgs = (p: Page) => ({ take: p.limit + 1, ...(p.after ? { cursor: { id: p.after }, skip: 1 } : {}) });
+export const pageArgs = (p: Page) => ({ take: p.limit + (p.after ? 2 : 1), ...(p.after ? { cursor: { id: p.after } } : {}) });
 
-/** Cuts the extra row off and names the next page in a header, so the body stays a plain list. */
-export function sendPage<T extends { id: string }>(res: Response, rows: T[], p: Page): T[] {
+/** Cuts the extra rows off and names the next page in a header, so the body stays a plain list. */
+export function sendPage<T extends { id: string }>(res: Response, found: T[], p: Page): T[] {
+  const rows = found.filter((r) => r.id !== p.after);
   if (rows.length <= p.limit) return rows;
   const page = rows.slice(0, p.limit);
   res.setHeader(NEXT_HEADER, page[page.length - 1].id);
