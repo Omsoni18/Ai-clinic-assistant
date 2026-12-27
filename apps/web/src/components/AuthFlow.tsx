@@ -416,7 +416,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
                   <label className="label" htmlFor="mobile">{t('Mobile number')}</label>
                   <div className="flex items-stretch">
                     <span className="flex items-center border border-r-0 border-ink/25 bg-surface-2 px-3 text-base font-semibold">+91</span>
-                    <input id="mobile" className="input rounded-none py-3 text-base tracking-wider" inputMode="tel" autoComplete="tel-national" placeholder="98765 43210"
+                    <input id="mobile" className="input rounded-none py-3 text-base tracking-wider" inputMode="tel" autoComplete="tel-national" placeholder={t('Phone number')}
                       value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus aria-describedby="mobile-help" />
                   </div>
                   <p id="mobile-help" className="mt-1.5 text-[11px] text-muted">{t('We send a 6-digit code by SMS or email. We never call to ask for it.')}</p>
