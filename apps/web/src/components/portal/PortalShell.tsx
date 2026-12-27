@@ -80,7 +80,7 @@ export function PortalShell({ children, hero }: { children: React.ReactNode; her
               <div className="min-w-0 leading-tight">
                 <div className="truncate font-heavy text-lg leading-none sm:text-xl">AI Clinic Assistant</div>
                 <div className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
-                  {(profile?.name ?? session.user.name) || session.user.mobile.replace(/^91/, '')} · {profile?.audience === 'client' ? t('Client portal') : t('Patient portal')}
+                  {(profile?.name ?? session.user.name) || (session.user.mobile?.replace(/^91/, '') ?? session.user.email)} · {profile?.audience === 'client' ? t('Client portal') : t('Patient portal')}
                 </div>
               </div>
             </Link>

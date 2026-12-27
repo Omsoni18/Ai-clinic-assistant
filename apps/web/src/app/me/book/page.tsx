@@ -49,6 +49,7 @@ function Wizard() {
   const [startsAt, setStartsAt] = useState('');
   const [name, setName] = useState('');
   const [age, setAge] = useState('');
+  const [phone, setPhone] = useState('');
   const [family, setFamily] = useState<{ id: string; name: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +62,9 @@ function Wizard() {
     if (params.get('find')) setKind((v) => v || 'other');
   }, [params]);
   useEffect(() => { if (profile?.name && !name) setName(profile.name); }, [profile?.name, name]);
+  // Registered with only an email: the provider still needs a number to reach them on.
+  const askPhone = !!profile && !profile.mobile;
+  useEffect(() => { if (profile?.contactMobile) setPhone((v) => v || profile.contactMobile!.replace(/^91/, '')); }, [profile?.contactMobile]);
 
   const search = async () => {
     const k = KINDS.find((x) => x.key === kind);
@@ -88,7 +92,7 @@ function Wizard() {
     try {
       const r = await api<Booked>('/directory/book', { method: 'POST', json: {
         clinicId: provider.id, doctorId, startsAt, ...(branchId ? { branchId } : {}),
-        ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}),
+        ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}), ...(askPhone ? { mobile: phone } : {}),
       } });
       setDone(r);
     } catch (e) {
@@ -233,9 +237,10 @@ function Wizard() {
                 <div className="grid max-w-lg gap-3 sm:grid-cols-[1fr_100px]">
                   <label className="text-sm"><span className="label">{t('Name of the person visiting')}</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" /></label>
                   <label className="text-sm"><span className="label">{t('Age')}</span><input className="input" inputMode="numeric" value={age} onChange={(e) => setAge(e.target.value.replace(/\D/g, '').slice(0, 3))} /></label>
+                  {askPhone && <label className="text-sm"><span className="label">{t('Phone number for this appointment')}</span><input id="contact-mobile" className="input" inputMode="tel" autoComplete="tel-national" value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={16} /></label>}
                 </div>
-                <p className="mt-2 text-xs text-muted">{t('Booked on your verified number. {provider} sees your name and number for this appointment.', { provider: provider.name })}</p>
-                <button className="btn-primary mt-3 px-5 py-3" disabled={busy || name.trim().length < 2} onClick={() => book()} data-testid="confirm-booking">{busy ? t('Booking…') : t('Confirm appointment')}</button>
+                <p className="mt-2 text-xs text-muted">{askPhone ? t('{provider} sees your name and this number, to reach you about this appointment.', { provider: provider.name }) : t('Booked on your number. {provider} sees your name and number for this appointment.', { provider: provider.name })}</p>
+                <button className="btn-primary mt-3 px-5 py-3" disabled={busy || name.trim().length < 2 || (askPhone && phone.replace(/\D/g, '').length < 10)} onClick={() => book()} data-testid="confirm-booking">{busy ? t('Booking…') : t('Confirm appointment')}</button>
               </Step>
             )}
           </>

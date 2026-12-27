@@ -30,7 +30,7 @@ const BILL_STATUS: Record<string, string> = { ISSUED: tk('Unpaid'), PARTIALLY_PA
  */
 export function RecordsView({ invoicesOnly = false }: { invoicesOnly?: boolean }) {
   const t = useT();
-  const [data, setData] = useState<{ mobile: string; clinics: ClinicRecords[]; clinicsToLink: number } | null>(null);
+  const [data, setData] = useState<{ mobile: string | null; clinics: ClinicRecords[]; clinicsToLink: number } | null>(null);
   const [links, setLinks] = useState<Links | null>(null);
   const [log, setLog] = useState<AccessRow[] | null>(null);
   const [showLog, setShowLog] = useState(false);
@@ -67,7 +67,7 @@ export function RecordsView({ invoicesOnly = false }: { invoicesOnly?: boolean }
       {links && links.available.length > 0 && <LinkClinics available={links.available} onLinked={load} />}
       {data === null ? !error && <CardsSkeleton n={2} grid="gap-6" box="h-56" /> : data.clinics.length === 0 ? (
         <EmptyState icon="file" framed title={toLink ? t('Link your records to see them') : t('No records yet')}>
-          {toLink ? t('Your records stay hidden until you confirm they are yours.') : t('We could not find any clinic visits for this number. Records appear here once a clinic using this app registers you with this mobile number.')}
+          {toLink ? t('Your records stay hidden until you confirm they are yours.') : data && !data.mobile ? t('Nothing here yet. Bookings you make appear here. Records an organisation already keeps under your phone number open only when you register with that number.') : t('We could not find any clinic visits for this number. Records appear here once a clinic using this app registers you with this mobile number.')}
         </EmptyState>
       ) : (
         <div className="space-y-6">
@@ -137,7 +137,7 @@ export function RecordsView({ invoicesOnly = false }: { invoicesOnly?: boolean }
               </ul>
             ))}
           </section>
-          <p className="text-xs text-slate-400">{t('Showing records for {mobile}. Family members registered with this number are shown together.', { mobile: data.mobile.replace(/^91/, '') })}</p>
+          {data.mobile && <p className="text-xs text-slate-400">{t('Showing records for {mobile}. Family members registered with this number are shown together.', { mobile: data.mobile.replace(/^91/, '') })}</p>}
         </div>
       )}
     </PortalShell>

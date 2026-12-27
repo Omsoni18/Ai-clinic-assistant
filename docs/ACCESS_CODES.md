@@ -3,16 +3,22 @@
 **Register first, then log in.** `/register` is for the first time only: it makes the account from a
 verified number, and a new client, hospital or clinic is set up there and shown its access code once.
 Someone invited to an existing organisation also starts at `/register` and picks "I have an invitation
-code". `/login` never makes an account: a number (or Google email) that never registered is refused by
+code". `/login` never makes an account: a number (or email) that never registered is refused by
 the API with `NOT_REGISTERED` and offered Register. A first public booking also registers the person.
 People added by their organisation owner or by the platform team are already registered.
 
-One log-in page (`/login`) for five portals. Choosing a portal is only a request: the API decides
+One log-in page (`/login`) for five portals. **Anyone can register as a patient or customer**, with a phone number or with only an email, and no
+organisation approves it. Their first booking puts them on that organisation's list; an email-only
+account gives a contact number then. An email proves no number, so such an account sees only what it
+made itself, never records an organisation already keeps under a number. Setting up or joining an
+organisation still needs a mobile number (`MOBILE_NEEDED`).
+
+Choosing a portal is only a request: the API decides
 what opens, from the database, on every call.
 
 | Portal | Who | Proof needed | Opens |
 |---|---|---|---|
-| Patient | Anyone with patient records, or a visitor who is not staff | Mobile OTP (+ authenticator if on) | `/me` |
+| Patient | Anyone with patient records, or a visitor who is not staff | Mobile or email OTP (+ authenticator if on) | `/me` |
 | Client | Staff of businesses that are not hospitals or clinics (CA, finance, companies, gyms…) | Mobile OTP + the business's client access code (`CLT-…`) | that business |
 | Hospital | Members of an organisation whose type is hospital | Mobile OTP + the hospital's access code (`HSP-…`) | that hospital |
 | Clinic | Members of a healthcare organisation that is not a hospital | Mobile OTP + the clinic's access code (`CLN-…`) | that clinic |

@@ -1,5 +1,15 @@
 # Release notes
 
+## Anyone can register, by phone or email (27 December 2026)
+
+- **Patients and customers register themselves** on `/register`, with a phone number or with only an email, and log in the same way. No organisation approves them.
+- **They can book at any listed organisation.** The first booking puts them on that organisation's list. Someone who registered by email gives a phone number then, so the organisation can reach them. The public booking page can send its code by email too; before, a new visitor could not finish there while codes went by email.
+- **Hospitals, clinics, businesses and their staff are unchanged**: a phone number and an access code.
+- **Privacy.** An email proves no phone number, so an email account sees only what it made itself. An account whose number was never proved by SMS no longer sees the names, records or WhatsApp messages already on that number when booking.
+- Admin: **Sign a person out everywhere** also takes an email.
+- Database: `users.mobile` may be empty when there is an email (`20261228090000_email_only_accounts`). No existing row changes. API: `email` instead of `mobile` on `/auth/otp/request` and `/auth/otp/verify`; `mobile` on `/directory/book`.
+- **Tests.** `apps/api/test/register-by-email.e2e.spec.ts`.
+
 ## Faster pages and lists (27 December 2026)
 
 - **Fewer database queries.** The public search, homepage, provider pages, moving an appointment and the admin's organisation list read everything in a fixed number of queries. With 60 clinics of 3 doctors, a search went from 5,464 queries to 14.

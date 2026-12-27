@@ -10,7 +10,7 @@ import { env } from '../config/env';
 import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
 import { planOf, subscriptionStatus, trialDays } from '../plans/plans';
 import { RateLimitService } from '../security/rate-limit.service';
-import { maskMobile, SecurityEventsService } from '../security/security-events.service';
+import { maskContact, SecurityEventsService } from '../security/security-events.service';
 import { hashRecovery, newRecoveryCodes } from '../security/mfa';
 import { createOtpSender, type OtpSender } from '../sms/otp-sender';
 import { createEmailSender, type EmailCodeSender, maskEmail } from '../email/email-sender';
@@ -41,7 +41,15 @@ export type WorkspaceOption =
 
 const hmac = (purpose: string, mobile: string, code: string) =>
   createHmac('sha256', env.otpPepper).update(`${purpose}:${mobile}:${code}`).digest('hex');
-/** Rate-limit keys never hold a raw number. */
+/**
+ * What a person signs in with: a mobile number, or an email address for someone who uses only an
+ * email. The two can never be confused, because a number has no '@'.
+ */
+const isEmail = (contact: string) => contact.includes('@');
+const byContact = (contact: string) => (isEmail(contact) ? { email: contact } : { mobile: contact });
+/** Where an account's own codes are asked for: its number, else its email (one of them is always set). */
+const contactOf = (u: { mobile: string | null; email: string | null }) => (u.mobile ?? u.email)!;
+/** Rate-limit keys never hold a raw number or email. */
 const mobileKey = (mobile: string) => createHash('sha256').update(`m:${mobile}`).digest('hex').slice(0, 32);
 
 /** Hash of a random value, compared when passcode sign-in is off, so timing does not reveal it. */
@@ -56,6 +64,11 @@ const WRONG_CODE = 'That code is wrong or has expired. Request a new one.';
 const notRegistered = (message = 'This mobile number is not registered yet. Register first, then log in.') =>
   new ForbiddenException({ message, code: 'NOT_REGISTERED' });
 
+/** Organisations and their staff are known by a mobile number, so an email-only account cannot run or join one. */
+const mobileNeeded = () => new ForbiddenException({
+  message: 'An organisation account needs a mobile number. Register with your mobile number to set up or join one.', code: 'MOBILE_NEEDED',
+});
+
 @Injectable()
 export class AuthService {
   private readonly log = new Logger(AuthService.name);
@@ -65,7 +78,8 @@ export class AuthService {
   emailSender: EmailCodeSender = createEmailSender();
 
   /** Where sign-in codes go: SMS once a provider is set, otherwise email if that is set up. */
-  codeChannel(): 'sms' | 'email' {
+  codeChannel(contact?: string): 'sms' | 'email' {
+    if (contact && isEmail(contact)) return 'email';
     return this.sender.configured || !this.emailSender.configured ? 'sms' : 'email';
   }
 
@@ -76,7 +90,7 @@ export class AuthService {
    * who could prove it is them (their organisation owner, or platform support) must add it first.
    */
   private async emailTarget(mobile: string, purpose: OtpPurpose, typed?: string, register = false): Promise<string> {
-    const user = await this.db.system((tx) => tx.user.findUnique({ where: { mobile }, select: { id: true, email: true } }));
+    const user = await this.db.system((tx) => tx.user.findUnique({ where: byContact(mobile), select: { id: true, email: true } }));
     const takenByOther = async (email: string) => {
       const other = await this.db.system((tx) => tx.user.findUnique({ where: { email }, select: { id: true } }));
       return !!other && other.id !== user?.id;
@@ -86,6 +100,8 @@ export class AuthService {
       if (await takenByOther(typed)) throw new BadRequestException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
       return typed;
     }
+    // Signing in with an email: the code goes there and nowhere else, whether or not it has an account.
+    if (isEmail(mobile)) return mobile;
     if (user?.email) return user.email;
     if (user) {
       throw new ForbiddenException({
@@ -127,13 +143,14 @@ export class AuthService {
    * Sends a code. The answer is the same whether or not the number has an account, so the
    * login page cannot be used to find out who is registered. (By email this cannot hold: a number
    * without an account has no address to send to.) `register`: asked on the Register page.
+   * `mobile` may also be an email address, for someone who signs in with only an email.
    */
   async requestOtp(mobile: string, meta: SessionMeta = {}, purpose: OtpPurpose = 'login', typedEmail?: string, register = false) {
     await this.limits.enforce(`otp-req-ip:${meta.ip ?? 'unknown'}`, env.otpIpRequestsPer15Min, MIN15,
       'Too many codes requested from this network. Try again in 15 minutes.');
     await this.assertNotLocked(mobile);
     // Email changes always go to the new email; otherwise SMS, or email until SMS is set up.
-    const channel = purpose === 'email_change' ? 'email' : this.codeChannel();
+    const channel = purpose === 'email_change' ? 'email' : this.codeChannel(mobile);
     // Without a way to deliver (outside dev mode) refuse before making a code nobody will receive.
     if (!env.otpDevMode && channel === 'sms' && !this.sender.configured) await this.sender.send(mobile, '');
     if (!env.otpDevMode && channel === 'email' && !this.emailSender.configured) await this.emailSender.send('', '');
@@ -192,7 +209,7 @@ export class AuthService {
     const ok = !!otp && claimed && timingSafeEqual(Buffer.from(otp.codeHash), Buffer.from(hmac(purpose, mobile, code)));
     if (!ok) {
       const fails = await this.limits.hit(this.lockKey(mobile), env.otpLockMinutes * 60_000);
-      const uid = userId ?? (await this.db.system((tx) => tx.user.findUnique({ where: { mobile }, select: { id: true } })))?.id;
+      const uid = userId ?? (await this.db.system((tx) => tx.user.findUnique({ where: byContact(mobile), select: { id: true } })))?.id;
       await this.events.record({ type: purpose === 'login' ? 'login_failed' : 'step_up_failed', severity: 'info', userId: uid, mobile, ip: meta.ip, userAgent: meta.userAgent, deviceHash: meta.deviceHash, meta: { reason: otp ? 'wrong_code' : 'no_live_code' } });
       if (fails === env.otpFailuresBeforeLock) {
         await this.events.record({ type: 'otp_locked', severity: 'warn', userId: uid, mobile, ip: meta.ip, userAgent: meta.userAgent, meta: { minutes: env.otpLockMinutes } });
@@ -214,6 +231,10 @@ export class AuthService {
    */
   private async signInUser(tx: Tx, mobile: string, otp: { channel: string; email: string | null }) {
     const now = new Date();
+    if (isEmail(mobile)) {
+      // The code was sent to this very address, so it proves the email and nothing about any number.
+      return tx.user.upsert({ where: { email: mobile }, create: { email: mobile, emailVerifiedAt: now }, update: { emailVerifiedAt: now } });
+    }
     if (otp.channel !== 'email') {
       return tx.user.upsert({ where: { mobile }, create: { mobile, mobileVerifiedAt: now }, update: { mobileVerifiedAt: now } });
     }
@@ -237,7 +258,7 @@ export class AuthService {
   async emailChangeRequest(userId: string, email: string, meta: SessionMeta = {}) {
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
     if (user.email === email) throw new BadRequestException({ message: 'That is already your email.', code: 'SAME_EMAIL' });
-    return this.requestOtp(user.mobile, meta, 'email_change', email);
+    return this.requestOtp(contactOf(user), meta, 'email_change', email);
   }
 
   async currentEmail(userId: string) {
@@ -246,7 +267,7 @@ export class AuthService {
 
   async emailChangeVerify(userId: string, code: string, meta: SessionMeta = {}) {
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
-    const otp = await this.checkOtp(user.mobile, code, 'email_change', meta, userId);
+    const otp = await this.checkOtp(contactOf(user), code, 'email_change', meta, userId);
     const email = otp.email!;
     await this.db.system(async (tx) => {
       const other = await tx.user.findUnique({ where: { email }, select: { id: true } });
@@ -276,7 +297,7 @@ export class AuthService {
         portal, needsCode: true,
       };
     });
-    const patientClinics = await tx.patient.groupBy({ by: ['clinicId'], where: { mobile: user.mobile, erasedAt: null } });
+    const patientClinics = user.mobile ? await tx.patient.groupBy({ by: ['clinicId'], where: { mobile: user.mobile, erasedAt: null } }) : [];
     // The patient/client portal is where people manage appointments with any provider. It opens
     // for anyone with records on this number, and for anyone who is not clinic staff (a visitor
     // who signs in to book). Staff with no record of their own are not offered it.
@@ -311,11 +332,11 @@ export class AuthService {
    * go on to register with it instead of waiting for another.
    */
   async verifyOtp(mobile: string, code: string, meta: SessionMeta = {}, intent?: PortalIntent, register = false) {
-    const exists = async () => (await this.db.system((tx) => tx.user.count({ where: { mobile } }))) > 0;
+    const exists = async () => (await this.db.system((tx) => tx.user.count({ where: byContact(mobile) }))) > 0;
     let known = true;
     const otp = await this.checkOtp(mobile, code, 'login', meta, null, async () => {
       known = await exists();
-      if (!known && !register) throw notRegistered();
+      if (!known && !register) throw isEmail(mobile) ? notRegistered('This email is not registered yet. Register first, then log in.') : notRegistered();
     });
     const out = await this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, 'otp');
     return { ...out, registered: !known };
@@ -324,7 +345,7 @@ export class AuthService {
   /**
    * Sign in with a Google account whose email Google has verified. It opens only the account that
    * email belongs to. With no such account, logging in is refused as NOT_REGISTERED; registering
-   * needs a mobile number once: a number nobody has
+   * for an organisation needs a mobile number once (a patient or customer does not): a number nobody has
    * gets a new account with this email; a number that already has an account is never taken over
    * (its email has to be added by its owner, a platform admin, or the person first).
    * Access codes, the admin passcode and roles apply exactly as after an SMS code.
@@ -337,6 +358,11 @@ export class AuthService {
         return byEmail.emailVerifiedAt ? byEmail : tx.user.update({ where: { id: byEmail.id }, data: { emailVerifiedAt: new Date() } });
       }
       if (!register) throw notRegistered('No account uses this Google email yet. Register first, or log in with your mobile number.');
+      // A patient or customer needs nothing more than the email; an organisation also needs a number.
+      if (!mobile && normalizePortal(intent) === 'patient') {
+        registered = true;
+        return tx.user.create({ data: { email, emailVerifiedAt: new Date() } });
+      }
       if (!mobile) throw new HttpException({ message: 'Enter your mobile number to finish setting up your account.', code: 'MOBILE_REQUIRED' }, HttpStatus.CONFLICT);
       const byMobile = await tx.user.findUnique({ where: { mobile } });
       if (byMobile) {
@@ -351,7 +377,7 @@ export class AuthService {
     return { ...out, registered };
   }
 
-  private async openSignIn(getUser: (tx: Tx) => Promise<{ id: string; mobile: string; name: string | null; preferredWorkspace: string | null; mfaEnabledAt: Date | null }>, meta: SessionMeta, intent: PortalIntent | undefined, via: 'otp' | 'google') {
+  private async openSignIn(getUser: (tx: Tx) => Promise<{ id: string; mobile: string | null; name: string | null; preferredWorkspace: string | null; mfaEnabledAt: Date | null }>, meta: SessionMeta, intent: PortalIntent | undefined, via: 'otp' | 'google') {
     const result = await this.db.system(async (tx) => {
       const user = await getUser(tx);
       const workspaces = await this.workspacesFor(tx, user.id);
@@ -522,6 +548,7 @@ export class AuthService {
       throw new BadRequestException({ message: `Enter your ${portal} access code.`, code: 'ACCESS_CODE_REQUIRED' });
     }
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } }));
+    if (!user.mobile) throw mobileNeeded();
     const verified = await this.codes.verify({ type: codeTypeFor(portal), code: input.accessCode, userId, mobile: user.mobile }, meta);
     const out = await this.selectWorkspace(userId, sessionId, { kind: Workspace.CLINIC, clinicId: verified.clinicId!, remember: input.remember }, meta, verified);
     // An owner joining through an invitation to an organisation with no sign-in code yet gets
@@ -568,6 +595,7 @@ export class AuthService {
       const opt = (await this.workspaces(userId)).find((o) => o.kind === 'CLINIC' && o.clinicId === input.clinicId);
       if (opt?.kind === 'CLINIC' && opt.needsCode) {
         const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } }));
+        if (!user.mobile) throw mobileNeeded();
         verified = await this.codes.verify({ type: codeTypeFor(opt.portal), code: input.accessCode, userId, mobile: user.mobile }, meta);
       }
     }
@@ -666,6 +694,7 @@ export class AuthService {
       throw new BadRequestException({ message: `That type of organisation cannot be registered as a ${input.portal}.`, code: 'WRONG_KIND' });
     }
     return this.db.system(async (tx) => {
+      if (!(await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } })).mobile) throw mobileNeeded();
       const clinic = await tx.clinic.create({
         // New clinics try the Clinic plan free; platform admin moves them to a paid plan.
         data: {
@@ -699,7 +728,7 @@ export class AuthService {
     }
     const secret = newTotpSecret();
     await this.db.system((tx) => tx.user.update({ where: { id: userId }, data: { mfaPendingEnc: encrypt(secret) } }));
-    return { secret, otpauthUri: otpauthUri(secret, maskMobile(user.mobile)) };
+    return { secret, otpauthUri: otpauthUri(secret, maskContact(user)) };
   }
 
   /** Step 2: the first correct code turns it on and returns one-time recovery codes (shown once). */
@@ -783,14 +812,14 @@ export class AuthService {
   async stepUpRequest(userId: string, meta: SessionMeta = {}) {
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
     if (user.mfaEnabledAt) return { method: 'authenticator' as const };
-    return { method: 'otp' as const, ...(await this.requestOtp(user.mobile, meta, 'step_up')) };
+    return { method: 'otp' as const, ...(await this.requestOtp(contactOf(user), meta, 'step_up')) };
   }
 
   /** Re-checks the person (authenticator code if they have one, else a fresh SMS code) before a sensitive action. */
   async stepUpVerify(userId: string, sessionId: string, code: string, meta: SessionMeta = {}) {
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: userId } }));
     if (user.mfaSecretEnc) await this.assertTotp(userId, decrypt(user.mfaSecretEnc), code, meta);
-    else await this.checkOtp(user.mobile, code, 'step_up', meta, userId);
+    else await this.checkOtp(contactOf(user), code, 'step_up', meta, userId);
     await this.db.system((tx) => tx.session.update({ where: { id: sessionId }, data: { stepUpAt: new Date() } }));
     await this.events.record({ type: 'step_up', userId, ip: meta.ip, userAgent: meta.userAgent, meta: { method: user.mfaSecretEnc ? 'authenticator' : 'otp' } });
     return { ok: true, validMinutes: Number(process.env.STEP_UP_MINUTES ?? 10) };
@@ -816,7 +845,7 @@ export class AuthService {
       return {
         user: { id: user.id, mobile: user.mobile, name: user.name, email: user.email },
         /** How sign-in codes are sent right now (sms, or email until SMS is set up). */
-        codeChannel: this.codeChannel(),
+        codeChannel: this.codeChannel(contactOf(user)),
         workspaces,
         workspace,
         clinics: workspaces.flatMap((w) => (w.kind === 'CLINIC' ? [{ id: w.clinicId, name: w.name, role: w.role, suspended: w.suspended, specialty: w.specialty }] : [])),

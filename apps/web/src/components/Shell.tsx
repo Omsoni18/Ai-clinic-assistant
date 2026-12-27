@@ -72,7 +72,7 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
           <Logo />
           <div className="min-w-0 leading-tight">
             <div className="truncate font-heavy text-lg leading-none sm:text-xl">{clinic?.name}</div>
-            <div className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{session.user.name ?? session.user.mobile} · {role ? t(ROLE_LABEL[role]) : ''}</div>
+            <div className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{session.user.name ?? session.user.mobile ?? session.user.email} · {role ? t(ROLE_LABEL[role]) : ''}</div>
           </div>
         </Link>
         <div className="ml-auto flex items-center gap-4 text-[11px] font-semibold uppercase tracking-[0.12em]">
@@ -164,7 +164,7 @@ export function PlainShell({ title, children }: { title: string; children: React
         <Logo />
         <div className="min-w-0 leading-tight">
           <div className="truncate font-heavy text-lg leading-none">{title}</div>
-          <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{session.user.name ?? session.user.mobile.replace(/^91/, '')}</div>
+          <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{session.user.name ?? session.user.mobile?.replace(/^91/, '') ?? session.user.email}</div>
         </div>
         <div className="ml-auto flex items-center gap-4 text-[11px] font-semibold uppercase tracking-[0.12em]">
           <LangSwitch tone="sky" />

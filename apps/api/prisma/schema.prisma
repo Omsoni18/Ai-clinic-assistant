@@ -80,7 +80,8 @@ enum MessageAuthor {
 
 model User {
   id            String       @id @default(uuid()) @db.Uuid
-  mobile        String       @unique
+  /// Null for someone who registered with only an email. Always one of mobile and email (users_mobile_or_email).
+  mobile        String?      @unique
   name          String?
   /// Platform staff who can list clinics and pause or resume them. Granted only from the
   /// command line (pnpm platform-admin grant <mobile>). Gives no access to patient data.
@@ -114,6 +115,7 @@ model User {
 
 model OtpCode {
   id         String    @id @default(uuid()) @db.Uuid
+  /// Who asked: the mobile number, or the email address for sign-in with only an email.
   mobile     String
   /// login | step_up
   purpose    String    @default("login")
@@ -1049,7 +1051,7 @@ model PatientLink {
   patientId  String    @map("patient_id") @db.Uuid
   /// Mobile at link time; the link stops working if the clinic changes the patient's number.
   mobile     String
-  /// otp | otp+dob
+  /// otp | otp+dob | email+dob | booking (made by booking, on a number not proved with a code)
   method     String
   consentId  String?   @map("consent_id") @db.Uuid
   createdAt  DateTime  @default(now()) @map("created_at")

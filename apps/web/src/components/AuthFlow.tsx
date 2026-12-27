@@ -23,7 +23,7 @@ type ClinicOption = Extract<WorkspaceOption, { kind: 'CLINIC' }>;
 
 /** The five portals. Each has its own sign-in; client, hospital and clinic also ask for their own access code. */
 const PORTALS: { key: Portal; no: string; title: string; text: string; code?: string; prefix?: string }[] = [
-  { key: 'patient', no: '01', title: tk('Patient'), text: tk('Book and manage your appointments, records and messages.') },
+  { key: 'patient', no: '01', title: tk('Patient or customer'), text: tk('Book and manage your appointments, records and messages.') },
   { key: 'client', no: '02', title: tk('Client'), text: tk('Companies, finance and other businesses: services, appointments, finance and subscriptions.'), code: tk('Needs your client access code'), prefix: 'CLT' },
   { key: 'hospital', no: '03', title: tk('Hospital'), text: tk('Hospital staff.'), code: tk('Needs your hospital access code'), prefix: 'HSP' },
   { key: 'clinic', no: '04', title: tk('Clinic'), text: tk('Clinic staff.'), code: tk('Needs your clinic access code'), prefix: 'CLN' },
@@ -31,7 +31,7 @@ const PORTALS: { key: Portal; no: string; title: string; text: string; code?: st
 ];
 /** What each choice says on the Register page. Administrators are never registered here. */
 const REGISTER_TEXT: Partial<Record<Portal, string>> = {
-  patient: tk('Book appointments and see your records. You only need your mobile number.'),
+  patient: tk('Anyone can register, with a phone number or an email. No organisation has to approve you.'),
   client: tk('Register a company, finance office or other business and get its client access code.'),
   hospital: tk('Register your hospital and get its hospital access code.'),
   clinic: tk('Register your clinic and get its clinic access code.'),
@@ -40,7 +40,8 @@ const isPortal = (p: string | null): p is Portal => !!p && PORTALS.some((x) => x
 const DENIED = tk('You do not have permission to access this portal. Please select an authorized account or contact your organization administrator.');
 
 /**
- * The Log in and Register pages. Both check the mobile number with a one-time code first.
+ * The Log in and Register pages. Both check the mobile number with a one-time code first. A
+ * patient or customer may use an email address instead of a number, whichever they prefer.
  *
  * Register is for the first time: it makes the account, and a client, hospital or clinic is then
  * set up (or joined with an invitation) and gets its access code. Log in only opens accounts that
@@ -84,7 +85,12 @@ function Flow({ page }: { page: 'login' | 'register' }) {
   const [needEmail, setNeedEmail] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
   // What this server offers: Google sign-in, and how codes are sent ('none' until SMS or email is set up).
-  const [options, setOptions] = useState<{ google: boolean; codes: 'sms' | 'email' | 'dev' | 'none' } | null>(null);
+  const [options, setOptions] = useState<{ google: boolean; codes: 'sms' | 'email' | 'dev' | 'none'; email?: boolean } | null>(null);
+  // Phone or email, for a patient or customer. Until they choose: email where codes for a new number would need an email anyway.
+  const [method, setMethod] = useState<'phone' | 'email' | null>(null);
+  const canUseEmail = portal === 'patient' && !!options?.email;
+  const byEmail = canUseEmail && (method ?? (register && options?.codes === 'email' ? 'email' : 'phone')) === 'email';
+  const contact = () => (byEmail ? { email: email.trim() } : { mobile });
   useEffect(() => { api('/auth/options').then(setOptions).catch(() => setOptions(null)); }, []);
   const afterGoogle = params.get('after') === 'google';
   const [resendIn, setResendIn] = useState(0);
@@ -222,7 +228,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
 
   const sendCode = () => run(async () => {
     try {
-      const r = await api('/auth/otp/request', { method: 'POST', json: { mobile, register, portal: portal ?? undefined, email: needEmail && email.trim() ? email.trim() : undefined } });
+      const r = await api('/auth/otp/request', { method: 'POST', json: { register, portal: portal ?? undefined, ...(needEmail && email.trim() ? { email: email.trim() } : {}), ...contact() } });
       setDevCode(r.devCode ?? null);
       setSentTo(r.sentTo ?? null);
       setResendIn(r.resendAfterSeconds ?? 30);
@@ -252,7 +258,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
 
   const verify = (value = code, registering = register) => run(async () => {
     try {
-      const r = await api('/auth/otp/verify', { method: 'POST', json: { mobile, code: value, register: registering, portal: portal ?? undefined } });
+      const r = await api('/auth/otp/verify', { method: 'POST', json: { ...contact(), code: value, register: registering, portal: portal ?? undefined } });
       setProvedCode(null);
       if (r.mfaRequired) { await refresh(); setStep('mfa'); return; }
       if (registering && portal) return await afterRegister(portal, !!r.registered);
@@ -326,7 +332,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
 
             {step === 'portal' && (
               <div className="space-y-2" role="group" aria-label={t('Portals')}>
-                {session && <p className="flex items-center gap-1.5 text-[12px] text-emerald-800"><LockIcon className="h-3 w-3" />{t('Signed in as {mobile}. Choose the portal to open.', { mobile: `+91 ••••••${session.user.mobile.slice(-4)}` })}</p>}
+                {session && <p className="flex items-center gap-1.5 text-[12px] text-emerald-800"><LockIcon className="h-3 w-3" />{t('Signed in as {mobile}. Choose the portal to open.', { mobile: session.user.mobile ? `+91 ••••••${session.user.mobile.slice(-4)}` : session.user.email ?? '' })}</p>}
                 {(register ? PORTALS.filter((p) => p.key !== 'admin' && !(business && p.key === 'patient')) : PORTALS).map((p) => (
                   <button key={p.key} onClick={() => choosePortal(p.key)} disabled={busy} data-portal={p.key}
                     className="group flex w-full items-start gap-3 border-[0.8px] border-ink/60 bg-surface p-3 text-left transition hover:-translate-y-0.5 hover:border-ink hover:shadow-[4px_4px_0_0_#0a0a0a] disabled:opacity-50">
@@ -363,13 +369,13 @@ function Flow({ page }: { page: 'login' | 'register' }) {
               <div className="space-y-3">
                 <p role="alert" className="text-sm text-slate-700">{t('You need to register once before you can log in. After that you only log in.')}</p>
                 <button className="btn-primary w-full py-3 text-base" disabled={busy} onClick={registerNow}>{busy ? <Spinner /> : null}{t('Register now')}</button>
-                <button className="btn w-full" onClick={() => { setProvedCode(null); setCode(''); setStep('mobile'); }}>{t('Use another number')}</button>
+                <button className="btn w-full" onClick={() => { setProvedCode(null); setCode(''); setStep('mobile'); }}>{byEmail ? t('Use another email') : t('Use another number')}</button>
               </div>
             )}
 
             {step === 'already' && (
               <div className="space-y-3">
-                <p role="status" className="text-sm text-slate-700">{isOrg(portal) ? t('This number already belongs to an organisation here. Log in with your access code.') : t('This number is already registered. Next time, use Log in.')}</p>
+                <p role="status" className="text-sm text-slate-700">{isOrg(portal) ? t('This number already belongs to an organisation here. Log in with your access code.') : byEmail ? t('This email is already registered. Next time, use Log in.') : t('This number is already registered. Next time, use Log in.')}</p>
                 <button className="btn-primary w-full py-3 text-base" disabled={busy} onClick={() => { switchTo('login'); if (portal) run(() => openChosen(portal)); }}>{isOrg(portal) ? t('Log in') : t('Continue to my account')}</button>
                 {isOrg(portal) && <button className="btn w-full" onClick={() => { setError(null); setStep('how'); }}>{t('Register another organisation')}</button>}
               </div>
@@ -404,7 +410,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
                 <button type="button" className="btn-secondary w-full justify-center gap-2 py-3 text-base" onClick={googleSignIn} disabled={busy} data-testid="google-signin">
                   <GoogleIcon />{t('Continue with Google')}
                 </button>
-                {options.codes !== 'none' && <p className="text-center text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">{t('or use your mobile number')}</p>}
+                {options.codes !== 'none' && <p className="text-center text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">{canUseEmail ? t('or use your phone number or email') : t('or use your mobile number')}</p>}
               </div>
             )}
             {step === 'mobile' && options?.codes === 'none' && !options.google && (
@@ -412,7 +418,16 @@ function Flow({ page }: { page: 'login' | 'register' }) {
             )}
             {step === 'mobile' && options?.codes !== 'none' && (
               <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); sendCode(); }}>
-                <div>
+                {canUseEmail && (
+                  <div className="grid grid-cols-2 border-[0.8px] border-ink" role="radiogroup" aria-label={register ? t('Register with') : t('Log in with')}>
+                    {([['phone', t('Phone number')], ['email', t('Email address')]] as const).map(([key, label]) => (
+                      <button key={key} type="button" role="radio" aria-checked={byEmail === (key === 'email')} data-method={key} disabled={busy}
+                        onClick={() => { setError(null); setNeedEmail(false); setMethod(key); }}
+                        className={`px-3 py-2.5 text-sm font-semibold ${byEmail === (key === 'email') ? 'bg-ink text-void' : 'bg-surface hover:bg-surface-2'}`}>{label}</button>
+                    ))}
+                  </div>
+                )}
+                {!byEmail && <div>
                   <label className="label" htmlFor="mobile">{t('Mobile number')}</label>
                   <div className="flex items-stretch">
                     <span className="flex items-center border border-r-0 border-ink/25 bg-surface-2 px-3 text-base font-semibold">+91</span>
@@ -421,16 +436,16 @@ function Flow({ page }: { page: 'login' | 'register' }) {
                   </div>
                   <p id="mobile-help" className="mt-1.5 text-[11px] text-muted">{t('We send a 6-digit code by SMS or email. We never call to ask for it.')}</p>
                   {!register && isOrg(portal) && <p className="mt-1.5 text-[11px] text-muted">{t('After the sign-in code you enter your organisation access code.')}</p>}
-                </div>
-                {needEmail && (
+                </div>}
+                {(needEmail || byEmail) && (
                   <div>
                     <label className="label" htmlFor="email">{t('Email address')}</label>
                     <input id="email" type="email" className="input py-3 text-base" autoComplete="email" placeholder="you@example.com"
                       value={email} onChange={(e) => setEmail(e.target.value)} autoFocus aria-describedby="email-help" />
-                    <p id="email-help" className="mt-1.5 text-[11px] text-muted">{t('This number is new here. We send your sign-in code to this email.')}</p>
+                    <p id="email-help" className="mt-1.5 text-[11px] text-muted">{byEmail ? t('We send a 6-digit code to this email. You do not need a phone number.') : t('This number is new here. We send your sign-in code to this email.')}</p>
                   </div>
                 )}
-                <button className="btn-primary w-full py-3 text-base" disabled={busy || mobile.replace(/\D/g, '').length < 10 || (needEmail && !/^\S+@\S+\.\S+$/.test(email.trim()))}>
+                <button className="btn-primary w-full py-3 text-base" disabled={busy || (!byEmail && mobile.replace(/\D/g, '').length < 10) || ((needEmail || byEmail) && !/^\S+@\S+\.\S+$/.test(email.trim()))}>
                   {busy ? <Spinner /> : null}{busy ? t('Sending…') : t('Send OTP')}
                 </button>
                 <button type="button" className="w-full text-[11px] font-semibold uppercase tracking-[0.1em] hover:underline" onClick={() => setStep('portal')}>{register ? t('Back') : t('Change portal')}</button>
@@ -448,7 +463,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
                 {devCode && <p className="text-xs text-amber-700">{t('Dev mode: your code is')} <b>{devCode}</b></p>}
                 <button className="btn-primary w-full py-3 text-base" disabled={busy || code.length !== 6}>{busy ? <Spinner /> : <LockIcon />}{busy ? t('Checking…') : t('Verify')}</button>
                 <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.1em]">
-                  <button type="button" className="hover:underline" onClick={() => { setStep('mobile'); setCode(''); setNeedEmail(false); setSentTo(null); }}>{t('Change number')}</button>
+                  <button type="button" className="hover:underline" onClick={() => { setStep('mobile'); setCode(''); setNeedEmail(false); setSentTo(null); }}>{byEmail ? t('Change email') : t('Change number')}</button>
                   <button type="button" className="hover:underline disabled:text-muted disabled:no-underline" disabled={busy || resendIn > 0} onClick={sendCode}>
                     {resendIn > 0 ? t('Resend in {s}s', { s: resendIn }) : t('Resend code')}
                   </button>
@@ -546,7 +561,7 @@ function Flow({ page }: { page: 'login' | 'register' }) {
               </div>
             )}
           </div>
-          {register && step === 'mobile' && <p className="mt-3 text-[12px] text-muted">{isOrg(portal) ? t('After verifying your number you set up your organisation.') : t('Verifying your number creates your account. No password needed.')}</p>}
+          {register && step === 'mobile' && <p className="mt-3 text-[12px] text-muted">{isOrg(portal) ? t('After verifying your number you set up your organisation.') : (byEmail ? t('Verifying your email creates your account. No password needed.') : t('Verifying your number creates your account. No password needed.'))}</p>}
         </main>
 
         <footer className="mt-8 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">

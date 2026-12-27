@@ -120,8 +120,9 @@ export class AdminController {
 
   @PlatformAdmin(SECURITY) @Post('security/revoke-sessions') @HttpCode(200)
   revokeSessions(@Req() req: Req_, @Body() body: unknown) {
-    const { mobile, reason } = parse(z.object({ mobile: mobileSchema, reason: z.string().trim().min(3).max(300) }), body);
-    return this.svc.revokeUserSessions(actor(req), mobile, reason);
+    const reason = z.string().trim().min(3).max(300);
+    const input = parse(z.union([z.object({ mobile: mobileSchema, reason }), z.object({ email: emailSchema, reason })]), body);
+    return this.svc.revokeUserSessions(actor(req), 'mobile' in input ? { mobile: input.mobile } : { email: input.email }, input.reason);
   }
 
   /**

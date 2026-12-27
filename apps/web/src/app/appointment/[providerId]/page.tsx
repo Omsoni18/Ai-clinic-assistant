@@ -19,9 +19,10 @@ export default function AppointmentPage() {
 }
 
 /**
- * Public booking: choose who, when and how without an account, then prove the mobile number with
- * a one-time code only at the last step. The server books only for patients on that number and
- * refuses a slot someone else just took.
+ * Public booking: choose who, when and how without an account, then prove the mobile number or an
+ * email with a one-time code only at the last step. With an email, the number is only how the
+ * provider reaches them. The server books only for that person's own records and refuses a slot
+ * someone else just took.
  */
 function Booking() {
   const { providerId } = useParams<{ providerId: string }>();
@@ -35,6 +36,9 @@ function Booking() {
   const [name, setName] = useState('');
   const [age, setAge] = useState('');
   const [mobile, setMobile] = useState('');
+  const [email, setEmail] = useState('');
+  const [options, setOptions] = useState<{ codes: 'sms' | 'email' | 'dev' | 'none'; email?: boolean } | null>(null);
+  const [emailChosen, setEmailChosen] = useState(false);
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [devCode, setDevCode] = useState<string | null>(null);
@@ -43,6 +47,7 @@ function Booking() {
   const [done, setDone] = useState<Booked | null>(null);
   const [branchId, setBranchId] = useState('');
   useWhatsAppTarget(p?.whatsapp, p?.name);
+  useEffect(() => { api('/auth/options').then(setOptions).catch(() => setOptions(null)); }, []);
 
   useEffect(() => { pub<ProviderPage>(`/directory/providers/${providerId}`).then((x) => {
     setP(x);
@@ -61,12 +66,17 @@ function Booking() {
   const slots = days.find((d) => d.date === date)?.slots ?? [];
   const doctor = p.doctors.find((d) => d.id === doctorId);
   const signedIn = !!session;
+  // Codes to a phone need SMS; until it is set up they go by email, so an email is asked for.
+  const byEmail = !!options?.email && (options.codes === 'email' || emailChosen);
+  const phoneOk = mobile.replace(/\D/g, '').length >= 10;
+  const askPhone = signedIn && !session.user.mobile;
+  const contact = byEmail ? { email: email.trim() } : { mobile };
 
   const book = async (patientId?: string) => {
     setBusy(true);
     setError(null);
     try {
-      const r = await api<Booked>('/directory/book', { method: 'POST', json: { clinicId: p.id, doctorId, startsAt, ...(branchId ? { branchId } : {}), ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}) } });
+      const r = await api<Booked>('/directory/book', { method: 'POST', json: { clinicId: p.id, doctorId, startsAt, ...(branchId ? { branchId } : {}), ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}), ...(mobile ? { mobile } : {}) } });
       setDone(r);
     } catch (e) {
       const body = (e as ApiError).body as { patients?: { id: string; name: string }[] } | undefined;
@@ -76,15 +86,15 @@ function Booking() {
   };
   const sendCode = async () => {
     setBusy(true); setError(null);
-    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { mobile, portal: 'patient', register: true } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
+    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { ...contact, portal: 'patient', register: true } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const verifyAndBook = async () => {
     setBusy(true); setError(null);
     try {
-      // A first booking also registers the person; after that they log in with the same number.
+      // A first booking also registers the person; after that they log in with the same number or email.
       // Signs in with the browser cookie; the patient workspace only lets this person book for themselves.
-      await api('/auth/otp/verify', { method: 'POST', json: { mobile, code, portal: 'patient', register: true } });
+      await api('/auth/otp/verify', { method: 'POST', json: { ...contact, code, portal: 'patient', register: true } });
       await refresh();
       await book();
     } catch (e) { setError((e as Error).message); setBusy(false); }
@@ -176,11 +186,15 @@ function Booking() {
             </div>
             {!signedIn && (
               <div className="mt-4 rounded-xl border border-teal/20 bg-mint/50 p-4">
-                <p className="text-sm">To confirm, we send a one-time code to your mobile. Your number is shared only with {p.name} for this booking.</p>
+                <p className="text-sm">To confirm, we send a one-time code to your {byEmail ? 'email' : 'mobile'}. Your number is shared only with {p.name} for this booking.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <label className="flex-1"><span className="sr-only">Mobile number</span><input className="pub-input" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} disabled={codeSent} autoComplete="tel" /></label>
-                  {!codeSent && <button className="pub-btn-primary" disabled={busy || mobile.replace(/\D/g, '').length < 10 || !name.trim()} onClick={sendCode}>Send code</button>}
+                  {byEmail && <label className="flex-1"><span className="sr-only">Email address</span><input className="pub-input" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={codeSent} autoComplete="email" /></label>}
+                  {!codeSent && <button className="pub-btn-primary" disabled={busy || !phoneOk || (byEmail && !/^\S+@\S+\.\S+$/.test(email.trim())) || !name.trim()} onClick={sendCode}>Send code</button>}
                 </div>
+                {!codeSent && options?.email && options.codes !== 'email' && (
+                  <button type="button" className="mt-2 text-xs font-semibold text-teal hover:underline" onClick={() => setEmailChosen(!emailChosen)}>{byEmail ? 'Send the code to my mobile instead' : 'Send the code to my email instead'}</button>
+                )}
                 {codeSent && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <label className="flex-1"><span className="sr-only">Code</span><input className="pub-input" inputMode="numeric" autoComplete="one-time-code" placeholder="6-digit code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} /></label>
@@ -190,7 +204,11 @@ function Booking() {
                 {devCode && <p className="mt-2 text-xs text-slate-500">Demo mode code: {devCode}</p>}
               </div>
             )}
-            {signedIn && <button className="pub-btn-primary mt-4" disabled={busy} onClick={() => book()}>{busy ? 'Booking…' : 'Confirm booking'}</button>}
+            {askPhone && (
+              <label className="mt-3 block text-sm"><span className="text-xs font-semibold text-slate-500">Mobile number, so {p.name} can reach you</span>
+                <input className="pub-input mt-1" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} autoComplete="tel" /></label>
+            )}
+            {signedIn && <button className="pub-btn-primary mt-4" disabled={busy || (askPhone && !phoneOk)} onClick={() => book()}>{busy ? 'Booking…' : 'Confirm booking'}</button>}
             {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
           </Step>
         )}

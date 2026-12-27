@@ -6,7 +6,7 @@ import { PrismaService, type Tx } from '../db/prisma.service';
 import type { SessionMeta } from '../common/auth';
 import { env } from '../config/env';
 import { RateLimitService } from '../security/rate-limit.service';
-import { SecurityEventsService } from '../security/security-events.service';
+import { maskContact, SecurityEventsService } from '../security/security-events.service';
 import { AccessCodeKind, AccessCodeType, Role } from '../../generated/prisma/enums';
 import type { AccessCode } from '../../generated/prisma/client';
 import {
@@ -370,9 +370,9 @@ export class AccessCodesService {
     }));
     const users = await this.db.system((tx) => tx.user.findMany({
       where: { id: { in: [...new Set(rows.flatMap((r) => [r.userId, r.actorId]).filter((x): x is string => !!x))] } },
-      select: { id: true, name: true, mobile: true },
+      select: { id: true, name: true, mobile: true, email: true },
     }));
-    const who = new Map(users.map((u) => [u.id, { name: u.name, mobile: `+91 ••••••${u.mobile.slice(-4)}` }]));
+    const who = new Map(users.map((u) => [u.id, { name: u.name, mobile: u.mobile ? `+91 ••••••${u.mobile.slice(-4)}` : maskContact(u) }]));
     return rows.map((r) => ({ ...r, user: r.userId ? who.get(r.userId) ?? null : null, actor: r.actorId ? who.get(r.actorId) ?? null : null }));
   }
 }

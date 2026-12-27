@@ -326,13 +326,13 @@ function SecurityTab() {
               <p className="mt-2 text-xs text-muted">{t('Counts only. Reasons are visible to each clinic’s owner.')}</p>
             </div>
             <form className="card space-y-2" onSubmit={(e) => { e.preventDefault(); setError(null); setMsg(null);
-              api('/admin/security/revoke-sessions', { method: 'POST', json: { mobile: `91${revoke.mobile.replace(/\D/g, '').slice(-10)}`, reason: revoke.reason } })
+              api('/admin/security/revoke-sessions', { method: 'POST', json: { ...(revoke.mobile.includes('@') ? { email: revoke.mobile.trim() } : { mobile: `91${revoke.mobile.replace(/\D/g, '').slice(-10)}` }), reason: revoke.reason } })
                 .then((r) => { setMsg(t('Signed out of {n} sessions', { n: r.signedOut })); setRevoke({ mobile: '', reason: '' }); })
                 .catch((e) => setError(e.message)); }}>
               <h2 className="h2">{t('Sign a person out everywhere')}</h2>
-              <input className="input" inputMode="numeric" placeholder={t('Mobile number')} value={revoke.mobile} onChange={(e) => setRevoke({ ...revoke, mobile: e.target.value })} />
+              <input className="input" placeholder={t('Mobile number or email')} aria-label={t('Mobile number or email')} value={revoke.mobile} onChange={(e) => setRevoke({ ...revoke, mobile: e.target.value })} />
               <input className="input" placeholder={t('Reason')} value={revoke.reason} onChange={(e) => setRevoke({ ...revoke, reason: e.target.value })} />
-              <button className="btn-danger btn-sm" disabled={revoke.mobile.replace(/\D/g, '').length < 10 || revoke.reason.trim().length < 3}>{t('Sign out everywhere')}</button>
+              <button className="btn-danger btn-sm" disabled={(!/^\S+@\S+\.\S+$/.test(revoke.mobile.trim()) && revoke.mobile.replace(/\D/g, '').length < 10) || revoke.reason.trim().length < 3}>{t('Sign out everywhere')}</button>
               {msg && <p className="text-sm text-emerald-700">{msg}</p>}
             </form>
             <form className="card space-y-2" data-testid="admin-set-email" onSubmit={(e) => { e.preventDefault(); setError(null); setMsg(null);

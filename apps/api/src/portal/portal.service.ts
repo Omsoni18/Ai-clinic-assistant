@@ -51,18 +51,24 @@ export class PortalService {
     private readonly events: SecurityEventsService,
   ) {}
 
-  /** Patients this person has linked, still on their number and not erased. */
+  /**
+   * Patients this person has linked, still on the number they were linked with and not erased.
+   * An account with a number sees only links on that number. An email-only account (mobile null)
+   * sees only the records it made itself by booking, each on the contact number given then.
+   */
   private async linked(userId: string) {
     const mobile = await this.mobile(userId);
-    const links = await this.db.system((tx) => tx.patientLink.findMany({ where: { userId, revokedAt: null, mobile } }));
-    const patients = links.length
+    const links = await this.db.system((tx) => tx.patientLink.findMany({ where: { userId, revokedAt: null, ...(mobile ? { mobile } : {}) }, orderBy: { createdAt: 'asc' } }));
+    const byPatient = new Map(links.map((l) => [l.patientId, l]));
+    const found = links.length
       ? await this.db.system((tx) => tx.patient.findMany({
-          where: { id: { in: links.map((l) => l.patientId) }, mobile, erasedAt: null },
-          select: { id: true, name: true, clinicId: true },
+          where: { id: { in: links.map((l) => l.patientId) }, erasedAt: null },
+          select: { id: true, name: true, clinicId: true, mobile: true },
           orderBy: { createdAt: 'asc' },
         }))
       : [];
-    return { mobile, patients };
+    const patients = found.filter((p) => p.mobile === byPatient.get(p.id)!.mobile).map((p) => ({ ...p, method: byPatient.get(p.id)!.method }));
+    return { mobile, patients, contactMobile: mobile ?? links.at(-1)?.mobile ?? null };
   }
 
   /**
@@ -78,7 +84,11 @@ export class PortalService {
   async links(u: PortalUser) {
     const { mobile, patients: linked } = await this.linked(u.userId);
     const verified = await this.mobileVerified(u.userId);
-    const all = (await this.db.system((tx) => tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, clinicId: true, dob: true } })))
+    // An email proves no number, so an email-only account is offered nothing beyond what it already has.
+    const onNumber: { id: string; clinicId: string; dob: Date | null }[] = mobile
+      ? await this.db.system((tx) => tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, clinicId: true, dob: true } }))
+      : linked.map((p) => ({ id: p.id, clinicId: p.clinicId, dob: null }));
+    const all = onNumber
       // Without a proven mobile, only clinics that can check a date of birth are offered.
       .filter((p) => verified || !!p.dob || linked.some((l) => l.id === p.id));
     const clinicIds = [...new Set(all.map((p) => p.clinicId))];
@@ -104,6 +114,7 @@ export class PortalService {
     const tries = await this.limits.hit(`portal-link:${u.userId}:${clinicId}`, 3600_000);
     if (tries > 5) throw new HttpException({ message: 'Too many tries. Try again in an hour or ask the clinic.', code: 'LOCKED' }, HttpStatus.TOO_MANY_REQUESTS);
     const mobile = await this.mobile(u.userId);
+    if (!mobile) throw new ForbiddenException({ message: 'Records are linked by mobile number. Register with your mobile number to link them.', code: 'MOBILE_NEEDED' });
     const patients = await this.db.tenant(clinicId, (tx) => tx.patient.findMany({ where: { clinicId, mobile, erasedAt: null } }));
     if (!patients.length) throw new NotFoundException('No records for your number at this clinic');
     const verified = await this.mobileVerified(u.userId);
@@ -237,10 +248,10 @@ export class PortalService {
 
   /** Linked patients grouped by clinic. */
   private async byClinic(userId: string) {
-    const { mobile, patients } = await this.linked(userId);
+    const { mobile, patients, contactMobile } = await this.linked(userId);
     const map = new Map<string, typeof patients>();
     for (const p of patients) map.set(p.clinicId, [...(map.get(p.clinicId) ?? []), p]);
-    return { mobile, patients, map };
+    return { mobile, patients, map, contactMobile };
   }
 
   /**
@@ -318,7 +329,7 @@ export class PortalService {
   /** Open times for moving one of my appointments, with the same doctor, for the next 14 days. */
   async rescheduleSlots(u: PortalUser, apptId: string) {
     const appt = await this.owned(u.userId, () =>
-      this.db.system((tx) => tx.appointment.findUnique({ where: { id: apptId }, include: { patient: { select: { mobile: true, erasedAt: true } } } })),
+      this.db.system((tx) => tx.appointment.findUnique({ where: { id: apptId }, include: { patient: { select: { erasedAt: true } } } })),
     );
     if (appt.status !== AppointmentStatus.BOOKED || appt.startsAt <= new Date()) throw new BadRequestException('This appointment can no longer be moved here. Please contact the provider.');
     return this.db.tenant(appt.clinicId, async (tx) => {
@@ -332,7 +343,7 @@ export class PortalService {
   /** Moves one of my appointments to another free time with the same doctor. A taken time is refused. */
   async reschedule(u: PortalUser, apptId: string, startsAt: Date) {
     const appt = await this.owned(u.userId, () =>
-      this.db.system((tx) => tx.appointment.findUnique({ where: { id: apptId }, include: { patient: { select: { mobile: true, erasedAt: true } } } })),
+      this.db.system((tx) => tx.appointment.findUnique({ where: { id: apptId }, include: { patient: { select: { erasedAt: true } } } })),
     );
     if (startsAt <= new Date()) throw new BadRequestException('Pick a time in the future');
     const moved = await this.db.tenant(appt.clinicId, async (tx) => {
@@ -381,17 +392,20 @@ export class PortalService {
    * WhatsApp with my providers. Every linked provider is listed with its registered WhatsApp
    * number (for click-to-chat), and, where the provider uses this platform's WhatsApp Business
    * integration, the messages exchanged with this number since this person's account was made.
-   * Older messages on a number may belong to its previous owner, so they are never shown.
+   * Older messages on a number may belong to its previous owner, so they are never shown. Nor are
+   * any to someone who has not shown the number is theirs (an SMS code, or the date of birth on file).
    */
   async whatsapp(u: PortalUser) {
     const { mobile, map } = await this.byClinic(u.userId);
     const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: u.userId }, select: { createdAt: true } }));
-    const waId = mobile.replace(/\D/g, '');
+    const waId = mobile?.replace(/\D/g, '');
+    const verified = await this.mobileVerified(u.userId);
     const out = [];
-    for (const [clinicId] of map) {
+    for (const [clinicId, list] of map) {
+      const proven = verified || list.some((p) => p.method === 'email+dob');
       out.push(await this.db.tenant(clinicId, async (tx) => {
         const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { ...PROVIDER_SELECT, whatsappPhoneNumberId: true } });
-        const conv = await tx.conversation.findUnique({ where: { clinicId_waId: { clinicId, waId } }, select: { id: true } });
+        const conv = waId && proven ? await tx.conversation.findUnique({ where: { clinicId_waId: { clinicId, waId } }, select: { id: true } }) : null;
         const messages = conv ? await tx.message.findMany({
           where: { conversationId: conv.id, createdAt: { gte: user.createdAt } },
           orderBy: { createdAt: 'desc' },
@@ -411,13 +425,15 @@ export class PortalService {
 
   /** Who I am here, the people on my number I can see, and which kind of portal fits (patient or client). */
   async profile(u: PortalUser) {
-    const { mobile, map } = await this.byClinic(u.userId);
-    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: u.userId }, select: { name: true, createdAt: true } }));
+    const { mobile, map, contactMobile } = await this.byClinic(u.userId);
+    const user = await this.db.system((tx) => tx.user.findUniqueOrThrow({ where: { id: u.userId }, select: { name: true, email: true, mobileVerifiedAt: true, createdAt: true } }));
     const providers = await this.db.system((tx) => tx.clinic.findMany({ where: { id: { in: [...map.keys()] } }, select: { id: true, name: true, specialty: true, facilityType: true } }));
     const people = providers.flatMap((c) => (map.get(c.id) ?? []).map((p) => ({ name: p.name, provider: c.name })));
     const healthcare = providers.some((c) => HEALTHCARE_KINDS.has(c.specialty));
     return {
-      mobile, name: user.name, memberSince: user.createdAt, people,
+      mobile, mobileVerified: !!user.mobileVerifiedAt, email: user.email,
+      /** The number providers have for this person: their own, or the one given with their last booking. */
+      contactMobile, name: user.name, memberSince: user.createdAt, people,
       providers: providers.map((c) => ({ id: c.id, name: c.name, category: categoryOf(c.specialty, c.facilityType) })),
       audience: providers.length && !healthcare ? 'client' : 'patient',
     };
@@ -432,9 +448,9 @@ export class PortalService {
    * Finds a row that belongs to one of this person's linked patients, or 404 (never 403, so ids
    * leak nothing). Knowing an appointment or prescription id is never enough on its own.
    */
-  private async owned<T extends { clinicId: string; patientId: string; patient: { mobile: string; erasedAt: Date | null } }>(userId: string, find: () => Promise<T | null>): Promise<T> {
-    const [{ mobile, patients }, row] = await Promise.all([this.linked(userId), find()]);
-    if (!row || row.patient.mobile !== mobile || row.patient.erasedAt || !patients.some((p) => p.id === row.patientId && p.clinicId === row.clinicId)) {
+  private async owned<T extends { clinicId: string; patientId: string; patient: { erasedAt: Date | null } }>(userId: string, find: () => Promise<T | null>): Promise<T> {
+    const [{ patients }, row] = await Promise.all([this.linked(userId), find()]);
+    if (!row || row.patient.erasedAt || !patients.some((p) => p.id === row.patientId && p.clinicId === row.clinicId)) {
       throw new NotFoundException('Not found');
     }
     return row;
@@ -442,7 +458,7 @@ export class PortalService {
 
   async prescriptionPdf(u: PortalUser, rxId: string): Promise<Buffer> {
     const rx = await this.owned(u.userId, () =>
-      this.db.system((tx) => tx.prescription.findUnique({ where: { id: rxId }, include: { patient: { select: { mobile: true, erasedAt: true } } } })),
+      this.db.system((tx) => tx.prescription.findUnique({ where: { id: rxId }, include: { patient: { select: { erasedAt: true } } } })),
     );
     if (rx.status !== PrescriptionStatus.SIGNED || !rx.pdfPath) throw new NotFoundException('Not found');
     await this.db.tenant(rx.clinicId, (tx) => this.audit.log(tx, { clinicId: rx.clinicId, userId: u.userId, ip: u.ip }, 'download', 'prescription', rx.id, { via: 'portal' }));
@@ -451,7 +467,7 @@ export class PortalService {
 
   async cancel(u: PortalUser, apptId: string) {
     const appt = await this.owned(u.userId, () =>
-      this.db.system((tx) => tx.appointment.findUnique({ where: { id: apptId }, include: { patient: { select: { mobile: true, erasedAt: true } } } })),
+      this.db.system((tx) => tx.appointment.findUnique({ where: { id: apptId }, include: { patient: { select: { erasedAt: true } } } })),
     );
     const done = await this.db.tenant(appt.clinicId, async (tx) => {
       const fresh = await tx.appointment.findUniqueOrThrow({ where: { id: apptId } });
