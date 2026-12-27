@@ -17,6 +17,7 @@ use it only for a throwaway trial with no real data.
 | What | What happens |
 |---|---|
 | Render sleeps the app after 15 minutes without visits | The cron-job.org check every 10 minutes prevents it. Render's 750 free hours a month cover one app running all month |
+| Render's 750 free hours are shared by every free service in the same Render workspace | One app awake all month uses up to 744 hours, so **keep this app as the only free web service in its workspace**. A second free app (even a small one) uses up the hours mid-month, and Render then suspends both until the 1st of the next month. Put other free apps in a separate workspace (Render menu at the top left, **New workspace**); each workspace gets its own 750 hours. Usage is on Render's **Billing** page, under Monthly Included Usage |
 | Uploaded files (x-rays, PDFs) | Lost when the app restarts or is updated; free Render has no disk |
 | Database | 500 MB. Supabase pauses a free project after a week with no activity; the app uses it every minute, so this should not happen. If it does, click **Restore** in Supabase |
 
