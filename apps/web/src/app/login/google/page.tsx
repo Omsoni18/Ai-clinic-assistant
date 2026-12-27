@@ -69,7 +69,7 @@ function GoogleReturn() {
             <p className="text-sm text-slate-600">{t('Finish setting up your account for {email}. Enter your mobile number once.', { email: ask.email })}</p>
             <div className="flex items-stretch">
               <span className="flex items-center border border-r-0 border-ink/25 bg-surface-2 px-3 text-base font-semibold">+91</span>
-              <input className="input rounded-none py-3 text-base tracking-wider" inputMode="tel" autoComplete="tel-national" placeholder="98765 43210"
+              <input className="input rounded-none py-3 text-base tracking-wider" inputMode="tel" autoComplete="tel-national" placeholder={t('Phone number')}
                 aria-label={t('Mobile number')} value={mobile} onChange={(e) => setMobile(e.target.value)} autoFocus />
             </div>
             <button className="btn-primary w-full py-3" disabled={busy || mobile.replace(/\D/g, '').length < 10}>{t('Continue')}</button>

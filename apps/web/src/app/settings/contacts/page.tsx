@@ -259,8 +259,8 @@ function ContactForm({ initial, scope, purposes, onDone, onCancel }: { initial?:
           </label>
         )}
         <label><span className="label">{t('Label (optional)')}</span><input className="input" maxLength={80} placeholder={t('e.g. Cardiology desk')} {...bind('label')} /></label>
-        <label><span className="label">{t('Phone number')}</span><input className="input" inputMode="tel" maxLength={32} placeholder="+91 98765 43210" {...bind('phone')} /></label>
-        <label><span className="label">{t('WhatsApp number')}</span><input className="input" inputMode="tel" maxLength={32} placeholder="+91 98765 43210" disabled={sameWa} {...bind('whatsapp')} /></label>
+        <label><span className="label">{t('Phone number')}</span><input className="input" inputMode="tel" maxLength={32} placeholder={t('Phone number')} {...bind('phone')} /></label>
+        <label><span className="label">{t('WhatsApp number')}</span><input className="input" inputMode="tel" maxLength={32} placeholder={t('Phone number')} disabled={sameWa} {...bind('whatsapp')} /></label>
         <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={sameWa} onChange={(e) => setSameWa(e.target.checked)} />{t('WhatsApp is on the same number')}</label>
         <label><span className="label">{t('Email')}</span><input className="input" type="email" maxLength={120} {...bind('email')} /></label>
         <label><span className="label">{t('Contact person')}</span><input className="input" maxLength={80} {...bind('contactPerson')} /></label>
