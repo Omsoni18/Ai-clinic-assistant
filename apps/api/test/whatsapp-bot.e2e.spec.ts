@@ -1,5 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { createHmac } from 'crypto';
+import { PrismaService } from '../src/db/prisma.service';
+import { MessagingService } from '../src/whatsapp/messaging.service';
 import { bootApp, FakeGemini, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse } from './helpers';
 
 describe('WhatsApp AI receptionist', () => {
@@ -37,6 +39,25 @@ describe('WhatsApp AI receptionist', () => {
     const res = await sim('9811100002', { text: 'Please call me, I want to talk to staff' });
     expect(res.body.mode).toBe('HUMAN');
     expect(gemini.calls).toHaveLength(0);
+  });
+
+  it('hands a flood of messages to staff, even if the note to the patient fails, and keeps an emergency alert', async () => {
+    const messaging = app.get(MessagingService);
+    const flood = async (from: string, duringReply: (id: string) => Promise<unknown>) => {
+      gemini.queue.push(say('Namaste!'));
+      const { id } = (await sim(from, { text: 'Hello' })).body;
+      await owner.rateLimit.update({ where: { key: `bot-ai:${id}` }, data: { count: 40 } });
+      gemini.calls = [];
+      const spy = vi.spyOn(messaging, 'sendText').mockImplementation(async () => { await duringReply(id); throw new Error('WhatsApp is down'); });
+      try { return (await sim(from, { text: 'Hello again' })).body; } finally { spy.mockRestore(); }
+    };
+    const plain = await flood('9811100021', async () => undefined);
+    expect(gemini.calls).toHaveLength(0);
+    expect(plain).toMatchObject({ mode: 'HUMAN', alert: 'Very many messages in a short time' });
+    // An emergency from the same number, handled while the routine message was still in progress.
+    const urgent = await flood('9811100022', (id) => app.get(PrismaService).tenant(c.clinic.id, (tx) =>
+      tx.conversation.update({ where: { id }, data: { mode: 'HUMAN', alert: 'EMERGENCY: "chest pain"' } })));
+    expect(urgent).toMatchObject({ mode: 'HUMAN', alert: 'EMERGENCY: "chest pain"' });
   });
 
   it('books a new patient end to end through tools', async () => {

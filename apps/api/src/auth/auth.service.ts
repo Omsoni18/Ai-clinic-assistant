@@ -45,7 +45,7 @@ const hmac = (purpose: string, mobile: string, code: string) =>
 const mobileKey = (mobile: string) => createHash('sha256').update(`m:${mobile}`).digest('hex').slice(0, 32);
 
 /** Hash of a random value, compared when passcode sign-in is off, so timing does not reveal it. */
-const DUMMY_HASH = 'scrypt:32768:8:1:AAAAAAAAAAAAAAAAAAAAAA==:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+const DUMMY_HASH = 'argon2id:19456:3:1:AAAAAAAAAAAAAAAAAAAAAA==:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 
 const WRONG_CODE = 'That code is wrong or has expired. Request a new one.';
 
@@ -409,8 +409,8 @@ export class AuthService {
     const configured = !!env.adminPasscodeHash && !!env.adminPasscodeMobile;
     // Always run the hash so a wrong number takes as long as a wrong passcode.
     const ok = configured
-      ? verifyPasscode(passcode, env.adminPasscodeHash) && mobile === env.adminPasscodeMobile
-      : (verifyPasscode(passcode, DUMMY_HASH), false);
+      ? (await verifyPasscode(passcode, env.adminPasscodeHash)) && mobile === env.adminPasscodeMobile
+      : (await verifyPasscode(passcode, DUMMY_HASH), false);
     const wrong = 'Wrong number, passcode or administrator access code.';
     if (!ok) {
       await this.limits.hit(lockKey, 3600_000);

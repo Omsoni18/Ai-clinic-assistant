@@ -5,12 +5,14 @@ import { Auth, type AuthContext, Roles } from '../common/auth';
 import { parse } from '../common/validate';
 import { Role } from '../../generated/prisma/enums';
 import { FilesService, MAX_FILE_BYTES, uploadInput } from './files.service';
+import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
 /** Clinical files: doctors and nurses (and owners). Receptionists and accountants have no access. */
 @Controller()
 export class FilesController {
   constructor(private readonly files: FilesService) {}
 
+  @RateLimit('upload', 60, 10 * MINUTE)
   @Roles(Role.DOCTOR, Role.NURSE) @Post('patients/:id/files')
   // One byte over the limit lets the service give a clear "up to 10 MB" message.
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FILE_BYTES + 1, files: 1 } }))

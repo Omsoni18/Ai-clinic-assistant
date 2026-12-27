@@ -1,3 +1,5 @@
+import { isOldPasscodeHash } from '../auth/admin-passcode';
+
 /**
  * Refuses to start a production server with settings that would make it easy to break into:
  * a missing or example secret, an unusable encryption key, or the development database password.
@@ -44,6 +46,9 @@ export function checkProductionSettings(e: NodeJS.ProcessEnv = process.env): Che
 
   if (!(e.OTP_PEPPER ?? '').trim()) warnings.push('OTP_PEPPER is not set; sign-in codes are hashed with JWT_SECRET instead. Give it its own value.');
   if (!(e.ACCESS_CODE_PEPPER ?? '').trim()) warnings.push('ACCESS_CODE_PEPPER is not set; access codes are hashed with another secret. Give it its own value.');
+  if (isOldPasscodeHash(e.ADMIN_PASSCODE_HASH ?? '')) {
+    warnings.push('ADMIN_PASSCODE_HASH uses the older scrypt format. It still works; make an Argon2id one with: pnpm --filter @clinic/api admin-passcode-hash');
+  }
   if (e.OTP_DEV_MODE === 'true') warnings.push('OTP_DEV_MODE=true is ignored in production (sign-in codes are never shown on screen).');
   if ((e.COOKIE_SECURE ?? '').trim() === 'false') warnings.push('COOKIE_SECURE=false: session cookies can travel over plain HTTP. Use HTTPS and remove it.');
   if (/^\s*\*\s*$/.test(e.WEB_ORIGIN ?? '')) errors.push('WEB_ORIGIN must be the site address, not "*".');

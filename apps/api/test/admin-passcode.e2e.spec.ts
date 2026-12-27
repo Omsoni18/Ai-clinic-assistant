@@ -1,6 +1,8 @@
 import type { INestApplication } from '@nestjs/common';
+import { randomBytes, scryptSync } from 'node:crypto';
 import request from 'supertest';
 import { hashPasscode, verifyPasscode } from '../src/auth/admin-passcode';
+import { checkProductionSettings } from '../src/config/production-check';
 import { bootApp, http, login, owner, resetDb, totpCode } from './helpers';
 
 const MOBILE = '9811100001';
@@ -24,14 +26,31 @@ describe('platform admin passcode sign-in', () => {
     await owner.$disconnect();
   });
 
-  it('hashes with a salt and checks in constant time', () => {
-    const a = hashPasscode(PASS);
-    expect(a).toMatch(/^scrypt:32768:8:1:/);
+  it('hashes with Argon2id and a salt', async () => {
+    const a = await hashPasscode(PASS);
+    expect(a).toMatch(/^argon2id:19456:3:1:/);
     expect(a).not.toContain(PASS);
-    expect(hashPasscode(PASS)).not.toBe(a);
-    expect(verifyPasscode(PASS, a)).toBe(true);
-    expect(verifyPasscode('wrong', a)).toBe(false);
-    expect(verifyPasscode(PASS, 'garbage')).toBe(false);
+    expect(await hashPasscode(PASS)).not.toBe(a);
+    expect(await verifyPasscode(PASS, a)).toBe(true);
+    expect(await verifyPasscode('wrong', a)).toBe(false);
+    expect(await verifyPasscode(PASS, 'garbage')).toBe(false);
+    // Settings too weak to be safe are refused even if they match.
+    expect(await verifyPasscode(PASS, a.replace('argon2id:19456:3', 'argon2id:8:1'))).toBe(false);
+  });
+
+  it('a passcode hashed before Argon2id still signs in, and the server suggests replacing it', async () => {
+    const salt = randomBytes(16);
+    const old = ['scrypt', 32768, 8, 1, salt.toString('base64'), scryptSync(PASS, salt, 32, { N: 32768, r: 8, p: 1, maxmem: 1 << 27 }).toString('base64')].join(':');
+    process.env.ADMIN_PASSCODE_HASH = old;
+    process.env.ADMIN_PASSCODE_MOBILE = MOBILE;
+    await post({ mobile: MOBILE, passcode: 'wrong' }).expect(401);
+    await post({ mobile: MOBILE, passcode: PASS }).expect(200);
+    delete process.env.ADMIN_PASSCODE_HASH;
+    delete process.env.ADMIN_PASSCODE_MOBILE;
+    await resetDb();
+    const warn = (hash: string) => checkProductionSettings({ NODE_ENV: 'production', ADMIN_PASSCODE_HASH: hash }).warnings.filter((w) => /ADMIN_PASSCODE_HASH/.test(w)).length;
+    expect(warn(old)).toBe(1);
+    expect(warn(await hashPasscode(PASS))).toBe(0);
   });
 
   it('is off unless the server has a hash and a number', async () => {
@@ -40,7 +59,7 @@ describe('platform admin passcode sign-in', () => {
   });
 
   it('first sign-in grants admin, needs the authenticator, and sets it up from the web', async () => {
-    process.env.ADMIN_PASSCODE_HASH = hashPasscode(PASS);
+    process.env.ADMIN_PASSCODE_HASH = await hashPasscode(PASS);
     process.env.ADMIN_PASSCODE_MOBILE = MOBILE;
     const r = await post({ mobile: MOBILE, passcode: PASS }).expect(200);
     expect(r.body).toMatchObject({ workspace: 'ADMIN', mfaEnrolmentRequired: true });
@@ -73,7 +92,7 @@ describe('platform admin passcode sign-in', () => {
   });
 
   it('refuses a wrong passcode or another number, and locks after five tries', async () => {
-    process.env.ADMIN_PASSCODE_HASH = hashPasscode(PASS);
+    process.env.ADMIN_PASSCODE_HASH = await hashPasscode(PASS);
     process.env.ADMIN_PASSCODE_MOBILE = MOBILE;
     await post({ mobile: '9811100002', passcode: PASS }).expect(401);
     for (let i = 0; i < 4; i++) await post({ mobile: MOBILE, passcode: `nope ${i}` }).expect(401);
@@ -86,7 +105,7 @@ describe('platform admin passcode sign-in', () => {
   });
 
   it('an admin who signed in by SMS code still cannot set up an authenticator from the web', async () => {
-    process.env.ADMIN_PASSCODE_HASH = hashPasscode(PASS);
+    process.env.ADMIN_PASSCODE_HASH = await hashPasscode(PASS);
     process.env.ADMIN_PASSCODE_MOBILE = MOBILE;
     await owner.user.create({ data: { mobile: '919811100003', platformAdmin: true, platformRole: 'SUPER' } });
     const { token } = await login(app, '9811100003', 'admin');
