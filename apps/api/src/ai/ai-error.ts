@@ -1,4 +1,5 @@
 import { ApiError } from '@google/genai';
+import { CircuitOpenError } from '../common/circuit-breaker';
 import { MissingAiKeyError } from './gemini.service';
 
 /**
@@ -7,6 +8,7 @@ import { MissingAiKeyError } from './gemini.service';
  */
 export function describeAiError(e: unknown): string {
   if (e instanceof MissingAiKeyError) return 'no AI key is set (GEMINI_API_KEY is empty)';
+  if (e instanceof CircuitOpenError) return 'the AI service is busy or down; try again later';
   if (e instanceof ApiError) {
     const msg = e.message ?? '';
     if (/api[ _]key/i.test(msg) && /invalid|not valid|expired/i.test(msg)) return 'the AI key (GEMINI_API_KEY) is wrong or was deleted';

@@ -73,6 +73,22 @@ services:
       # "true" is for a throwaway trial only: it shows codes on screen, so anyone can sign in as anyone.
       - key: DEMO_MODE
         value: "false"
+      # Database connections per server. During an update the old and new server run side by side, so
+      # twice this must stay under the pool size shown in Supabase (Database settings).
+      - key: DB_POOL_MAX
+        value: "7"
+      # Optional S3-compatible bucket, so uploaded files survive a restart and can be shared by several
+      # servers. Supabase Storage works on the free plan: docs/SCALING.md, "Files in a bucket".
+      - key: STORAGE_S3_ENDPOINT
+        sync: false
+      - key: STORAGE_S3_REGION
+        sync: false
+      - key: STORAGE_S3_BUCKET
+        sync: false
+      - key: STORAGE_S3_ACCESS_KEY_ID
+        sync: false
+      - key: STORAGE_S3_SECRET_ACCESS_KEY
+        sync: false
       - key: WHATSAPP_MODE
         value: simulator
       # Render's proxy sets X-Forwarded-For; the web app passes it on to the API.

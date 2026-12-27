@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { safeHttpUrl } from '../common/safe-url';
 import { ThinkingLevel, type Content, type FunctionDeclaration, type Part } from '@google/genai';
 import { blockReason, GeminiService, modelTurn, textOf } from '../ai/gemini.service';
@@ -16,12 +16,16 @@ import { detectSafety, emergencyReply, handoffReply, selfHarmReply, voiceNoteRep
 import { AI_MEDICAL_POLICY, checkReply, classifyRequest, refusal, replyLang, type PolicyHit } from '../ai/medical-policy';
 import { PolicyLogService, REPEAT_LIMIT } from '../ai/policy-log.service';
 import { SttService } from '../ai/stt.service';
+import { JobsService } from '../jobs/jobs.service';
 import { StorageService } from '../storage/storage.service';
 import { env } from '../config/env';
 import { downloadWhatsAppMedia, heardReply, validateVoiceNote } from './voice-notes';
 import type { Choice } from './whatsapp.sender';
 import { dayLabel, lang, REPLY, timeLabel } from '../reminders/reminder-texts';
 import { businessNote, specialtyLabel } from '../clinics/specialties';
+
+/** The job that answers one incoming WhatsApp message. */
+export const INBOUND_JOB = 'whatsapp.inbound';
 
 export interface Inbound {
   clinicId: string;
@@ -157,7 +161,7 @@ interface TurnState {
 }
 
 @Injectable()
-export class BotService {
+export class BotService implements OnModuleInit {
   private readonly log = new Logger(BotService.name);
 
   constructor(
@@ -171,13 +175,35 @@ export class BotService {
     private readonly policy: PolicyLogService,
     private readonly stt: SttService,
     private readonly storage: StorageService,
+    private readonly jobs: JobsService,
   ) {}
 
-  async handle(m: Inbound): Promise<void> {
+  onModuleInit() {
+    this.jobs.register<Inbound>(
+      INBOUND_JOB,
+      (job) => this.handle(job.payload, job.attempt > 1),
+      async (job) => {
+        const conv = await this.db.tenant(job.clinicId, (tx) => this.messaging.conversation(tx, job.clinicId, job.payload.waId));
+        await this.flag(job.clinicId, conv.id, 'A message could not be answered automatically');
+      },
+    );
+  }
+
+  /**
+   * `again` is set when an earlier try of the same message failed or was cut off. Safety replies
+   * are repeated then, but the assistant is not run a second time, because it may already have
+   * booked something: staff are asked to look instead.
+   */
+  async handle(m: Inbound, again = false): Promise<void> {
     let text = m.choice ? m.choice.title : (m.text ?? '');
     const stored = await this.db.tenant(m.clinicId, async (tx) => {
-      if (m.waMessageId && (await tx.message.findUnique({ where: { waMessageId: m.waMessageId } }))) return null; // webhook retry
+      const known = m.waMessageId ? await tx.message.findUnique({ where: { waMessageId: m.waMessageId } }) : null;
+      if (known && !again) return null; // webhook retry
       const conv = await this.messaging.conversation(tx, m.clinicId, m.waId);
+      if (known) {
+        const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: m.clinicId } });
+        return { conv, clinic, messageId: known.id, content: known.content };
+      }
       const msg = await tx.message.create({
         data: {
           clinicId: m.clinicId,
@@ -192,14 +218,17 @@ export class BotService {
       });
       await tx.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: new Date() } });
       const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: m.clinicId } });
-      return { conv, clinic, messageId: msg.id };
+      return { conv, clinic, messageId: msg.id, content: null };
     });
     if (!stored) return;
     const { conv, clinic, messageId } = stored;
+    const resumed = stored.content !== null;
     // A paused clinic keeps the message for its inbox but sends nothing back.
     if (clinic.suspendedAt) return;
 
-    if (m.audio) {
+    if (m.audio && resumed && stored.content !== '[voice note]') {
+      text = stored.content!.replace(/^\[voice note\] /, ''); // already transcribed
+    } else if (m.audio) {
       const heard = await this.transcribeVoiceNote(m, messageId);
       if (!heard) {
         // No speech-to-text, or it failed: ask for text, or flag the note for staff.
@@ -216,12 +245,17 @@ export class BotService {
     const safety = detectSafety(text);
     if (safety === 'emergency' || safety === 'self_harm') {
       const reply = safety === 'emergency' ? emergencyReply(text, clinic.phone) : selfHarmReply(text);
-      await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
+      // Staff are told first, so they know even if WhatsApp cannot deliver the reply.
       await this.handoff(m.clinicId, conv.id, safety === 'emergency' ? `EMERGENCY: "${text.slice(0, 120)}"` : `URGENT (self-harm words): "${text.slice(0, 120)}"`);
+      await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
       return;
     }
     // STOP / START and the one-tap reminder buttons work the same in every mode, without AI.
     if (await this.handleOptOut(m, text)) return;
+    if (resumed) {
+      await this.flag(m.clinicId, conv.id, 'Please check this chat: answering the last message was interrupted');
+      return;
+    }
     const reminderAction = m.choice?.id.match(/^rem:(confirm|cancel|resched|book):([0-9a-f-]{36})$/);
     if (reminderAction && (reminderAction[1] === 'confirm' || reminderAction[1] === 'cancel')) {
       await this.handleReminderTap(m, reminderAction[1], reminderAction[2]);

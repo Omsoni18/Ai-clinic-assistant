@@ -4,7 +4,8 @@ import type { Request, Response } from 'express';
 import { Public } from '../common/auth';
 import { env } from '../config/env';
 import { PrismaService } from '../db/prisma.service';
-import { BotService, type Inbound } from './bot.service';
+import { JobsService } from '../jobs/jobs.service';
+import { INBOUND_JOB, type Inbound } from './bot.service';
 
 interface CloudWebhook {
   entry?: {
@@ -32,7 +33,7 @@ interface CloudWebhook {
 export class WebhookController {
   private readonly log = new Logger(WebhookController.name);
 
-  constructor(private readonly db: PrismaService, private readonly bot: BotService) {}
+  constructor(private readonly db: PrismaService, private readonly jobs: JobsService) {}
 
   @Public() @Get()
   verify(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string, @Res() res: Response) {
@@ -81,11 +82,14 @@ export class WebhookController {
           else if (msg.type === 'button' && msg.button) inbound.choice = { id: msg.button.payload, title: msg.button.text };
           else if (msg.type === 'audio' && msg.audio) inbound.audio = { mediaId: msg.audio.id, mimeType: msg.audio.mime_type };
           else inbound.text = `[${msg.type} message]`;
-          // Reply to Meta quickly; the bot runs in the background.
-          void this.bot.handle(inbound).catch((e) => this.log.error(`Inbound ${msg.id} failed: ${(e as Error).message}`));
+          // Saved before Meta is answered, so a restart cannot lose it; the bot runs in the background.
+          await this.db.tenant(clinic.id, (tx) => this.jobs.enqueue(tx, {
+            clinicId: clinic.id, kind: INBOUND_JOB, payload: inbound, dedupeKey: `wa:${msg.id}`, subject: msg.from,
+          }));
         }
       }
     }
+    this.jobs.kick();
     return { ok: true };
   }
 

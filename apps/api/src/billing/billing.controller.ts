@@ -5,6 +5,7 @@ import { Auth, type AuthContext, Public, Roles, StepUp } from '../common/auth';
 import { dateSchema, parse } from '../common/validate';
 import { istDate } from '../common/time';
 import { env } from '../config/env';
+import { Idempotent } from '../idempotency/idempotency.interceptor';
 import { PrismaService } from '../db/prisma.service';
 import { InvoiceStatus, Role } from '../../generated/prisma/enums';
 import { BillingService, gstCsv } from './billing.service';
@@ -42,7 +43,7 @@ export class BillingController {
     return this.billing.list(auth.clinicId, input);
   }
 
-  @Roles(...FRONT, Role.DOCTOR) @Post('invoices')
+  @Roles(...FRONT, Role.DOCTOR) @Idempotent() @Post('invoices')
   create(@Auth() auth: AuthContext, @Body() body: unknown) {
     return this.billing.create(auth, body);
   }
@@ -58,12 +59,12 @@ export class BillingController {
     return this.billing.cancel(auth, id, reason);
   }
 
-  @Roles(...FRONT) @Post('invoices/:id/payments')
+  @Roles(...FRONT) @Idempotent() @Post('invoices/:id/payments')
   pay(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.billing.recordManual(auth, id, body);
   }
 
-  @Roles(...FRONT) @Post('invoices/:id/payment-link')
+  @Roles(...FRONT) @Idempotent() @Post('invoices/:id/payment-link')
   link(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { send } = parse(z.object({ send: z.boolean().default(true) }), body ?? {});
     return this.billing.paymentLink(auth.clinicId, id, { send, auth });
@@ -74,7 +75,7 @@ export class BillingController {
     return this.billing.cancelLink(auth, id);
   }
 
-  @Roles(Role.ACCOUNTANT) @StepUp() @Post('payments/:id/refund')
+  @Roles(Role.ACCOUNTANT) @StepUp() @Idempotent() @Post('payments/:id/refund')
   refund(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.billing.refund(auth, id, body);
   }

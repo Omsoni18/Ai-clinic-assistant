@@ -7,6 +7,7 @@ import { rateLimit } from '../common/rate-limit';
 import { visitorKey } from '../ai/policy-log.service';
 import { AssistantService } from './assistant.service';
 import { DiscoveryService } from './discovery.service';
+import { Idempotent } from '../idempotency/idempotency.interceptor';
 import { CATEGORIES, FACILITY_TYPES, SEARCH_SPECIALTIES } from './specialties';
 
 const num = (min: number, max: number) => z.coerce.number().min(min).max(max).optional();
@@ -95,7 +96,7 @@ export class DiscoveryController {
   }
 
   /** Book a slot as the signed-in person, for themselves or family on their own number. */
-  @UserOnly() @Post('book')
+  @UserOnly() @Idempotent() @Post('book')
   book(@Req() req: Request & { auth: UserOnlyContext }, @Body() body: unknown) {
     rateLimit(`book:${req.auth.userId}`, 10, 10 * 60_000);
     const input = parse(z.object({

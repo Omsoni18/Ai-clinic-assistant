@@ -1,4 +1,5 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { circuit } from '../common/circuit-breaker';
 import { env } from '../config/env';
 
 /** Sends a sign-in code by SMS. Implementations must never log or store the code. */
@@ -33,12 +34,12 @@ export class Msg91OtpSender implements OtpSender {
     url.searchParams.set('otp_expiry', '10');
     let res: Response;
     try {
-      res = await this.fetchFn(url, {
+      res = await circuit('SMS (MSG91)').fetch(() => this.fetchFn(url, {
         method: 'POST',
         headers: { authkey: this.authKey, 'Content-Type': 'application/json', Accept: 'application/json' },
         body: '{}',
         signal: AbortSignal.timeout(10_000),
-      });
+      }));
     } catch (e) {
       this.log.error(`MSG91 unreachable for ${mask(mobile)}: ${(e as Error).name}`);
       throw new ServiceUnavailableException('Could not send the code right now. Please try again in a minute.');

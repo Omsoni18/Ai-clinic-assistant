@@ -146,6 +146,10 @@ export class PrivacyService {
       await tx.conversation.updateMany({ where: { clinicId: auth.clinicId, patientId }, data: { patientId: null } });
 
       await tx.reminder.deleteMany({ where: { clinicId: auth.clinicId, patientId } });
+      // Messages still waiting to be sent or answered, unless family members share the number.
+      if (!sharing) await tx.job.deleteMany({ where: { clinicId: auth.clinicId, subject: p.mobile } });
+      // Answers kept for repeated requests may show this patient; the keys stay, so nothing is done twice.
+      await tx.idempotencyKey.updateMany({ where: { clinicId: auth.clinicId, status: 'done' }, data: { response: null } });
       await tx.appointment.updateMany({
         where: { clinicId: auth.clinicId, patientId, status: AppointmentStatus.BOOKED, startsAt: { gte: now } },
         data: { status: AppointmentStatus.CANCELLED, notes: 'Cancelled: patient data erased' },

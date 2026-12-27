@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ApiError, GoogleGenAI, type Content, type GenerateContentParameters, type GenerateContentResponse, type Part } from '@google/genai';
+import { circuit, CircuitOpenError } from '../common/circuit-breaker';
 import { env } from '../config/env';
 
 /** Thrown when no GEMINI_API_KEY is set, so callers can tell staff plainly. */
@@ -42,8 +43,9 @@ export class GeminiService {
       return await this.send(this.model, params);
     } catch (e) {
       const fallback = env.geminiFallbackModel;
-      if (!(e instanceof ApiError) || !BUSY.has(e.status) || !fallback || fallback === this.model) throw e;
-      this.log.warn(`${this.model} answered ${e.status}; trying ${fallback}`);
+      const busy = e instanceof CircuitOpenError || (e instanceof ApiError && BUSY.has(e.status));
+      if (!busy || !fallback || fallback === this.model) throw e;
+      this.log.warn(`${this.model} ${e instanceof ApiError ? `answered ${e.status}` : 'is not being called for now'}; trying ${fallback}`);
       // The fallback picks its own thinking level, in case it does not accept ours.
       const { thinkingConfig: _ignored, ...config } = params.config ?? {};
       return this.send(fallback, { ...params, config });
@@ -51,11 +53,12 @@ export class GeminiService {
   }
 
   private send(model: string, params: Omit<GenerateContentParameters, 'model'>): Promise<GenerateContentResponse> {
-    return this.api.models.generateContent({
+    const api = this.api; // a missing key is our problem, not the service's
+    return circuit(`AI (${model})`).run(() => api.models.generateContent({
       model,
       ...params,
       config: { ...params.config, httpOptions: { retryOptions: { attempts: 2, initialDelay: 1, maxDelay: 2 } } },
-    });
+    }), ({ error }) => error !== undefined && (!(error instanceof ApiError) || BUSY.has(error.status)));
   }
 }
 

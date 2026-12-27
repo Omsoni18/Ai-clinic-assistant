@@ -48,6 +48,12 @@ export function checkProductionSettings(e: NodeJS.ProcessEnv = process.env): Che
   if ((e.COOKIE_SECURE ?? '').trim() === 'false') warnings.push('COOKIE_SECURE=false: session cookies can travel over plain HTTP. Use HTTPS and remove it.');
   if (/^\s*\*\s*$/.test(e.WEB_ORIGIN ?? '')) errors.push('WEB_ORIGIN must be the site address, not "*".');
 
+  const s3 = ['ENDPOINT', 'BUCKET', 'ACCESS_KEY_ID', 'SECRET_ACCESS_KEY'].map((n) => `STORAGE_S3_${n}`);
+  const unset = s3.filter((n) => !(e[n] ?? '').trim());
+  if (unset.length && unset.length < s3.length) {
+    errors.push(`File storage is only half set up: also set ${unset.join(', ')}, or clear all STORAGE_S3_ settings to keep files on this server.`);
+  }
+
   return { errors, warnings };
 }
 

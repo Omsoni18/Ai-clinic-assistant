@@ -1,4 +1,5 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { circuit } from '../common/circuit-breaker';
 import { env } from '../config/env';
 import { createOtpSender, type OtpSender } from '../sms/otp-sender';
 import type { Channel } from './contact-rules';
@@ -28,7 +29,7 @@ export class ContactDelivery {
     if (!this.available('whatsapp')) {
       throw new ServiceUnavailableException('WhatsApp verification is not set up yet. Please contact support.');
     }
-    const res = await this.fetchFn(`https://graph.facebook.com/${env.whatsappGraphVersion}/${env.whatsappPlatformPhoneNumberId}/messages`, {
+    const res = await circuit('WhatsApp').fetch(() => this.fetchFn(`https://graph.facebook.com/${env.whatsappGraphVersion}/${env.whatsappPlatformPhoneNumberId}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.whatsappAccessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -48,7 +49,7 @@ export class ContactDelivery {
         },
       }),
       signal: AbortSignal.timeout(10_000),
-    }).catch(() => null);
+    })).catch(() => null);
     if (!res || !res.ok) {
       const body = res ? ((await res.json().catch(() => ({}))) as { error?: { message?: string } }) : {};
       this.log.error(`WhatsApp verification send failed (${res?.status ?? 'network'}): ${String(body.error?.message ?? '').slice(0, 120)}`);

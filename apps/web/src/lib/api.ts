@@ -31,7 +31,54 @@ export function onStepUp(fn: (() => Promise<boolean>) | null) {
 /** Paths where a 401 is an answer to show, not a reason to leave the page. */
 const NO_REDIRECT = ['/auth/otp', '/auth/me', '/auth/mfa', '/auth/step-up'];
 
-export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}, retried = false): Promise<T> {
+/**
+ * Actions that must happen once: bills, payments, refunds, bookings, new patients, packages. Each
+ * is sent with an Idempotency-Key, so the server does it once however often it is sent.
+ */
+const ONCE = [
+  /^\/billing\/invoices$/, /^\/billing\/invoices\/[^/]+\/(payments|payment-link)$/, /^\/billing\/payments\/[^/]+\/refund$/,
+  /^\/appointments(\/walk-in)?$/, /^\/directory\/book$/, /^\/patients$/,
+  /^\/patients\/[^/]+\/packages$/, /^\/patient-packages\/[^/]+\/sittings$/, /^\/admin\/clinics\/[^/]+\/payments$/,
+];
+/** Keys of actions whose outcome is not known yet, so pressing the button again reuses the key. */
+const openKeys = new Map<string, string>();
+const inFlight = new Map<string, Promise<unknown>>();
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  if ((init.method ?? 'GET').toUpperCase() !== 'POST' || !ONCE.some((r) => r.test(path))) return send<T>(path, init);
+  const action = `${path} ${JSON.stringify(init.json ?? null)}`;
+  // A double click: both wait for the one request.
+  const running = inFlight.get(action);
+  if (running) return running as Promise<T>;
+  const done = sendOnce<T>(action, path, init).finally(() => inFlight.delete(action));
+  inFlight.set(action, done);
+  return done;
+}
+
+async function sendOnce<T>(action: string, path: string, init: RequestInit & { json?: unknown }): Promise<T> {
+  const key = openKeys.get(action) ?? newKey();
+  openKeys.set(action, key);
+  const headers = new Headers(init.headers);
+  headers.set('Idempotency-Key', key);
+  const go = () => send<T>(path, { ...init, headers });
+  try {
+    // The connection dropped before an answer came: safe to ask once more with the same key.
+    const r = await go().catch(async (e) => {
+      if (e instanceof ApiError) throw e;
+      await new Promise((ok) => setTimeout(ok, 1500));
+      return go();
+    });
+    openKeys.delete(action);
+    return r;
+  } catch (e) {
+    // A clear refusal ends this action. No answer, a server error or "already being saved" does not.
+    if (e instanceof ApiError && e.status < 500 && errorCode(e) !== 'IDEMPOTENCY_RUNNING') openKeys.delete(action);
+    throw e;
+  }
+}
+
+async function send<T>(path: string, init: RequestInit & { json?: unknown } = {}, retried = false): Promise<T> {
   const headers = new Headers(init.headers);
   const method = (init.method ?? 'GET').toUpperCase();
   const token = csrf();
@@ -52,7 +99,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   }
   // A sensitive action asks the person to confirm it is them, then tries once more.
   if (res.status === 403 && code === 'STEP_UP_REQUIRED' && stepUpHandler && !retried) {
-    if (await stepUpHandler()) return api<T>(path, init, true);
+    if (await stepUpHandler()) return send<T>(path, init, true);
   }
   if (!res.ok) {
     const d = data as { message?: string | string[]; issues?: { path: string; message: string }[] };

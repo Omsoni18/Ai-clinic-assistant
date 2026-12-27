@@ -26,6 +26,19 @@ export const env = {
     return /^\d+$/.test(v) ? Number(v) : v;
   },
   get webOrigin() { return process.env.WEB_ORIGIN ?? 'http://localhost:3000'; },
+  /**
+   * S3-compatible bucket for uploaded files and PDFs (docs/SCALING.md). Empty: the local disk
+   * (STORAGE_DIR), which only works with one server and is wiped on hosts without a disk.
+   */
+  get storageS3() {
+    const v = (n: string) => (process.env[n] ?? '').trim();
+    return {
+      endpoint: v('STORAGE_S3_ENDPOINT'), bucket: v('STORAGE_S3_BUCKET'), region: v('STORAGE_S3_REGION') || 'auto',
+      accessKeyId: v('STORAGE_S3_ACCESS_KEY_ID'), secretAccessKey: v('STORAGE_S3_SECRET_ACCESS_KEY'),
+    };
+  },
+  /** Database connections each server may open. Servers x this must stay under the database's limit. */
+  get dbPoolMax() { return Math.max(2, Math.floor(Number(process.env.DB_POOL_MAX)) || 10); },
   get storageDir() { return process.env.STORAGE_DIR ?? './storage'; },
   /** Key for hashing OTPs (HMAC-SHA256). Falls back to JWT_SECRET; set its own value in production. */
   get otpPepper() { return process.env.OTP_PEPPER || required('JWT_SECRET'); },

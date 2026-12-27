@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Auth, type AuthContext, Roles } from '../common/auth';
 import { parse } from '../common/validate';
 import { Role } from '../../generated/prisma/enums';
+import { Idempotent } from '../idempotency/idempotency.interceptor';
 import { patientInput, patientPatch, PatientsService, preferencesInput } from './patients.service';
 
 @Controller('patients')
@@ -16,7 +17,7 @@ export class PatientsController {
   }
 
   @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE)
-  @Post()
+  @Idempotent() @Post()
   create(@Auth() auth: AuthContext, @Body() body: unknown) {
     return this.patients.create(auth, parse(patientInput, body));
   }

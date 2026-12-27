@@ -1,9 +1,11 @@
+import { randomUUID } from 'crypto';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../db/prisma.service';
 import { addDays, dbDate, istDate, istDateTime, istTime } from '../common/time';
+import { JobsService } from '../jobs/jobs.service';
 import { MessagingService } from '../whatsapp/messaging.service';
 import type { Choice, Outgoing } from '../whatsapp/whatsapp.sender';
-import { AppointmentSource, AppointmentStatus, MessageAuthor, PrescriptionStatus, ReminderKind, ReminderStatus } from '../../generated/prisma/enums';
+import { AppointmentSource, AppointmentStatus, PrescriptionStatus, ReminderKind } from '../../generated/prisma/enums';
 import {
   appointmentButtons, dayLabel, followUpButtons, lang, templateMessage, type TemplateName, timeLabel,
 } from './reminder-texts';
@@ -42,8 +44,8 @@ interface Due {
  * - appointments about 2 hours away (only if booked more than 3 hours ahead),
  * - follow-up dates two days away with nothing booked yet,
  * - follow-up dates missed in the last week with nothing booked since.
- * A row in `reminders` is written before sending; its unique keys make sure a reminder is
- * sent at most once, even with several API instances running.
+ * The row in `reminders` and the message to send are saved together, and the job queue sends it.
+ * The row's unique keys make sure a reminder is queued once, even with several API servers running.
  */
 @Injectable()
 export class RemindersService implements OnModuleInit, OnModuleDestroy {
@@ -51,7 +53,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private running = false;
 
-  constructor(private readonly db: PrismaService, private readonly messaging: MessagingService) {}
+  constructor(private readonly db: PrismaService, private readonly messaging: MessagingService, private readonly jobs: JobsService) {}
 
   onModuleInit() {
     if (process.env.REMINDERS_ENABLED === 'false') return;
@@ -74,39 +76,36 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** One pass. Returns how many reminders were sent and how many failed. */
+  /** One pass. Returns how many reminders were handed to the sending queue and how many could not be. */
   async runOnce(now = new Date()) {
     const due = [...(await this.dueAppointments(now)), ...(await this.dueFollowUps(now))];
     let sent = 0;
     let failed = 0;
     for (const d of due) {
-      const r = await this.deliver(d, now);
+      const r = await this.deliver(d);
       if (r === 'sent') sent++;
       if (r === 'failed') failed++;
     }
+    if (sent) this.jobs.kick();
     return { sent, failed };
   }
 
-  private async deliver(d: Due, now: Date): Promise<'sent' | 'failed' | 'skipped'> {
-    const row = await this.db.tenant(d.clinicId, async (tx) => {
-      const { count } = await tx.reminder.createMany({
-        data: [{ clinicId: d.clinicId, patientId: d.patient.id, kind: d.kind, appointmentId: d.appointmentId, prescriptionId: d.prescriptionId }],
-        skipDuplicates: true,
-      });
-      if (count === 0) return null; // already sent (or being sent by another instance)
-      return tx.reminder.findFirstOrThrow({
-        where: d.appointmentId ? { kind: d.kind, appointmentId: d.appointmentId } : { kind: d.kind, prescriptionId: d.prescriptionId },
-      });
-    });
-    if (!row) return 'skipped';
+  private async deliver(d: Due): Promise<'sent' | 'failed' | 'skipped'> {
     try {
-      await this.messaging.send(d.clinicId, d.patient.mobile, d.build(), MessageAuthor.SYSTEM, d.patient.id);
-      await this.db.tenant(d.clinicId, (tx) => tx.reminder.update({ where: { id: row.id }, data: { status: ReminderStatus.SENT, sentAt: now } }));
-      return 'sent';
+      return await this.db.tenant(d.clinicId, async (tx) => {
+        const id = randomUUID();
+        const { count } = await tx.reminder.createMany({
+          data: [{ id, clinicId: d.clinicId, patientId: d.patient.id, kind: d.kind, appointmentId: d.appointmentId, prescriptionId: d.prescriptionId }],
+          skipDuplicates: true,
+        });
+        if (count === 0) return 'skipped'; // already queued, by this server or another
+        const queued = await this.messaging.queue(tx, d.clinicId, d.patient.mobile, d.build(), { patientId: d.patient.id, reminderId: id });
+        if (!queued) throw new Error("the clinic's account is paused");
+        return 'sent';
+      });
     } catch (e) {
-      await this.db.tenant(d.clinicId, (tx) =>
-        tx.reminder.update({ where: { id: row.id }, data: { status: ReminderStatus.FAILED, error: (e as Error).message.slice(0, 300) } }),
-      );
+      // Nothing was saved, so the next pass tries again.
+      this.log.error(`Reminder ${d.kind} not queued: ${(e as Error).message}`);
       return 'failed';
     }
   }

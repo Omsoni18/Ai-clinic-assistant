@@ -46,7 +46,7 @@ async function main() {
     console.log(`${cmd === 'grant' ? `Granted ${role}` : 'Removed'} platform admin for ${user.mobile}`);
     if (enrolment) printEnrolment(enrolment);
   } finally {
-    await db.onModuleDestroy();
+    await db.onApplicationShutdown();
   }
 }
 

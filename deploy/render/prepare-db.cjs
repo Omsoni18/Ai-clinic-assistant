@@ -22,10 +22,14 @@ async function withDb(fn) {
   }
 }
 
+/** Several servers starting at once would otherwise change the same role together, and one would fail. */
+const LOCK = "SELECT pg_advisory_lock(hashtext('clinic-prepare-db'))";
+
 async function role() {
   const password = process.env.APP_DB_PASSWORD;
   if (!password) throw new Error('Set APP_DB_PASSWORD');
   await withDb(async (db) => {
+    await db.query(LOCK); // released when the connection closes
     const lit = (await db.query('SELECT quote_literal($1::text) AS q', [password])).rows[0].q;
     const exists = (await db.query("SELECT 1 FROM pg_roles WHERE rolname = 'clinic_app'")).rowCount;
     await db.query(`${exists ? 'ALTER' : 'CREATE'} ROLE clinic_app LOGIN PASSWORD ${lit}`);
@@ -46,6 +50,7 @@ async function role() {
 
 async function lockdown() {
   await withDb(async (db) => {
+    await db.query(LOCK);
     const roles = (await db.query("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")).rows;
     for (const { rolname } of roles) {
       await db.query(`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${rolname}`);
