@@ -259,7 +259,8 @@ export class BotService {
     // One number cannot run up the AI bill: past this many answers it goes to staff instead.
     // Emergencies, bookings from buttons and STOP were all handled above and are never limited.
     if ((await this.limits.hit(`bot-ai:${conv.id}`, 10 * 60_000)) > BOT_AI_PER_10_MIN) {
-      await this.messaging.sendText(m.clinicId, m.waId, handoffReply(text), MessageAuthor.SYSTEM);
+      // Staff take over even when WhatsApp could not deliver the note to the patient.
+      await this.messaging.sendText(m.clinicId, m.waId, handoffReply(text), MessageAuthor.SYSTEM).catch(() => undefined);
       await this.handoff(m.clinicId, conv.id, 'Very many messages in a short time');
       return;
     }
@@ -646,9 +647,19 @@ export class BotService {
   }
 
   private async handoff(clinicId: string, conversationId: string, reason: string) {
-    await this.db.tenant(clinicId, (tx) =>
-      tx.conversation.update({ where: { id: conversationId }, data: { mode: ConversationMode.HUMAN, alert: reason, failedAttempts: 0 } }),
-    );
+    await this.db.tenant(clinicId, async (tx) => {
+      await tx.conversation.update({ where: { id: conversationId }, data: { mode: ConversationMode.HUMAN, failedAttempts: 0 } });
+      // An emergency alert stays until staff clear it: a routine reason never replaces it, even when
+      // the two messages are handled at the same moment (the update above holds the row).
+      const urgent = /^(EMERGENCY|URGENT)/.test(reason);
+      await tx.conversation.updateMany({
+        where: {
+          id: conversationId,
+          ...(urgent ? {} : { OR: [{ alert: null }, { NOT: [{ alert: { startsWith: 'EMERGENCY' } }, { alert: { startsWith: 'URGENT' } }] }] }),
+        },
+        data: { alert: reason },
+      });
+    });
   }
 
   private async flag(clinicId: string, conversationId: string, reason: string) {

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { rateLimit, resetRateLimits, setCounterStore } from '../src/common/rate-limit';
+import { RateLimitService } from '../src/security/rate-limit.service';
 import { bootApp, http, login, owner, resetDb, seedClinic } from './helpers';
 
 const ID = '00000000-0000-4000-8000-000000000000';
@@ -144,6 +145,19 @@ describe('security rules that must hold for the whole app', () => {
       expect(Number(r.headers['retry-after'])).toBeGreaterThan(0);
       await http(app, token).get('/doctors').expect(200); // the rest of the app still works
       await http(app, other.token).post(`/visits/${ID}/dictation`).send({ transcript: 'x' }).expect(400);
+    });
+
+    it('clean-up drops finished counters but keeps a sign-in lock that lasts longer', async () => {
+      const limits = app.get(RateLimitService);
+      const old = new Date(Date.now() - 60 * 3600_000); // 60 hours ago
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0); // always clean up
+      try {
+        await owner.rateLimit.create({ data: { key: 'old', windowStart: old, count: 10 } });
+        await withEnv({ OTP_LOCK_MINUTES: '4320' }, async () => { await limits.hit('x', 1000); });
+        expect(await limits.peek('old', 4320 * 60_000)).toBe(10);
+        await limits.hit('x', 1000);
+        expect(await limits.peek('old', 4320 * 60_000)).toBe(0);
+      } finally { random.mockRestore(); }
     });
 
     it('uses a shared counter when one is plugged in, and falls back to memory if it fails', async () => {

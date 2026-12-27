@@ -97,6 +97,11 @@ Without the key it only emails you that the site is down.
 Going back changes the code, not the database. Migrations must therefore keep the previous release
 working: add columns and tables first, and remove old ones in a later release.
 
+Going back to a release from before 27 December 2026 (PR 44) also brings back the old session cookie
+name. People sign in again, and signing out there does not end the session they had on the newer
+release. Before you move forward again, end those sessions in Supabase's SQL editor; everyone then
+signs in once: `UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL;`
+
 ## Sign-in codes
 
 The site sends 6-digit sign-in codes by SMS once MSG91 is set, and by email until then.

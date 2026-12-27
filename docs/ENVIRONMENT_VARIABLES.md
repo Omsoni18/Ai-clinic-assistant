@@ -49,7 +49,7 @@ With `NODE_ENV=production` the API refuses to start when `JWT_SECRET` is missing
 | `OTP_RESEND_SECONDS`, `OTP_CODES_PER_15_MIN`, `OTP_IP_REQUESTS_PER_15_MIN`, `OTP_IP_VERIFIES_PER_15_MIN`, `OTP_FAILURES_BEFORE_LOCK`, `OTP_LOCK_MINUTES` | Opt | Code limits and lockouts (defaults 30 s, 5, 30, 60, 10, 60 min). |
 | `SESSION_IDLE_MINUTES`, `SESSION_MAX_HOURS` | Opt | Session expiry (defaults 240 min idle, 12 h). |
 | `STEP_UP_MINUTES` | Opt | How long a second check counts for refunds, exports and similar (default 10). |
-| `COOKIE_SECURE` | Opt | Force `Secure` cookies on or off outside production. Secure cookies are also named with the `__Host-` prefix. |
+| `COOKIE_SECURE` | Opt | Force `Secure` cookies on or off outside production. Over HTTPS the session, device and Google sign-in cookies are also named with the `__Host-` prefix (not `cs_csrf`, which the page has to read). |
 
 ### AI and speech
 
