@@ -16,6 +16,8 @@ sharp.concurrency(1);
 sharp.cache(false);
 
 export const previewKey = (storageKey: string, size: PreviewSize) => `${storageKey}.${size}.webp`;
+/** A stored file and every copy that may have been made of it: what to delete when it is erased. */
+export const withPreviews = (storageKey: string) => [storageKey, ...PREVIEW_SIZES.map((s) => previewKey(storageKey, s))];
 
 /** Upright, in sRGB and without the camera's metadata (which can hold the place it was taken). */
 export function toWebp(image: Buffer, size: PreviewSize): Promise<Buffer> {

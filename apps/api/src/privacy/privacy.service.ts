@@ -5,7 +5,7 @@ import type { AuthContext } from '../common/auth';
 import { fromDbDate } from '../common/time';
 import { zip } from '../common/zip';
 import { PrismaService } from '../db/prisma.service';
-import { PREVIEW_SIZES, previewKey } from '../files/preview';
+import { withPreviews } from '../files/preview';
 import { type JobRun, JobsService } from '../jobs/jobs.service';
 import { StorageService } from '../storage/storage.service';
 import { AppointmentStatus, WaitlistOfferStatus, WaitlistStatus } from '../../generated/prisma/enums';
@@ -207,23 +207,22 @@ export class PrivacyService implements OnModuleInit {
       await this.audit.log(tx, auth, 'erase', 'patient', patientId, {
         files: files.length, prescriptionPdfs: rxs.length, conversationsRemoved: own.length, keptForLaw: ['visits', 'prescriptions', 'bills'],
       });
-      const keys = [...files.map((f) => f.storageKey), ...rxs.map((r) => r.pdfPath!)];
+      const keys = [...files.map((f) => withPreviews(f.storageKey)), ...rxs.map((r) => [r.pdfPath!])];
       // In case the deletion below fails or is cut off. Deleting a file twice does no harm.
-      if (keys.length) await this.jobs.enqueue(tx, { clinicId: auth.clinicId, kind: DELETE_FILES_JOB, payload: { keys }, delaySeconds: 60, maxAttempts: 200 });
+      if (keys.length) await this.jobs.enqueue(tx, { clinicId: auth.clinicId, kind: DELETE_FILES_JOB, payload: { keys: keys.flat() }, delaySeconds: 60, maxAttempts: 200 });
       return keys;
     });
 
     // The database is committed first; then the bytes go. What fails here is tried again by the job.
-    const left = await this.deleteFiles(toDelete);
-    return { erased: true, filesDeleted: toDelete.length - left.length };
+    const left = new Set(await this.deleteFiles(toDelete.flat()));
+    return { erased: true, filesDeleted: toDelete.filter((copies) => !copies.some((k) => left.has(k))).length };
   }
 
   /** Returns the ones that could not be deleted. */
   private async deleteFiles(keys: string[]) {
     const left: string[] = [];
     for (const key of keys) {
-      // A picture's smaller copies go with it.
-      await Promise.all([key, ...PREVIEW_SIZES.map((s) => previewKey(key, s))].map((k) => this.storage.delete(k))).catch((e) => {
+      await this.storage.delete(key).catch((e) => {
         left.push(key);
         this.log.error(`Could not delete ${key} of an erased patient: ${(e as Error).message}`);
       });

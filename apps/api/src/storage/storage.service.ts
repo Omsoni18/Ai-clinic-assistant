@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
-import { dirname, join, resolve } from 'path';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'fs/promises';
+import { basename, dirname, join, resolve } from 'path';
 import { env } from '../config/env';
 import { dataKey, encryptionReady } from '../common/crypto';
 import { bucketFromEnv } from './s3';
@@ -47,7 +47,12 @@ export class StorageService {
 
   /** Deletes a file for good. Missing files are ignored. */
   async delete(key: string): Promise<void> {
-    await rm(this.path(key), { force: true });
+    const path = this.path(key);
+    await rm(path, { force: true });
+    // Halves left by a write that a crash cut off (see put).
+    const dir = dirname(path);
+    const halves = (await readdir(dir).catch(() => [])).filter((n) => n.startsWith(`${basename(path)}.`) && n.endsWith('.tmp'));
+    await Promise.all(halves.map((n) => rm(join(dir, n), { force: true })));
     await this.bucket?.delete(key);
   }
 

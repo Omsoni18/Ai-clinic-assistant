@@ -6,6 +6,8 @@ import { AppointmentsService, nextDates } from '../src/appointments/appointments
 import { CacheService } from '../src/cache/cache.service';
 import { dbDate, istDate } from '../src/common/time';
 import { PrismaService } from '../src/db/prisma.service';
+import { JobsService } from '../src/jobs/jobs.service';
+import { StorageService } from '../src/storage/storage.service';
 import { listingHash } from '../src/discovery/discovery.service';
 import { bootApp, careLink, http, login, nextMonday, owner, resetDb, seedClinic } from './helpers';
 
@@ -124,12 +126,24 @@ describe('speed: batched reads, paging, cache and image previews', () => {
     const inv = (n: number, status: 'ISSUED' | 'PAID', daysAgo: number) => ({
       clinicId: c.clinic.id, patientId: c.patients[0].id, number: `T/${n}`, items: [], subtotalPaise: 100, gstPaise: 0, totalPaise: 100, status, createdAt: new Date(Date.now() - daysAgo * 86_400_000),
     });
-    await asOwner((tx) => tx.invoice.createMany({ data: [inv(0, 'ISSUED', 400), ...Array.from({ length: 60 }, (_, i) => inv(i + 1, 'PAID', 1))] as never }));
+    await asOwner((tx) => tx.invoice.createMany({ data: [inv(0, 'ISSUED', 400), ...Array.from({ length: 210 }, (_, i) => inv(i + 1, 'PAID', 1))] as never }));
     const r = await http(app, tok.accountant).get('/billing/invoices?unpaid=true').expect(200);
     expect(r.body.map((x: { number: string }) => x.number)).toEqual(['T/0']);
     const first = await http(app, tok.accountant).get('/billing/invoices').expect(200);
     expect(first.body).toHaveLength(50);
     expect(first.headers['x-next-cursor']).toBe(first.body[49].id);
+
+    // The bill a page ended on is paid before the next page is read: the one after it still shows.
+    await asOwner((tx) => tx.invoice.createMany({ data: [inv(301, 'ISSUED', 2), inv(302, 'ISSUED', 3), inv(303, 'ISSUED', 4)] as never }));
+    const numbers = (r: { body: { number: string }[] }) => r.body.map((x) => x.number);
+    const page = await http(app, tok.accountant).get('/billing/invoices?unpaid=true&limit=1').expect(200);
+    expect(numbers(page)).toEqual(['T/301']);
+    await asOwner((tx) => tx.invoice.updateMany({ where: { id: page.body[0].id }, data: { status: 'PAID' } }));
+    const then = await http(app, tok.accountant).get(`/billing/invoices?unpaid=true&limit=1&after=${page.headers['x-next-cursor']}`).expect(200);
+    expect(numbers(then)).toEqual(['T/302']);
+    const last = await http(app, tok.accountant).get(`/billing/invoices?unpaid=true&limit=2&after=${then.headers['x-next-cursor']}`).expect(200);
+    expect(numbers(last)).toEqual(['T/303', 'T/0']);
+    expect(last.headers['x-next-cursor']).toBeUndefined();
   });
 
   it('shows the latest messages of a long chat, not the first ones', async () => {
@@ -170,5 +184,44 @@ describe('speed: batched reads, paging, cache and image previews', () => {
     const { PrivacyService } = await import('../src/privacy/privacy.service');
     await app.get(PrivacyService).erase({ clinicId: c.clinic.id, userId: c.users.owner.id, role: 'OWNER', sessionId: 'x' } as never, patient.id, patient.name);
     expect(await readdir(dir)).toHaveLength(0);
+  });
+
+  it('shows a photo even when its preview cannot be saved, and keeps no copy made while it is erased', async () => {
+    const patient = c.patients[0];
+    await careLink(c, patient.id, 31);
+    const photo = await sharp({ create: { width: 300, height: 200, channels: 3, background: 'red' } }).jpeg().toBuffer();
+    const up = await http(app, tok.doctor).post(`/patients/${patient.id}/files`).attach('file', photo, 'p.jpg').field('kind', 'PHOTO').field('title', 'Photo').expect(201);
+    const storage = app.get(StorageService);
+    const put = vi.spyOn(storage, 'put').mockRejectedValueOnce(new Error('disk full'));
+    const r = await http(app, tok.doctor).get(`/files/${up.body.id}/preview`).expect(200);
+    expect(r.headers['content-type']).toBe('image/webp');
+
+    // Erasing starts while the copy is being written: it waits, then removes the copy as well.
+    const real = StorageService.prototype.put;
+    let writing!: () => void;
+    const started = new Promise<void>((ok) => { writing = ok; });
+    put.mockImplementationOnce(async (key, data) => { writing(); await new Promise((ok) => setTimeout(ok, 500)); return real.call(storage, key, data); });
+    const viewing = http(app, tok.doctor).get(`/files/${up.body.id}/preview`).then((x) => x);
+    await started;
+    const { PrivacyService } = await import('../src/privacy/privacy.service');
+    const enqueue = vi.spyOn(app.get(JobsService), 'enqueue');
+    const erased = await app.get(PrivacyService).erase({ clinicId: c.clinic.id, userId: c.users.owner.id, role: 'OWNER', sessionId: 'x' } as never, patient.id, patient.name);
+    expect((await viewing).status).toBe(200);
+    expect(erased.filesDeleted).toBe(1);
+    expect(await readdir(join(process.env.STORAGE_DIR!, 'files', c.clinic.id, patient.id))).toHaveLength(0);
+    expect((enqueue.mock.calls[0][1].payload as { keys: string[] }).keys).toHaveLength(3); // the copies are named, whoever does the deleting
+    enqueue.mockRestore();
+    put.mockRestore();
+  });
+
+  it('keeps one clinic\'s holidays away from another clinic\'s doctor', async () => {
+    await http(app, tok.receptionist).post('/holidays').send({ date: nextMonday(), doctorId: other.doctor.id }).expect(404);
+    const dates = nextDates(14);
+    const free = () => asOwner((tx) => app.get(AppointmentsService).freeSlots(tx as never, [c.doctor, other.doctor], dates));
+    const before = (await free()).get(other.doctor.id);
+    expect(before!.length).toBeGreaterThan(0);
+    // A row saved before that check existed.
+    await asOwner((tx) => tx.holiday.createMany({ data: dates.map((d) => ({ clinicId: c.clinic.id, doctorId: other.doctor.id, date: dbDate(d) })) }));
+    expect((await free()).get(other.doctor.id)).toEqual(before);
   });
 });

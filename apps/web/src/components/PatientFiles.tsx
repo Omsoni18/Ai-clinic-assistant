@@ -62,7 +62,11 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
       const blob = await api<Blob>(`/files/${f.id}${image ? '/preview' : ''}`);
       const url = URL.createObjectURL(blob);
       if (image) setPreview({ url, f });
-      else window.open(url, '_blank');
+      else {
+        const tab = window.open(url, '_blank');
+        // The tab has its copy by then; keeping ours would hold every opened file in memory.
+        setTimeout(() => URL.revokeObjectURL(url), tab ? 60_000 : 0);
+      }
     } catch (e) { onError((e as Error).message); }
   };
 

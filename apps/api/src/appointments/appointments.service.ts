@@ -88,7 +88,7 @@ export class AppointmentsService {
       where: { doctorId, date, status: { not: AppointmentStatus.CANCELLED }, source: { not: AppointmentSource.WALK_IN } },
       select: { doctorId: true, startsAt: true },
     });
-    const off = new Set(holidays.map((h) => `${h.doctorId ?? h.clinicId}:${fromDbDate(h.date)}`));
+    const off = new Set(holidays.map((h) => `${h.clinicId}/${h.doctorId ?? ''}:${fromDbDate(h.date)}`));
     const takenAt = new Map<string, Set<number>>();
     for (const a of taken) {
       const set = takenAt.get(a.doctorId) ?? new Set<number>();
@@ -97,7 +97,7 @@ export class AppointmentsService {
     const blocksOf = new Map<string, typeof blocks>();
     for (const b of blocks) blocksOf.set(b.doctorId, [...(blocksOf.get(b.doctorId) ?? []), b]);
     return new Map(doctors.map((d) => [d.id, dates.flatMap((day) => {
-      if (off.has(`${d.clinicId}:${day}`) || off.has(`${d.id}:${day}`)) return [];
+      if (off.has(`${d.clinicId}/:${day}`) || off.has(`${d.clinicId}/${d.id}:${day}`)) return [];
       const wd = weekday(day);
       const today = (blocksOf.get(d.id) ?? []).filter((b) => b.weekday === wd);
       const slots = slotsIn(today, d.slotMinutes, day, takenAt.get(d.id) ?? new Set(), now).filter((s) => s.available);
