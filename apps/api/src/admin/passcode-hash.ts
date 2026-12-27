@@ -23,7 +23,7 @@ async function main() {
   if (a.length < 8) { console.error('Use at least 8 characters.'); process.exit(2); }
   const b = await ask('Type it again: ');
   if (a !== b) { console.error('The two entries differ.'); process.exit(2); }
-  console.log(`\nADMIN_PASSCODE_HASH=${hashPasscode(a)}`);
+  console.log(`\nADMIN_PASSCODE_HASH=${await hashPasscode(a)}`);
 }
 
 main();

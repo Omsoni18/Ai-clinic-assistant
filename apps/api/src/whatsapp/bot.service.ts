@@ -16,6 +16,7 @@ import { detectSafety, emergencyReply, handoffReply, selfHarmReply, voiceNoteRep
 import { AI_MEDICAL_POLICY, checkReply, classifyRequest, refusal, replyLang, type PolicyHit } from '../ai/medical-policy';
 import { PolicyLogService, REPEAT_LIMIT } from '../ai/policy-log.service';
 import { SttService } from '../ai/stt.service';
+import { RateLimitService } from '../security/rate-limit.service';
 import { StorageService } from '../storage/storage.service';
 import { env } from '../config/env';
 import { downloadWhatsAppMedia, heardReply, validateVoiceNote } from './voice-notes';
@@ -38,6 +39,7 @@ export interface Inbound {
 const MAX_FAILED = 2;
 const MAX_TOOL_ROUNDS = 8;
 const HISTORY = 20;
+const BOT_AI_PER_10_MIN = 40;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const RULES = `You are the WhatsApp receptionist for an Indian clinic. You talk to patients and their
@@ -171,6 +173,7 @@ export class BotService {
     private readonly policy: PolicyLogService,
     private readonly stt: SttService,
     private readonly storage: StorageService,
+    private readonly limits: RateLimitService,
   ) {}
 
   async handle(m: Inbound): Promise<void> {
@@ -250,6 +253,14 @@ export class BotService {
     const asked = classifyRequest(text);
     if (asked) {
       await this.refuseMedical(m, conv.id, text, asked, 'request', m.audio ? 'voice' : 'whatsapp');
+      return;
+    }
+
+    // One number cannot run up the AI bill: past this many answers it goes to staff instead.
+    // Emergencies, bookings from buttons and STOP were all handled above and are never limited.
+    if ((await this.limits.hit(`bot-ai:${conv.id}`, 10 * 60_000)) > BOT_AI_PER_10_MIN) {
+      await this.messaging.sendText(m.clinicId, m.waId, handoffReply(text), MessageAuthor.SYSTEM);
+      await this.handoff(m.clinicId, conv.id, 'Very many messages in a short time');
       return;
     }
 

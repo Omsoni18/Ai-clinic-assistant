@@ -17,6 +17,10 @@ export class RateLimitService {
         count = CASE WHEN rate_limits.window_start < now() - make_interval(secs => ${windowMs / 1000}) THEN 1 ELSE rate_limits.count + 1 END,
         window_start = CASE WHEN rate_limits.window_start < now() - make_interval(secs => ${windowMs / 1000}) THEN now() ELSE rate_limits.window_start END
       RETURNING count`);
+    // Now and then, drop counters nobody has touched for two days, so the table stays small.
+    if (Math.random() < 0.005) {
+      await this.db.system((tx) => tx.$executeRaw`DELETE FROM rate_limits WHERE window_start < now() - interval '2 days'`).catch(() => undefined);
+    }
     return Number(rows[0].count);
   }
 

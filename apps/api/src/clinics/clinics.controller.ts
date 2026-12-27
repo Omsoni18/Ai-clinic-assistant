@@ -1,7 +1,7 @@
 import { Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { httpUrl } from '../common/safe-url';
-import { Auth, type AuthContext, Roles } from '../common/auth';
+import { AnyStaff, Auth, type AuthContext, Roles } from '../common/auth';
 import { dateSchema, emailSchema, mobileSchema, parse, timeSchema } from '../common/validate';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -76,7 +76,7 @@ export class ClinicsController {
     return isClinic(c.specialty);
   }
 
-  @Get('clinic')
+  @AnyStaff() @Get('clinic')
   getClinic(@Auth() auth: AuthContext) {
     return this.db.tenant(auth.clinicId, (tx) =>
       tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, include: { branches: true } })
@@ -233,7 +233,7 @@ export class ClinicsController {
 
   // ----- Doctors -----
 
-  @Get('doctors')
+  @AnyStaff() @Get('doctors')
   listDoctors(@Auth() auth: AuthContext) {
     return this.db.tenant(auth.clinicId, (tx) =>
       tx.doctor.findMany({
@@ -282,7 +282,7 @@ export class ClinicsController {
 
   // ----- Holidays -----
 
-  @Get('holidays')
+  @AnyStaff() @Get('holidays')
   listHolidays(@Auth() auth: AuthContext) {
     return this.db.tenant(auth.clinicId, (tx) =>
       tx.holiday.findMany({ where: { clinicId: auth.clinicId, date: { gte: dbDate(new Date().toISOString().slice(0, 10)) } }, orderBy: { date: 'asc' } }),

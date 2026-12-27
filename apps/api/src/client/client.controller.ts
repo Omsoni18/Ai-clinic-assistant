@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { Auth, type AuthContext, Roles, StepUp } from '../common/auth';
+import { AnyStaff, Auth, type AuthContext, Roles, StepUp } from '../common/auth';
 import { addDays, dbDate, istDate } from '../common/time';
 import { dateSchema, parse } from '../common/validate';
 import { env } from '../config/env';
@@ -11,6 +11,7 @@ import { SubscriptionsService } from '../plans/subscriptions.service';
 import { PLAN_CODES } from '../plans/plans';
 import { SecurityEventsService } from '../security/security-events.service';
 import { AppointmentStatus, InvoiceStatus, PaymentStatus, RefundStatus, Role } from '../../generated/prisma/enums';
+import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
 /**
  * The client (clinic) workspace, in three independent areas, each with its own permission:
@@ -44,7 +45,7 @@ export class ClientController {
   ) {}
 
   /** Which of the three areas this person may open, from their role in this clinic. */
-  @Get()
+  @AnyStaff() @Get()
   async overview(@Auth() auth: AuthContext) {
     const clinic = await this.db.tenant(auth.clinicId, (tx) => tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, select: { name: true, city: true, specialty: true } }));
     const clinician = await this.db.tenant(auth.clinicId, (tx) => isClinician(tx, auth));
@@ -94,6 +95,7 @@ export class ClientController {
   }
 
   /** Help requests, and plan upgrade or downgrade requests that platform billing applies. */
+  @RateLimit('ticket', 20, 60 * MINUTE)
   @Roles() @Post('tickets')
   createTicket(@Auth() auth: AuthContext, @Body() body: unknown) {
     const input = parse(ticketInput, body);
