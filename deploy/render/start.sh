@@ -46,7 +46,7 @@ until curl -fs -m 5 -o /dev/null http://127.0.0.1:4000/health; do
   sleep 0.5
 done
 api=$!
-(cd /app/apps/web && PORT="$WEB_PORT" exec node_modules/.bin/next start -p "$WEB_PORT") &
+(cd /app/apps/web && PORT="$WEB_PORT" exec node server.mjs) &
 web=$!
 
 # Render stops a server with TERM (on every update, and when it scales down). Pass it on and wait,

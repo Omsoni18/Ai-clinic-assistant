@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
+import { z } from 'zod';
 import { Auth, type AuthContext, Roles } from '../common/auth';
 import { parse } from '../common/validate';
 import { Role } from '../../generated/prisma/enums';
+import { PREVIEW_SIZES } from './preview';
 import { FilesService, MAX_FILE_BYTES, uploadInput } from './files.service';
 import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
@@ -31,6 +33,19 @@ export class FilesController {
     res
       .type(f.mimeType)
       .setHeader('Content-Disposition', `inline; filename="${f.filename}"`)
+      .setHeader('Cache-Control', 'private, no-store')
+      .setHeader('X-Content-Type-Options', 'nosniff')
+      .send(f.data);
+  }
+
+  /** The same picture, smaller and in WebP. ?size=thumb for the list, view (default) for the screen. */
+  @Roles(Role.DOCTOR, Role.NURSE) @Get('files/:id/preview')
+  async preview(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Query() query: unknown, @Res() res: Response) {
+    const { size } = parse(z.object({ size: z.enum(PREVIEW_SIZES).default('view') }), query);
+    const f = await this.files.preview(auth, id, size);
+    res
+      .type(f.mimeType)
+      .setHeader('Content-Disposition', 'inline')
       .setHeader('Cache-Control', 'private, no-store')
       .setHeader('X-Content-Type-Options', 'nosniff')
       .send(f.data);

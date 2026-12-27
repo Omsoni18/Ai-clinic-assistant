@@ -1,4 +1,5 @@
 import { ConflictException, BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { pageArgs, type Page } from '../common/paging';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
 import { enrolMfa } from '../security/mfa';
@@ -20,12 +21,12 @@ export interface AdminActor { userId: string | null; ip?: string }
 export class AdminService {
   constructor(private readonly db: PrismaService, private readonly subs: SubscriptionsService = new SubscriptionsService(db)) {}
 
-  async clinics(q?: string) {
+  async clinics(q?: string, page: Page = { limit: 200 }) {
     return this.db.system(async (tx) => {
       const clinics = await tx.clinic.findMany({
         where: q ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { city: { contains: q, mode: 'insensitive' } }] } : {},
-        orderBy: { createdAt: 'desc' },
-        take: 200,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        ...pageArgs(page),
         select: {
           id: true, name: true, city: true, phone: true, plan: true, createdAt: true,
           suspendedAt: true, suspendedReason: true, whatsappPhoneNumberId: true,

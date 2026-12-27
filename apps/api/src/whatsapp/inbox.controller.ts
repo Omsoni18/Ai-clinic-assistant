@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { Auth, type AuthContext, Roles } from '../common/auth';
+import { pageArgs, pageQuery, sendPage } from '../common/paging';
 import { mobileSchema, parse } from '../common/validate';
 import { PrismaService } from '../db/prisma.service';
 import { ConversationMode, MessageAuthor, Role } from '../../generated/prisma/enums';
@@ -8,33 +10,39 @@ import { BotService } from './bot.service';
 import { MessagingService } from './messaging.service';
 import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
+/** An open chat shows its latest messages, oldest of them on top. */
+const LATEST = { orderBy: { createdAt: 'desc' }, take: 200 } as const;
+const oldestFirst = <T extends { messages: unknown[] }>(c: T): T => ({ ...c, messages: [...c.messages].reverse() });
+
 /** Front-desk WhatsApp inbox, plus the simulator used before the clinic's number is connected. */
 @Controller('whatsapp')
 export class InboxController {
   constructor(private readonly db: PrismaService, private readonly messaging: MessagingService, private readonly bot: BotService) {}
 
   @Roles(Role.RECEPTIONIST) @Get('conversations')
-  list(@Auth() auth: AuthContext, @Query('alerts') alerts?: string) {
-    return this.db.tenant(auth.clinicId, (tx) =>
+  async list(@Auth() auth: AuthContext, @Query() q: unknown, @Res({ passthrough: true }) res: Response) {
+    const { alerts, ...page } = parse(pageQuery(50).extend({ alerts: z.string().optional() }), q);
+    const rows = await this.db.tenant(auth.clinicId, (tx) =>
       tx.conversation.findMany({
         where: { clinicId: auth.clinicId, ...(alerts === 'true' ? { alert: { not: null } } : {}) },
-        orderBy: { lastMessageAt: 'desc' },
-        take: 100,
+        orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+        ...pageArgs(page),
         include: {
           patient: { select: { id: true, name: true } },
           messages: { orderBy: { createdAt: 'desc' }, take: 1 },
         },
       }),
     );
+    return sendPage(res, rows, page);
   }
 
   @Roles(Role.RECEPTIONIST) @Get('conversations/:id')
   get(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
-    return this.db.tenant(auth.clinicId, (tx) =>
-      tx.conversation.findFirstOrThrow({
+    return this.db.tenant(auth.clinicId, async (tx) =>
+      oldestFirst(await tx.conversation.findFirstOrThrow({
         where: { id, clinicId: auth.clinicId },
-        include: { patient: { select: { id: true, name: true } }, messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
-      }),
+        include: { patient: { select: { id: true, name: true } }, messages: LATEST },
+      })),
     );
   }
 
@@ -87,22 +95,23 @@ export class InboxController {
       clinicId: auth.clinicId, waId: input.from, profileName: input.name, text: input.text, choice: input.choice,
       audio: input.audio ? { mediaId: `sim-${Date.now()}`, mimeType: input.audio.mimeType, data: input.audio.data } : undefined,
     });
-    return this.db.tenant(auth.clinicId, (tx) =>
-      tx.conversation.findUniqueOrThrow({
+    return this.db.tenant(auth.clinicId, async (tx) =>
+      oldestFirst(await tx.conversation.findUniqueOrThrow({
         where: { clinicId_waId: { clinicId: auth.clinicId, waId: input.from } },
-        include: { messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
-      }),
+        include: { messages: LATEST },
+      })),
     );
   }
 
   @Roles(Role.RECEPTIONIST, Role.DOCTOR) @Get('simulator')
   simulatorThread(@Auth() auth: AuthContext, @Query('from') from: string) {
     const waId = parse(mobileSchema, from);
-    return this.db.tenant(auth.clinicId, async (tx) =>
-      (await tx.conversation.findUnique({
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      const conv = await tx.conversation.findUnique({
         where: { clinicId_waId: { clinicId: auth.clinicId, waId } },
-        include: { messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
-      })) ?? { waId, messages: [], mode: ConversationMode.BOT, alert: null },
-    );
+        include: { messages: LATEST },
+      });
+      return conv ? oldestFirst(conv) : { waId, messages: [], mode: ConversationMode.BOT, alert: null };
+    });
   }
 }

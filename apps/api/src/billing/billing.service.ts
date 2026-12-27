@@ -11,6 +11,7 @@ import { CircuitOpenError } from '../common/circuit-breaker';
 import { decrypt, encrypt } from '../common/crypto';
 import { parse } from '../common/validate';
 import { addDays, istDate, istDateTime } from '../common/time';
+import { pageArgs, type Page } from '../common/paging';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { type JobRun, JobsService, PermanentJobError } from '../jobs/jobs.service';
 import { MessagingService } from '../whatsapp/messaging.service';
@@ -169,17 +170,17 @@ export class BillingService implements OnModuleInit {
     return inv;
   }
 
-  list(clinicId: string, q: { status?: InvoiceStatus; patientId?: string; date?: string }) {
+  list(clinicId: string, q: { status?: InvoiceStatus; unpaid?: boolean; patientId?: string; date?: string }, page: Page) {
     return this.db.tenant(clinicId, (tx) =>
       tx.invoice.findMany({
         where: {
           clinicId,
-          ...(q.status ? { status: q.status } : {}),
+          ...(q.unpaid ? { status: { in: [InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID] } } : q.status ? { status: q.status } : {}),
           ...(q.patientId ? { patientId: q.patientId } : {}),
           ...(q.date ? { createdAt: { gte: istDateTime(q.date, '00:00'), lt: istDateTime(addDays(q.date, 1), '00:00') } } : {}),
         },
-        orderBy: { createdAt: 'desc' },
-        take: 200,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        ...pageArgs(page),
         select: {
           id: true, number: true, totalPaise: true, receivedPaise: true, paidPaise: true, status: true, createdAt: true,
           patient: { select: { id: true, name: true, mobile: true } },

@@ -292,9 +292,10 @@ export class ClinicsController {
   @Roles(Role.RECEPTIONIST) @Post('holidays')
   addHoliday(@Auth() auth: AuthContext, @Body() body: unknown) {
     const input = parse(z.object({ date: dateSchema, doctorId: z.uuid().optional(), reason: z.string().optional() }), body);
-    return this.db.tenant(auth.clinicId, (tx) =>
-      tx.holiday.create({ data: { clinicId: auth.clinicId, date: dbDate(input.date), doctorId: input.doctorId, reason: input.reason } }),
-    );
+    return this.db.tenant(auth.clinicId, async (tx) => {
+      if (input.doctorId && !(await tx.doctor.count({ where: { id: input.doctorId, clinicId: auth.clinicId } }))) throw new NotFoundException('Doctor not found');
+      return tx.holiday.create({ data: { clinicId: auth.clinicId, date: dbDate(input.date), doctorId: input.doctorId, reason: input.reason } });
+    });
   }
 
   @Roles(Role.RECEPTIONIST) @Delete('holidays/:id')

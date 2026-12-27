@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth';
 import { dateSchema, mobileSchema } from '../common/validate';
 import { dbDate } from '../common/time';
+import { pageArgs, type Page } from '../common/paging';
 import { PrismaService, type Tx } from '../db/prisma.service';
 
 export const patientInput = z.object({
@@ -74,7 +75,7 @@ export class PatientsService {
     });
   }
 
-  search(auth: AuthContext, q: string) {
+  search(auth: AuthContext, q: string, page: Page) {
     const digits = q.replace(/\D/g, '');
     return this.db.tenant(auth.clinicId, (tx) =>
       tx.patient.findMany({
@@ -87,8 +88,8 @@ export class PatientsService {
           ],
         },
         select: { id: true, name: true, mobile: true, ageYears: true, dob: true, gender: true, familyGroupId: true },
-        orderBy: { name: 'asc' },
-        take: 30,
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        ...pageArgs(page),
       }),
     );
   }

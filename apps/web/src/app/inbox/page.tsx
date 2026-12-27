@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
+import { usePaged } from '@/lib/paging';
+import { LoadMore } from '@/components/LoadMore';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { type Msg, Thread } from '@/components/Chat';
 import { useT } from '@/lib/i18n';
@@ -16,14 +18,12 @@ interface Conv {
 
 export default function InboxPage() {
   const t = useT();
-  const [saved, setSaved] = useState<Conv[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<Conv | null>(null);
   // Changes still on their way to the server. They are laid over what the server last said, so a
   // refused one is simply taken away and the chat is as it was, even without a connection.
   const [changes, setChanges] = useState<{ key: number; chat: string; now: Partial<Conv> }[]>([]);
   const withChanges = (c: Conv): Conv => changes.reduce((x, ch) => (ch.chat === c.id ? { ...x, ...ch.now } : x), c);
-  const list = saved && saved.map(withChanges);
   // Replies shown in the chat before the server has confirmed them.
   const [sending, setSending] = useState<(Msg & { chat: string })[]>([]);
   // One draft per chat, so words meant for one patient can never end up in another's box.
@@ -31,24 +31,22 @@ export default function InboxPage() {
   const text = (openId && drafts[openId]) || '';
   const [error, setError] = useState<string | null>(null);
 
+  const paged = usePaged<Conv>('/whatsapp/conversations', setError);
+  const { rows: saved, refresh: loadList, patch: patchList } = paged;
+  const list = saved && saved.map(withChanges);
+
   const onScreen = useRef(openId);
   onScreen.current = openId;
 
   // A late answer must not undo a newer one, or replace a chat opened since.
-  const lists = useFreshReads();
   const chats = useFreshReads();
-  const loadList = useCallback(() => {
-    const read = lists.ask();
-    return api('/whatsapp/conversations').then((l) => { if (lists.counts(read)) { lists.show(read); setSaved(l); } }).catch((e) => setError(e.message));
-  }, [lists]);
   const loadOpen = useCallback((id: string) => {
     const read = chats.ask();
     return api(`/whatsapp/conversations/${id}`).then((c) => { if (onScreen.current === id && chats.counts(read)) { chats.show(read); setLoaded(c); } }).catch((e) => setError(e.message));
   }, [chats]);
 
   useEffect(() => {
-    loadList();
-    if (openId) loadOpen(openId);
+    if (openId) { loadOpen(openId); loadList(); }
     const timer = setInterval(() => { loadList(); if (openId) loadOpen(openId); }, 8000);
     return () => clearInterval(timer);
   }, [loadList, loadOpen, openId]);
@@ -66,9 +64,9 @@ export default function InboxPage() {
     try {
       const sent = await send();
       // Accepted: keep it here too, so it stays on screen even if reading the chat again fails.
-      chats.drop(); lists.drop();
+      chats.drop();
       setLoaded((c) => (c?.id === chat ? { ...c, ...now, messages: sent && !c.messages.some((m) => m.id === sent.id) ? [...c.messages, sent] : c.messages } : c));
-      setSaved((l) => l && l.map((c) => (c.id === chat ? { ...c, ...now, messages: sent ? [sent] : c.messages } : c)));
+      patchList((c) => (c.id === chat ? { ...c, ...now, messages: sent ? [sent] : c.messages } : c));
     } catch (e) { setError((e as Error).message); }
     setChanges((c) => c.filter((x) => x.key !== key));
     if (onScreen.current) loadOpen(onScreen.current); // perhaps another chat by now
@@ -113,6 +111,7 @@ export default function InboxPage() {
               <div className="mt-0.5 truncate text-xs text-slate-500">{c.mode === 'HUMAN' ? `${t('Staff')} · ` : `${t('AI')} · `}{c.messages[0]?.content}</div>
             </button>
           ))}
+          <LoadMore list={paged} />
         </div>
         <div className={`card flex min-h-0 flex-col p-0 ${openId ? '' : 'max-lg:hidden'}`}>
           {!openId ? (

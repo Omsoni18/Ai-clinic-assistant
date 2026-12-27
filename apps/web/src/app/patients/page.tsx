@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { useState } from 'react';
+import { useDebounced, usePaged } from '@/lib/paging';
+import { LoadMore } from '@/components/LoadMore';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { PatientPicker, type PatientLite } from '@/components/PatientPicker';
 import { useRouter } from 'next/navigation';
@@ -13,14 +14,12 @@ export default function PatientsPage() {
   const router = useRouter();
   const t = useT();
   const [q, setQ] = useState('');
-  const [rows, setRows] = useState<PatientLite[] | null>(null);
+  const term = useDebounced(q.trim());
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
-  useEffect(() => {
-    const timer = setTimeout(() => api(`/patients?q=${encodeURIComponent(q)}`).then((r) => { setRows(r); setError(null); }).catch((e) => setError(e.message)), 250);
-    return () => clearTimeout(timer);
-  }, [q]);
+  const list = usePaged<PatientLite>(`/patients?q=${encodeURIComponent(term)}`, setError);
+  const { rows } = list;
 
   return (
     <Shell>
@@ -40,11 +39,12 @@ export default function PatientsPage() {
           </Link>
         ))}
         {rows?.length === 0 && (
-          <EmptyState icon="people" title={q ? t('No patients found.') : t('No patients yet')}
+          <EmptyState icon="people" title={term ? t('No patients found.') : t('No patients yet')}
             action={!adding && <button className="btn-primary" onClick={() => setAdding(true)}>{t('+ New patient')}</button>}>
-            {q ? t('Check the spelling or the mobile number, or add them as a new patient.') : t('Add your first patient to book visits and keep their records.')}
+            {term ? t('Check the spelling or the mobile number, or add them as a new patient.') : t('Add your first patient to book visits and keep their records.')}
           </EmptyState>
         )}
+        <LoadMore list={list} />
       </div>
     </Shell>
   );

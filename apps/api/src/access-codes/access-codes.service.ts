@@ -297,13 +297,25 @@ export class AccessCodesService {
     return tx ? run(tx) : this.db.system(run);
   }
 
+  /** Which of these organisations have a sign-in code that works, by the same rule, in one query. */
+  async withActiveLoginCode(tx: Tx, orgs: { id: string; specialty: string; facilityType: string }[]): Promise<Set<string>> {
+    const codes = await tx.accessCode.findMany({
+      where: {
+        clinicId: { in: orgs.map((o) => o.id) }, kind: AccessCodeKind.LOGIN, revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      select: { clinicId: true, type: true },
+    });
+    const have = new Set(codes.map((c) => `${c.clinicId}:${c.type}`));
+    return new Set(orgs.filter((o) => have.has(`${o.id}:${codeTypeFor(orgPortal(o))}`)).map((o) => o.id));
+  }
+
   /** Organisations with no working sign-in code of their type. */
   async orgsMissingCode() {
     return this.db.system(async (tx) => {
       const orgs = await tx.clinic.findMany({ select: { id: true, name: true, city: true, specialty: true, facilityType: true }, orderBy: { createdAt: 'asc' } });
-      const out: { id: string; name: string; city: string | null; portal: ReturnType<typeof orgPortal> }[] = [];
-      for (const o of orgs) if (!(await this.hasActiveLoginCode(o.id, tx))) out.push({ id: o.id, name: o.name, city: o.city, portal: orgPortal(o) });
-      return out;
+      const have = await this.withActiveLoginCode(tx, orgs);
+      return orgs.filter((o) => !have.has(o.id)).map((o) => ({ id: o.id, name: o.name, city: o.city, portal: orgPortal(o) }));
     });
   }
 

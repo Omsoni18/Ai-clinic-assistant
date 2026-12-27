@@ -3,7 +3,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { configureApp } from '../src/main';
 import { checkProductionSettings } from '../src/config/production-check';
 import { isHttpUrl, safeHttpUrl } from '../src/common/safe-url';
-import { resetRateLimits } from '../src/common/rate-limit';
+import { resetRateLimits, setCounterStore } from '../src/common/rate-limit';
 import { Test } from '@nestjs/testing';
 import { AppModule } from '../src/app.module';
 import { GeminiService } from '../src/ai/gemini.service';
@@ -14,6 +14,7 @@ async function bootConfigured() {
   const mod = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(GeminiService).useValue(new FakeGemini()).compile();
   const app = mod.createNestApplication<NestExpressApplication>({ rawBody: true });
   configureApp(app);
+  setCounterStore(null); // counts these tests can reset, even when REDIS_URL is set
   await app.init();
   return app;
 }

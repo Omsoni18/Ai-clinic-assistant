@@ -53,6 +53,8 @@ const config: NextConfig = {
   reactStrictMode: true,
   // Do not advertise the framework, and never ship source maps to browsers.
   poweredByHeader: false,
+  // server.mjs compresses every answer (Brotli, or gzip for old browsers); Next.js itself only does gzip.
+  compress: false,
   productionBrowserSourceMaps: false,
   async headers() {
     return [

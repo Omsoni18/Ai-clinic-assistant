@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { pub, dateNice, enquiryFor, hoursSummary, phoneNice, time12, addressLine, type ProviderPage, type PublicContact } from '@/lib/directory';
 import { Actions, ContactList, Empty, NumberVerified, Skeleton, VerifiedBadge } from '@/components/public/Cards';
 import { Icon } from '@/components/public/Icons';
-import { MapView } from '@/components/public/MapView';
+import { LazyMap } from '@/components/public/LazyMap';
 import { PublicShell } from '@/components/public/PublicShell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
 import { safeHref } from '@/lib/safe-url';
@@ -119,7 +119,7 @@ function Profile({ p }: { p: ProviderPage }) {
       {p.location && (
         <section className="mt-10">
           <h2 className="text-xl font-extrabold">Location</h2>
-          <div className="mt-4"><MapView providers={[p]} className="h-[320px]" /></div>
+          <div className="mt-4"><LazyMap providers={[p]} className="h-[320px]" /></div>
         </section>
       )}
     </>

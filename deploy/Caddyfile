@@ -2,7 +2,8 @@
 # SITE_ADDRESS is the clinic app's domain, e.g. app.example.in (":80" for a local test).
 {$SITE_ADDRESS}
 
-encode gzip
+# The web app sends its pages already compressed with Brotli; this covers the API.
+encode zstd gzip
 
 # Caddy is also the load balancer. It looks up every running copy of a service (API_REPLICAS and
 # WEB_REPLICAS in .env.prod), sends each request to the least busy one, and skips a copy it cannot

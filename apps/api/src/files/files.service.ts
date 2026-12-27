@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from 'crypto';
-import { BadRequestException, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { clinicalAccess, requireFullClinical } from '../access/clinical-access';
+import { previewKey, toWebp, type PreviewSize } from './preview';
 import { StorageService } from '../storage/storage.service';
 import { FileKind } from '../../generated/prisma/enums';
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** Longest a file's row stays locked while its preview is saved. Transactions end after five seconds. */
+const LOCK_MS = 3000;
 
 export const uploadInput = z.object({
   kind: z.enum(FileKind),
@@ -30,6 +33,8 @@ const EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'j
 /** X-rays, reports, photos and signed forms on a patient's record. Every read and change is audited. */
 @Injectable()
 export class FilesService {
+  private readonly log = new Logger(FilesService.name);
+
   constructor(private readonly db: PrismaService, private readonly storage: StorageService, private readonly audit: AuditService) {}
 
   async upload(auth: AuthContext, patientId: string, input: z.infer<typeof uploadInput>, data: Buffer | undefined) {
@@ -97,6 +102,60 @@ export class FilesService {
     });
     const data = await this.storage.get(f.storageKey);
     return { data, mimeType: f.mimeType, filename: `${f.title.replace(/[^\w\- ]+/g, '').trim() || 'file'}.${EXT[f.mimeType] ?? 'bin'}` };
+  }
+
+  /**
+   * A small WebP copy of an image, for the list and the on-screen preview. The uploaded file is
+   * never changed: the copy is made the first time it is needed and stored encrypted beside it.
+   * Falls back to the original when the image cannot be read. Checked and audited like any other view.
+   */
+  async preview(auth: AuthContext, id: string, size: PreviewSize) {
+    const f = await this.db.tenant(auth.clinicId, async (tx) => {
+      const f = await tx.patientFile.findFirst({ where: { id, clinicId: auth.clinicId, deletedAt: null } });
+      if (!f) throw new NotFoundException('File not found');
+      await this.mustAccess(tx, auth, f.patientId);
+      if (!f.mimeType.startsWith('image/')) throw new BadRequestException('Only images have a preview');
+      await this.audit.log(tx, auth, 'read', 'patient_file', f.id, { patientId: f.patientId, view: size });
+      return f;
+    });
+    const key = previewKey(f.storageKey, size);
+    const kept = await this.storage.get(key).catch(() => null);
+    if (kept) return { data: kept, mimeType: 'image/webp' };
+
+    const original = await this.storage.get(f.storageKey);
+    const data = await toWebp(original, size).catch(() => null);
+    if (!data) return { data: original, mimeType: f.mimeType };
+    await this.keepPreview(auth.clinicId, id, key, data);
+    return { data, mimeType: 'image/webp' };
+  }
+
+  /**
+   * Saves a preview for next time. The picture is already made, so a full disk or a bucket that
+   * is down never stops anyone seeing it. The row stays locked while saving: erasing the patient
+   * waits for that, then deletes the copy too, so none can appear after its original is gone.
+   */
+  private async keepPreview(clinicId: string, id: string, key: string, data: Buffer) {
+    let saving: Promise<unknown> | undefined;
+    let saved = false;
+    try {
+      await this.db.tenant(clinicId, async (tx) => {
+        const live = await tx.$queryRaw<unknown[]>`SELECT 1 FROM patient_files WHERE id = ${id}::uuid AND deleted_at IS NULL FOR SHARE`;
+        if (!live.length) return;
+        saving = this.storage.put(key, data);
+        saving.catch(() => undefined); // reported below
+        let timer: NodeJS.Timeout | undefined;
+        saved = await Promise.race([saving.then(() => true), new Promise<boolean>((done) => { timer = setTimeout(() => done(false), LOCK_MS); })])
+          .finally(() => clearTimeout(timer));
+      });
+    } catch (e) {
+      this.log.warn(`Preview not kept, it will be made again: ${(e as Error).message}`);
+    }
+    if (!saving || saved) return;
+    // Slow storage: the lock is gone, so look again once the write ends, without making anyone wait.
+    void saving.then(async () => {
+      const live = await this.db.tenant(clinicId, (tx) => tx.patientFile.count({ where: { id, deletedAt: null } }));
+      if (!live) await this.storage.delete(key);
+    }).catch((e) => this.log.warn(`Preview ${key} not kept: ${(e as Error).message}`));
   }
 
   remove(auth: AuthContext, id: string) {

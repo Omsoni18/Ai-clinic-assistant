@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { Auth, type AuthContext, Roles } from '../common/auth';
+import { pageQuery, sendPage } from '../common/paging';
 import { parse } from '../common/validate';
 import { Role } from '../../generated/prisma/enums';
 import { Idempotent } from '../idempotency/idempotency.interceptor';
@@ -13,8 +15,9 @@ export class PatientsController {
 
   @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE)
   @Get()
-  search(@Auth() auth: AuthContext, @Query('q') q = '') {
-    return this.patients.search(auth, q.trim());
+  async search(@Auth() auth: AuthContext, @Query() query: unknown, @Res({ passthrough: true }) res: Response) {
+    const { q, ...page } = parse(pageQuery(30).extend({ q: z.string().trim().max(120).default('') }), query);
+    return sendPage(res, await this.patients.search(auth, q, page), page);
   }
 
   @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE)

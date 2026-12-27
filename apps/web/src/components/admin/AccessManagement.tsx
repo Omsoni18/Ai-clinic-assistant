@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
 import { ErrorNote } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
+import { useDebounced } from '@/lib/paging';
 
 export interface CodeRow {
   id: string; type: 'HOSPITAL' | 'CLINIC' | 'CLIENT' | 'ADMIN'; kind: 'LOGIN' | 'INVITE'; hint: string; clinicId: string | null;
@@ -122,16 +123,25 @@ export function AccessManagement({ isSuper }: { isSuper: boolean }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  // Typing in the search box reads only the organisations, and only once the typing pauses.
+  const term = useDebounced(q.trim());
+  const newest = useRef(0);
+  const loadOrgs = useCallback(async () => {
+    const mine = ++newest.current;
+    const o = await api<Org[]>(`/admin/access/organisations${term ? `?q=${encodeURIComponent(term)}` : ''}`);
+    if (mine === newest.current) setOrgs(o); // a slow answer to an earlier search is dropped
+  }, [term]);
+  const loadCodes = useCallback(async () => {
     const qs = new URLSearchParams(Object.entries(filter).filter(([, v]) => v)).toString();
-    const [c, h, o] = await Promise.all([
+    const [c, h] = await Promise.all([
       api<CodeRow[]>(`/admin/access/codes${qs ? `?${qs}` : ''}`),
       api<HistoryRow[]>('/admin/access/history'),
-      api<Org[]>(`/admin/access/organisations${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
     ]);
-    setCodes(c); setHistory(h); setOrgs(o);
-  }, [filter, q]);
-  useEffect(() => { load().catch((e) => setError(e.message)); }, [load]);
+    setCodes(c); setHistory(h);
+  }, [filter]);
+  useEffect(() => { loadOrgs().catch((e) => setError(e.message)); }, [loadOrgs]);
+  useEffect(() => { loadCodes().catch((e) => setError(e.message)); }, [loadCodes]);
+  const load = () => Promise.all([loadOrgs(), loadCodes()]);
 
   const act = (fn: () => Promise<unknown>) => {
     setError(null); setMsg(null);

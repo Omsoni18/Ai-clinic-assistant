@@ -41,7 +41,7 @@ export function Shell({ children, hero }: { children: React.ReactNode; hero?: Re
   // Poll the inbox for chats that need staff (emergencies, handoffs).
   useEffect(() => {
     if (role !== 'OWNER' && role !== 'RECEPTIONIST') return;
-    const load = () => api('/whatsapp/conversations?alerts=true').then((c: unknown[]) => setAlerts(c.length)).catch(() => undefined);
+    const load = () => api('/whatsapp/conversations?alerts=true&limit=100').then((c: unknown[]) => setAlerts(c.length)).catch(() => undefined);
     load();
     const t = setInterval(load, 15000);
     return () => clearInterval(t);

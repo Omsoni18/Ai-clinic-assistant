@@ -6,6 +6,8 @@ export const gu: Record<string, string> = {
   'Your devices': 'તમારાં ડિવાઇસ',
   'Places where you are signed in. Sessions end after a few hours without use. Lost a phone? Sign it out here.': 'જ્યાં જ્યાં તમે સાઇન ઇન છો. થોડા કલાક વપરાશ ન થાય તો સેશન આપમેળે બંધ થાય છે. ફોન ખોવાયો? અહીંથી તેને સાઇન આઉટ કરો.',
   'Loading…': 'લોડ થઈ રહ્યું છે…',
+  'Load more': 'વધુ બતાવો',
+  'Open original': 'મૂળ ફાઇલ ખોલો',
   'this device': 'આ ડિવાઇસ',
   'Last active {when}': 'છેલ્લે સક્રિય {when}',
   'Sign out': 'સાઇન આઉટ',
