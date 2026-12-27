@@ -135,6 +135,10 @@ describe('register and log in with only an email', () => {
     const { token } = await signIn('two.numbers@example.com');
     const first = await book(token, { startsAt: at('14:00'), name: 'Mira Shah', mobile: '9340033331' }).expect(201);
     expect((await book(token, { startsAt: at('14:00'), name: 'mira shah', mobile: '9340033332' }).expect(409)).body.code).toBe('PATIENT_CLASH');
+    // Nor by picking the saved record on the other number, by its id or as the only one there.
+    const other = await book(token, { startsAt: at('17:00'), name: 'Mira Shah', mobile: '9340033332' }).expect(201);
+    expect((await book(token, { startsAt: at('14:00'), patientId: other.body.patientId, mobile: '9340033332' }).expect(409)).body.code).toBe('PATIENT_CLASH');
+    expect((await book(token, { startsAt: at('14:00'), mobile: '9340033332' }).expect(409)).body.code).toBe('PATIENT_CLASH');
     // The number offered next time is the one of the last booking, not of the newest record.
     await book(token, { startsAt: at('14:30'), name: 'Mira Shah', mobile: '9340033332' }).expect(201);
     const again = await book(token, { startsAt: at('15:00'), name: 'Mira Shah', mobile: '9340033331' }).expect(201);

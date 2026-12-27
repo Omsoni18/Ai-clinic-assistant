@@ -482,14 +482,19 @@ export class DiscoveryService {
     if (Number.isNaN(startsAt.getTime())) throw new BadRequestException('Bad time');
 
     // The same person cannot hold two appointments at the same time, at any provider, nor by giving another contact number.
-    const samePerson = own && input.name ? { id: { in: own.map((l) => l.patientId) }, erasedAt: null } : reachable;
+    // Chosen from the list, or the only one here: their saved name says who it is.
+    const chosen = input.patientId || !input.name
+      ? await this.db.system((tx) => tx.patient.findMany({ where: { AND: [{ clinicId: c.id, ...reachable }, ...(input.patientId ? [{ id: input.patientId }] : [])] }, select: { name: true }, take: 2 }))
+      : [];
+    const who = chosen.length === 1 ? chosen[0].name : input.patientId ? undefined : input.name;
+    const samePerson = own && who ? { id: { in: own.map((l) => l.patientId) }, erasedAt: null } : reachable;
     const clash = await this.db.system((tx) => tx.appointment.count({
       where: {
-        patient: { ...samePerson, ...(input.name ? { name: { equals: input.name.trim(), mode: 'insensitive' as const } } : {}) },
+        patient: { ...samePerson, ...(who ? { name: { equals: who.trim(), mode: 'insensitive' as const } } : {}) },
         status: { in: [AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_CONSULTATION] },
         startsAt: { lt: new Date(startsAt.getTime() + 60_000 * 15) },
         endsAt: { gt: startsAt },
-        ...(input.patientId ? { patientId: input.patientId } : {}),
+        ...(input.patientId && !who ? { patientId: input.patientId } : {}),
       },
     }));
     if (clash) throw new ConflictException({ message: 'You already have an appointment at this time. Pick another time.', code: 'PATIENT_CLASH' });
