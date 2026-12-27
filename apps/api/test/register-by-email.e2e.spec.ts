@@ -279,6 +279,21 @@ describe('register and log in with only an email', () => {
     const guess = await book(holder, { startsAt: days.d });
     expect([one.status, guess.status]).toEqual([201, 400]);
     expect(JSON.stringify(guess.body)).not.toContain('Private');
+    // Nor their appointment time, when that booking lands just before the check for a clash.
+    const other = (await login(app, '9340022244', 'patient')).token;
+    const real = svc.db.system.bind(svc.db);
+    let calls = 0;
+    const spy = vi.spyOn(svc.db, 'system').mockImplementation((async (fn: any) => {
+      const out = await real(fn);
+      if (out?.reachable && !calls++) {
+        spy.mockRestore();
+        one = await book(token, { startsAt: at('21:30'), name: 'Private Name', mobile: '9340022244' });
+      }
+      return out;
+    }) as any);
+    const probe = await book(other, { startsAt: at('21:30') });
+    expect([one.status, probe.status]).toEqual([201, 400]);
+    expect(probe.body.code).not.toBe('PATIENT_CLASH');
   });
 
   it('a code to confirm it is you, or to change your email, works only for the account that asked', async () => {

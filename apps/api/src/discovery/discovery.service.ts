@@ -483,17 +483,15 @@ export class DiscoveryService {
       });
       // With a proven number: everyone on it, except people whose booking only gave it as a contact.
       // Those they linked themselves, with the date of birth, stay bookable.
-      let typed: string[] = [];
+      // The exact records, not "all but these": one added later must not slip into the lookups below.
+      let ids = (own ?? []).filter((l) => !user.mobile || l.mobile === mobile).map((l) => l.patientId);
       if (proven) {
-        const others = await contactOnly(tx, await tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, mobile: true } }));
+        const all = await tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, mobile: true } });
+        const others = await contactOnly(tx, all);
         const linked = await tx.patientLink.findMany({ where: { userId, mobile, revokedAt: null, patientId: { in: [...others] } }, select: { patientId: true } });
-        typed = [...others].filter((id) => !linked.some((l) => l.patientId === id));
+        ids = all.map((p) => p.id).filter((id) => !others.has(id) || linked.some((l) => l.patientId === id));
       }
-      const reachable = {
-        mobile, erasedAt: null,
-        ...(own ? { id: { in: own.filter((l) => !user.mobile || l.mobile === mobile).map((l) => l.patientId) } } : typed.length ? { id: { notIn: typed } } : {}),
-      };
-      return { own, reachable };
+      return { own, reachable: { mobile, erasedAt: null, id: { in: ids } } };
     };
     const { own: ownAnywhere, reachable: reachableAnywhere } = await this.db.system(reach);
     const startsAt = new Date(input.startsAt);
