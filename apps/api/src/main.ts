@@ -6,17 +6,23 @@ import { AppModule } from './app.module';
 import { env } from './config/env';
 import { assertProductionSettings } from './config/production-check';
 import { requestLimit } from './common/request-limit';
+import { appLogger } from './observability/json-logger';
+import { observeRequests } from './observability/request-observer';
+import { startTracing, stopTracing } from './observability/tracing';
 
 export async function createApp() {
   // A production server with example or missing secrets refuses to start (see production-check.ts).
   assertProductionSettings();
+  startTracing();
   // rawBody is needed to check WhatsApp webhook signatures.
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true, logger: appLogger() });
   configureApp(app);
   return app;
 }
 
 export function configureApp(app: NestExpressApplication) {
+  // First, so it also times and logs requests that a later step refuses.
+  app.use(observeRequests);
   // Standard security headers (CSP, HSTS, no sniffing, no framing, strict referrer).
   app.use(helmet());
   // Only the web app's own address may call the API from a browser, and never with cookies from
@@ -32,5 +38,17 @@ export function configureApp(app: NestExpressApplication) {
 }
 
 if (require.main === module) {
-  createApp().then((app) => app.listen(env.port)).then(() => console.log(`API on :${env.port}`));
+  createApp().then(async (app) => {
+    const server = await app.listen(env.port);
+    // Longer than the web server and proxies in front keep a connection, so the API never closes
+    // one just as they reuse it (seen by users as a random failed request).
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 70_000;
+    server.on('close', () => void stopTracing());
+    appLogger().log(`API on :${env.port}`, 'Start');
+  }).catch((e: Error) => {
+    // The host sees the exit and keeps the previous release running.
+    appLogger().error(e, 'Start');
+    process.exit(1);
+  });
 }

@@ -34,6 +34,7 @@ The root address `/` is a public homepage; no sign-in is needed to browse. Sign-
 | Next steps | [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md) |
 | Security | [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md), [docs/SECURITY-GAP-REPORT.md](docs/SECURITY-GAP-REPORT.md) |
 | Deploying | [docs/PRODUCTION_DEPLOYMENT.md](docs/PRODUCTION_DEPLOYMENT.md), [docs/DEPLOY.md](docs/DEPLOY.md), [docs/RENDER.md](docs/RENDER.md) |
+| Logs, speed, tracing, time limits, tests | [docs/RELIABILITY.md](docs/RELIABILITY.md) |
 | Backups | [docs/BACKUP_RECOVERY.md](docs/BACKUP_RECOVERY.md), [docs/BACKUP.md](docs/BACKUP.md) |
 | Settings | [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) |
 | Tests | [docs/TEST_REPORT.md](docs/TEST_REPORT.md) |
@@ -199,7 +200,7 @@ The owner sees the plan, usage, next amount and invoices under Settings → Plan
 
 ## Backups
 
-`pnpm --filter @clinic/api backup` saves the database and all stored files into one encrypted file; `backup:verify` restores it into a temporary database to prove it works; `restore` brings it back on a new server. Schedule, keys and the restore steps are in [docs/BACKUP.md](docs/BACKUP.md).
+`pnpm --filter @clinic/api backup` saves the database and all stored files into one encrypted file; `backup:verify` restores it into a temporary database to prove it works; `restore` brings it back on a new server. With a storage bucket set, the API does this every day by itself. Schedule, keys and the restore steps are in [docs/BACKUP.md](docs/BACKUP.md).
 
 ## Patient data requests (DPDP)
 

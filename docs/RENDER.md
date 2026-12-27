@@ -67,7 +67,35 @@ is loaded again in the new database.
 
 Each check answers `{"ok":true}` when the app and the database are working.
 
-Each time a change is merged into `main`, Render rebuilds and updates the app by itself.
+Each time a change is merged into `main` and its tests pass, Render rebuilds and updates the app by itself.
+
+### 4. Daily backups
+
+Supabase's free plan makes no backups. Turn on the app's own: `docs/BACKUP.md`, "Turn on daily backups".
+
+## Bad releases
+
+Three things stand between a mistake and your users:
+
+1. **Tests.** GitHub runs the API tests, the web build and a trial start of the server on every change.
+   Render deploys `main` only when they pass (`autoDeployTrigger: checksPass`).
+2. **Health check.** Render sends visitors to a new release only after `/api/health` answers, which needs
+   the web app, the API and the database. Until then the old release keeps serving.
+3. **Release watch.** Every 10 minutes GitHub checks the live site. If a release less than six hours old
+   has left it down, it puts the release before it back and emails you. GitHub can run this late when
+   it is busy.
+
+To turn on the third, in GitHub open **Settings → Secrets and variables → Actions**:
+
+- **Variables**: `APP_URL` = your app link, `RENDER_SERVICE_ID` = the `srv-…` part of the address of
+  your service's page in Render.
+- **Secrets**: `RENDER_API_KEY` = a key from Render, **Account Settings → Create API key**, with only the
+  **Deploys** permissions (view and run).
+
+Without the key it only emails you that the site is down.
+
+Going back changes the code, not the database. Migrations must therefore keep the previous release
+working: add columns and tables first, and remove old ones in a later release.
 
 ## Sign-in codes
 

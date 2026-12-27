@@ -33,6 +33,7 @@ export class WhatsAppSender {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.whatsappAccessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, ...toCloudPayload(msg) }),
+      signal: AbortSignal.timeout(15_000),
     }));
     const body = (await res.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message: string } };
     if (!res.ok) {
