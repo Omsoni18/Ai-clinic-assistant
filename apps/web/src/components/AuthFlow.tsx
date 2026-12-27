@@ -227,6 +227,8 @@ function Flow({ page }: { page: 'login' | 'register' }) {
   });
 
   const sendCode = () => run(async () => {
+    // Fixed from here on: options that load late must not change which contact the code is checked against.
+    if (portal === 'patient') setMethod(byEmail ? 'email' : 'phone');
     try {
       const r = await api('/auth/otp/request', { method: 'POST', json: { register, portal: portal ?? undefined, ...(needEmail && email.trim() ? { email: email.trim() } : {}), ...contact() } });
       setDevCode(r.devCode ?? null);

@@ -1,11 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
 import { AuthService } from '../src/auth/auth.service';
 import { resetRateLimits } from '../src/common/rate-limit';
-import { accessCodeFor, adminLogin, bootApp, http, login, nextMonday, owner, resetDb, seedClinic, verifiedContact } from './helpers';
+import { accessCodeFor, adminLogin, bootApp, type FakeGemini, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse, verifiedContact } from './helpers';
 
 /** Anyone can register with only an email, with no approval, and book; the email opens nobody else's records. */
 describe('register and log in with only an email', () => {
   let app: INestApplication;
+  let gemini: FakeGemini;
   let c: Awaited<ReturnType<typeof seedClinic>>;
   let adminTok: string;
   const monday = nextMonday();
@@ -18,7 +19,7 @@ describe('register and log in with only an email', () => {
     c = await seedClinic('Open Clinic', '93400');
     await verifiedContact(c.clinic.id, { phone: '+912651111111' });
     await owner.doctorSchedule.create({ data: { clinicId: c.clinic.id, doctorId: c.doctor.id, weekday: 1, startTime: '14:00', endTime: '18:00' } });
-    ({ app } = await bootApp());
+    ({ app, gemini } = await bootApp());
     adminTok = (await adminLogin(app, '9555500021')).token;
     const tok = (await login(app, c.users.owner.mobile)).token;
     await http(app, tok).put('/directory/listing').send({ listed: true }).expect(200);
@@ -162,11 +163,44 @@ describe('register and log in with only an email', () => {
     const next = await book(token, { startsAt: at('16:00'), name: 'Nita Rao', mobile: AMIT }).expect(201);
     expect(next.body.patientId).toBe(r.body.patientId);
     expect(await mine()).toHaveLength(2);
-    // Once the clinic moves the record to another number, it does not come back.
-    await unlink();
+    // The number is only a contact: when the clinic corrects it, their bookings stay with them.
     await owner.patient.update({ where: { id: r.body.patientId }, data: { mobile: '919340044444' } });
-    expect((await http(app, token).get('/portal/links').expect(200)).body.available).toEqual([]);
-    await http(app, token).post(`/portal/links/${c.clinic.id}`).send({ consent: true }).expect(403);
+    expect(await mine()).toHaveLength(2);
+    const later = await book(token, { startsAt: at('17:30'), name: 'Nita Rao', mobile: '9340044444' }).expect(201);
+    expect(later.body.patientId).toBe(r.body.patientId);
+    await unlink();
+    await http(app, token).post(`/portal/links/${c.clinic.id}`).send({ consent: true }).expect(200);
+    expect(await mine()).toHaveLength(3);
+  });
+
+  it('whoever holds a number that was only typed as a contact gets no prescriptions, bills or portal access from it', async () => {
+    const TYPED = '9340066666';
+    const { token } = await signIn('typed.contact@example.com');
+    const r = await book(token, { startsAt: at('10:00'), name: 'Leela Iyer', mobile: TYPED }).expect(201);
+    expect(r.body.mobile).toBe(`91${TYPED}`);
+    // WhatsApp, from the phone with that number.
+    const desk = (await login(app, c.users.receptionist.mobile)).token;
+    gemini.queue.push(toolUse('send_latest_prescription', { patient_id: r.body.patientId }), say('Please log in to see it.'));
+    gemini.calls = [];
+    await http(app, desk).post('/whatsapp/simulator').send({ from: TYPED, text: 'Send me my prescription' }).expect(201);
+    expect(JSON.stringify(gemini.calls)).toContain('prescriptions are not sent here');
+    // The portal, with the number proved by SMS.
+    const holder = (await login(app, TYPED, 'patient')).token;
+    expect((await owner.user.findUniqueOrThrow({ where: { mobile: `91${TYPED}` } })).mobileVerifiedAt).not.toBeNull();
+    expect((await http(app, holder).get('/portal/links').expect(200)).body.available).toEqual([]);
+    await http(app, holder).post(`/portal/links/${c.clinic.id}`).send({ consent: true }).expect(404);
+    expect(JSON.stringify((await book(holder, { startsAt: at('17:30') })).body)).not.toContain('Leela');
+    await book(holder, { startsAt: at('17:30'), patientId: r.body.patientId }).expect(403);
+    // A date of birth the clinic wrote down opens it, only when it matches.
+    await owner.patient.update({ where: { id: r.body.patientId }, data: { dob: new Date('1990-05-04') } });
+    await http(app, holder).post(`/portal/links/${c.clinic.id}`).send({ consent: true, dob: '1991-01-01' }).expect(400);
+    expect((await http(app, holder).post(`/portal/links/${c.clinic.id}`).send({ consent: true, dob: '1990-05-04' }).expect(200)).body.linked).toBe(1);
+  });
+
+  it('a code asked for before an email moves to another account cannot open that account', async () => {
+    const code = (await ask('moving@example.com', true)).devCode;
+    await http(app, adminTok).post('/admin/users/email').send({ mobile: '9340077777', email: 'moving@example.com', reason: 'Asked by phone' }).expect(200);
+    expect((await verify('moving@example.com', code, { register: true }).expect(400)).body.code).toBe('INVALID_OTP');
   });
 
   it('a number that replied STOP gets no reminders from a new booking on it', async () => {
@@ -184,16 +218,22 @@ describe('register and log in with only an email', () => {
     const saved = auth.sender;
     const { token } = await signIn('owner@example.com', false);
     const open = () => http(app, token).post('/auth/portal').send({ portal: 'clinic', accessCode: accessCodeFor(c.clinic.id) });
+    // Opened while there was no SMS: once there is, this session cannot renew itself.
+    const early = (await signIn('owner@example.com', false)).token;
+    const inside = (await http(app, early).post('/auth/portal').send({ portal: 'clinic', accessCode: accessCodeFor(c.clinic.id) }).expect(200)).body.token;
+    const reopen = (t: string) => http(app, t).post('/auth/switch').send({ clinicId: c.clinic.id });
     const pick = () => http(app, token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: c.clinic.id, accessCode: accessCodeFor(c.clinic.id) });
     try {
       auth.sender = { configured: true, send: async () => {} } as unknown as typeof auth.sender;
       expect((await open().expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
       expect((await pick().expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
       expect((await http(app, token).post('/auth/clinics').send({ clinicName: 'By Email', ownerName: 'Asha', portal: 'clinic' }).expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
+      expect((await reopen(inside).expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
       // The number itself still opens it.
       const byPhone = (await http(app).post('/auth/otp/request').send({ mobile: staff.mobile }).expect(200)).body.devCode;
       const s = (await http(app).post('/auth/otp/verify').send({ mobile: staff.mobile, code: byPhone, tokenMode: 'bearer', portal: 'clinic' }).expect(200)).body;
-      await http(app, s.token).post('/auth/portal').send({ portal: 'clinic', accessCode: accessCodeFor(c.clinic.id) }).expect(200);
+      const opened = (await http(app, s.token).post('/auth/portal').send({ portal: 'clinic', accessCode: accessCodeFor(c.clinic.id) }).expect(200)).body.token;
+      await reopen(opened).expect(200);
     } finally { auth.sender = saved; }
   });
 

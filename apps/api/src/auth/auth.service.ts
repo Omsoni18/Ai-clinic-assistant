@@ -16,6 +16,7 @@ import { createOtpSender, type OtpSender } from '../sms/otp-sender';
 import { createEmailSender, type EmailCodeSender, maskEmail } from '../email/email-sender';
 import { verifyPasscode } from './admin-passcode';
 import { AccessCodesService } from '../access-codes/access-codes.service';
+import { dropEmailCodes } from './email-codes';
 import { codeTypeFor, type OrgPortal, orgPortal, PORTAL_DENIED } from '../access-codes/codes';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
@@ -273,6 +274,7 @@ export class AuthService {
       const other = await tx.user.findUnique({ where: { email }, select: { id: true } });
       if (other && other.id !== userId) throw new BadRequestException({ message: 'That email is used by another account.', code: 'EMAIL_IN_USE' });
       await tx.user.update({ where: { id: userId }, data: { email, emailVerifiedAt: new Date() } });
+      await dropEmailCodes(tx, user.email, email);
     });
     await this.events.record({ type: 'email_changed', severity: user.email ? 'warn' : 'info', userId, ip: meta.ip, userAgent: meta.userAgent, meta: { had: !!user.email } });
     return { email };
@@ -620,6 +622,7 @@ export class AuthService {
       const old0 = await tx.session.findUniqueOrThrow({ where: { id: sessionId } });
       let accessCodeId: string | null = null;
       if (opt.kind === 'CLINIC' && opt.needsCode) {
+        await this.organisationMobile(tx, userId, sessionId);
         if (verified && verified.clinicId === opt.clinicId) accessCodeId = verified.code.id;
         // Re-opening the organisation this session already proved its code for.
         else if (old0.clinicId === opt.clinicId && old0.accessVerifiedAt && old0.accessCodeId) accessCodeId = old0.accessCodeId;

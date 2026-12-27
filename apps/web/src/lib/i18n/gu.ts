@@ -1376,6 +1376,6 @@ export const gu: Record<string, string> = {
   '{provider} sees your name and this number, to reach you about this appointment.': 'આ એપોઇન્ટમેન્ટ વિશે સંપર્ક કરવા માટે {provider} ને તમારું નામ અને આ નંબર દેખાય છે.',
   'Booked on your number. {provider} sees your name and number for this appointment.': 'તમારા નંબર પર બુક થશે. {provider} ને આ એપોઇન્ટમેન્ટ માટે તમારું નામ અને નંબર દેખાય છે.',
   'Mobile number or email': 'મોબાઇલ નંબર અથવા ઇમેઇલ',
-  'Nothing here yet. Bookings you make appear here. Records an organisation already keeps under your phone number open only when you register with that number.': 'હજુ અહીં કંઈ નથી. તમે કરેલા બુકિંગ અહીં દેખાશે. કોઈ સંસ્થા પાસે તમારા ફોન નંબર પર પહેલેથી રહેલા રેકોર્ડ તમે એ જ નંબરથી રજિસ્ટર કરો ત્યારે જ ખૂલશે.',
+  'Nothing here yet. Your bookings are under My Appointments; prescriptions and bills from them appear here. Records an organisation already keeps under your phone number open only when you register with that number.': 'હજુ અહીં કંઈ નથી. તમારા બુકિંગ "મારી એપોઇન્ટમેન્ટ" માં છે; તેનાં પ્રિસ્ક્રિપ્શન અને બિલ અહીં દેખાશે. કોઈ સંસ્થા પાસે તમારા ફોન નંબર પર પહેલેથી રહેલા રેકોર્ડ તમે એ જ નંબરથી રજિસ્ટર કરો ત્યારે જ ખૂલશે.',
   'Verifying your email creates your account. No password needed.': 'ઇમેઇલ ચકાસતાં જ તમારું ખાતું બની જાય છે. પાસવર્ડની જરૂર નથી.',
 };

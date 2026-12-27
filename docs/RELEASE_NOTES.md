@@ -8,6 +8,8 @@
 - **Privacy.** An email proves no phone number, so an email account sees only what it made itself. An account whose number was never proved by SMS no longer sees the names, records or WhatsApp messages already on that number when booking.
 - **Unlinking can be undone.** Someone without a proven number can show the records they made by booking again, from the same page or by booking again. Nothing else on that number opens.
 - **Organisations.** Once codes go by SMS, a sign-in by email opens only the patient portal; staff use their mobile number (or Google) as before.
+- **A number typed as a contact opens nothing.** Whoever holds it cannot get the prescriptions or bills of that booking on WhatsApp by asking the assistant, nor link the record online without the date of birth the organisation has. When the organisation corrects the number, the person who booked keeps their online access.
+- A sign-in code sent to an email stops working when that email moves to another account.
 - A number that replied STOP at an organisation stays silent for new bookings on it there.
 - Admin: **Sign a person out everywhere** also takes an email.
 - **Going back to the release before this one:** see "Going back past email-only accounts" in `docs/RENDER.md`.

@@ -4,6 +4,7 @@ import { AppointmentsService, nextDates } from '../appointments/appointments.ser
 import { CacheService } from '../cache/cache.service';
 import { addDays, istDate } from '../common/time';
 import { safeHttpUrl } from '../common/safe-url';
+import { contactOnly } from '../portal/contact-only';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
 import type { Clinic } from '../../generated/prisma/client';
@@ -477,7 +478,12 @@ export class DiscoveryService {
     const own = proven ? null : await this.db.system((tx) => tx.patientLink.findMany({
       where: { userId, OR: [{ revokedAt: null }, { method: 'booking' }] }, select: { id: true, patientId: true, mobile: true, revokedAt: true },
     }));
-    const reachable = { mobile, erasedAt: null, ...(own ? { id: { in: own.filter((l) => l.mobile === mobile).map((l) => l.patientId) } } : {}) };
+    // With a proven number: everyone on it, except people whose booking only gave it as a contact.
+    const typed = proven ? [...await this.db.system(async (tx) => contactOnly(tx, await tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, mobile: true } })))] : [];
+    const reachable = {
+      mobile, erasedAt: null,
+      ...(own ? { id: { in: own.filter((l) => !user.mobile || l.mobile === mobile).map((l) => l.patientId) } } : typed.length ? { id: { notIn: typed } } : {}),
+    };
     const startsAt = new Date(input.startsAt);
     if (Number.isNaN(startsAt.getTime())) throw new BadRequestException('Bad time');
 
@@ -541,6 +547,8 @@ export class DiscoveryService {
       await tx.auditLog.create({ data: { clinicId: c.id, userId, action: 'create', entity: 'appointment', entityId: appt.id, ip, meta: { via: 'directory' } } });
       return {
         appointmentId: appt.id, token: appt.token, startsAt: appt.startsAt, patientId: appt.patientId, patientName: appt.patient.name,
+        /** The number the provider has for this booking: an account's own number wins over a typed one. */
+        mobile,
         doctorName: appt.doctor.name, clinicName: c.name, address: c.address, directionsUrl: directionsUrl(c),
       };
     });

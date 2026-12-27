@@ -1,5 +1,6 @@
 import { ConflictException, BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { pageArgs, type Page } from '../common/paging';
+import { dropEmailCodes } from '../auth/email-codes';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
 import { enrolMfa } from '../security/mfa';
@@ -272,6 +273,7 @@ export class AdminService {
       const user = before
         ? await tx.user.update({ where: { id: before.id }, data: { email, emailVerifiedAt: null } })
         : await tx.user.create({ data: { mobile, email } });
+      if (before?.email !== email) await dropEmailCodes(tx, before?.email, email);
       const replaced = !!before?.email && before.email !== email;
       let signedOut = 0;
       if (replaced) {

@@ -3,6 +3,7 @@ import { fromDbDate } from '../common/time';
 import { safeHttpUrl } from '../common/safe-url';
 import { RateLimitService } from '../security/rate-limit.service';
 import { SecurityEventsService } from '../security/security-events.service';
+import { contactOnly } from './contact-only';
 import { PrismaService } from '../db/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AppointmentsService, nextDates } from '../appointments/appointments.service';
@@ -54,7 +55,8 @@ export class PortalService {
   /**
    * Patients this person has linked, still on the number they were linked with and not erased.
    * An account with a number sees only links on that number. An email-only account (mobile null)
-   * sees only the records it made itself by booking, each on the contact number given then.
+   * sees only the records it made itself by booking. The number on those is only a contact, so they
+   * stay open when the clinic corrects it.
    */
   private async linked(userId: string) {
     const mobile = await this.mobile(userId);
@@ -67,7 +69,7 @@ export class PortalService {
           orderBy: { createdAt: 'asc' },
         }))
       : [];
-    const patients = found.filter((p) => p.mobile === byPatient.get(p.id)!.mobile).map((p) => ({ ...p, method: byPatient.get(p.id)!.method }));
+    const patients = found.filter((p) => !mobile || p.mobile === byPatient.get(p.id)!.mobile).map((p) => ({ ...p, method: byPatient.get(p.id)!.method }));
     return { mobile, patients };
   }
 
@@ -79,7 +81,7 @@ export class PortalService {
     const links = await this.db.system((tx) => tx.patientLink.findMany({ where: { userId, method: 'booking', revokedAt: { not: null }, ...(mobile ? { mobile } : {}) } }));
     if (!links.length) return [];
     const patients = await this.db.system((tx) => tx.patient.findMany({ where: { id: { in: links.map((l) => l.patientId) }, erasedAt: null }, select: { id: true, mobile: true } }));
-    return links.filter((l) => patients.some((p) => p.id === l.patientId && p.mobile === l.mobile));
+    return links.filter((l) => patients.some((p) => p.id === l.patientId && (!mobile || p.mobile === l.mobile)));
   }
 
   /**
@@ -97,9 +99,12 @@ export class PortalService {
     const verified = await this.mobileVerified(u.userId);
     // An email proves no number, so an email-only account is offered nothing beyond what it already has.
     const onNumber: { id: string; clinicId: string; dob: Date | null }[] = mobile
-      ? await this.db.system((tx) => tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, clinicId: true, dob: true } }))
+      ? await this.db.system((tx) => tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, clinicId: true, dob: true, mobile: true } }))
       : linked.map((p) => ({ id: p.id, clinicId: p.clinicId, dob: null }));
+    // Someone else's booking that only gave this number as a contact is not offered without a date of birth to check.
+    const typed = mobile ? await this.db.system((tx) => contactOnly(tx, onNumber.map((p) => ({ id: p.id, mobile })))) : new Set<string>();
     const all = onNumber
+      .filter((p) => !typed.has(p.id) || !!p.dob)
       // Without a proven mobile, only clinics that can check a date of birth are offered.
       .filter((p) => verified || !!p.dob || linked.some((l) => l.id === p.id));
     const own = verified ? [] : await this.unlinkedOwn(u.userId, mobile);
@@ -144,7 +149,11 @@ export class PortalService {
       return { linked: own.length, method: 'booking' };
     }
     if (!mobile) throw new ForbiddenException({ message: 'Records are linked by mobile number. Register with your mobile number to link them.', code: 'MOBILE_NEEDED' });
-    const patients = await this.db.tenant(clinicId, (tx) => tx.patient.findMany({ where: { clinicId, mobile, erasedAt: null } }));
+    const { typed, patients } = await this.db.tenant(clinicId, async (tx) => {
+      const found = await tx.patient.findMany({ where: { clinicId, mobile, erasedAt: null } });
+      const typed = await contactOnly(tx, found);
+      return { typed, patients: found.filter((p) => !typed.has(p.id) || !!p.dob) };
+    });
     if (!patients.length) throw new NotFoundException('No records for your number at this clinic');
     if (!verified && !patients.some((p) => !!p.dob)) {
       throw new ForbiddenException({ message: 'This clinic needs to confirm it is you. Ask them to add your date of birth, or sign in with an SMS code once SMS is available.', code: 'MOBILE_NOT_VERIFIED' });
@@ -157,9 +166,11 @@ export class PortalService {
         throw new BadRequestException({ message: 'That date of birth does not match the clinic’s records.', code: 'IDENTITY_MISMATCH' });
       }
     }
+    // A record that only names this number as a contact needs its own date of birth, not a relative's.
+    const toLink = patients.filter((p) => !typed.has(p.id) || fromDbDate(p.dob!) === input.dob);
     const method = verified ? (needsDob ? 'otp+dob' : 'otp') : 'email+dob';
     await this.db.tenant(clinicId, async (tx) => {
-      for (const p of patients) {
+      for (const p of toLink) {
         const consent = await tx.consent.create({
           data: { clinicId, patientId: p.id, purpose: 'portal_access', scope: `Patient linked these records to their verified mobile (${method}) to view them online` },
         });
@@ -171,9 +182,9 @@ export class PortalService {
         await this.audit.log(tx, { clinicId, userId: u.userId, ip: u.ip }, 'link', 'patient', p.id, { via: 'portal', method });
       }
     });
-    await this.events.record({ type: 'portal_linked', userId: u.userId, clinicId, ip: u.ip, meta: { method, records: patients.length } });
+    await this.events.record({ type: 'portal_linked', userId: u.userId, clinicId, ip: u.ip, meta: { method, records: toLink.length } });
     await this.limits.reset(`portal-link:${u.userId}:${clinicId}`);
-    return { linked: patients.length, method };
+    return { linked: toLink.length, method };
   }
 
   /** Stops showing a clinic's records here and withdraws the consent. */
@@ -271,7 +282,7 @@ export class PortalService {
       );
     }
     const unlinked = (await this.links(u)).available.length;
-    return { mobile, clinics: out, clinicsToLink: unlinked };
+    return { mobile, mobileVerified: await this.mobileVerified(u.userId), clinics: out, clinicsToLink: unlinked };
   }
 
   /** Linked patients grouped by clinic. */

@@ -1376,6 +1376,6 @@ export const hi: Record<string, string> = {
   '{provider} sees your name and this number, to reach you about this appointment.': 'इस अपॉइंटमेंट के बारे में संपर्क करने के लिए {provider} को आपका नाम और यह नंबर दिखता है।',
   'Booked on your number. {provider} sees your name and number for this appointment.': 'आपके नंबर पर बुक होगा। {provider} को इस अपॉइंटमेंट के लिए आपका नाम और नंबर दिखता है।',
   'Mobile number or email': 'मोबाइल नंबर या ईमेल',
-  'Nothing here yet. Bookings you make appear here. Records an organisation already keeps under your phone number open only when you register with that number.': 'अभी यहाँ कुछ नहीं है। आपकी की हुई बुकिंग यहाँ दिखेंगी। किसी संगठन के पास आपके फ़ोन नंबर पर पहले से मौजूद रिकॉर्ड तभी खुलेंगे जब आप उसी नंबर से रजिस्टर करेंगे।',
+  'Nothing here yet. Your bookings are under My Appointments; prescriptions and bills from them appear here. Records an organisation already keeps under your phone number open only when you register with that number.': 'अभी यहाँ कुछ नहीं है। आपकी बुकिंग "मेरे अपॉइंटमेंट" में हैं; उनके पर्चे और बिल यहाँ दिखेंगे। किसी संगठन के पास आपके फ़ोन नंबर पर पहले से मौजूद रिकॉर्ड तभी खुलेंगे जब आप उसी नंबर से रजिस्टर करेंगे।',
   'Verifying your email creates your account. No password needed.': 'ईमेल सत्यापित करते ही आपका खाता बन जाता है। पासवर्ड की ज़रूरत नहीं है।',
 };

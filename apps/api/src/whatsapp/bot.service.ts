@@ -5,6 +5,7 @@ import { blockReason, GeminiService, modelTurn, textOf } from '../ai/gemini.serv
 import { describeAiError } from '../ai/ai-error';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
+import { contactOnly } from '../portal/contact-only';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
 import type { Message } from '../../generated/prisma/client';
@@ -446,8 +447,9 @@ export class BotService implements OnModuleInit {
       }
       case 'get_bill': {
         const unpaid = await this.db.tenant(clinicId, async (tx) => {
-          const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true } });
-          return this.billing.unpaidFor(tx, clinicId, mine.map((p) => p.id));
+          const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true, mobile: true } });
+          const typed = await contactOnly(tx, mine);
+          return this.billing.unpaidFor(tx, clinicId, mine.filter((p) => !typed.has(p.id)).map((p) => p.id));
         });
         if (!unpaid.length) return { unpaid: [] };
         const bills = unpaid.map((i) => ({ number: i.number, date: istDate(i.createdAt), due: rupees(i.totalPaise - i.receivedPaise) }));
@@ -550,6 +552,9 @@ export class BotService implements OnModuleInit {
         }
         case 'send_latest_prescription': {
           const p = minePatient(s('patient_id'));
+          if ((await contactOnly(tx, [{ id: p.id, mobile: waId }])).size) {
+            return { found: false, note: 'This booking was made online with an email, so prescriptions are not sent here. The patient can see them after logging in with that email, or ask the clinic.' };
+          }
           const rx = await tx.prescription.findFirst({
             where: { clinicId, patientId: p.id, status: PrescriptionStatus.SIGNED },
             orderBy: { signedAt: 'desc' },

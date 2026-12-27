@@ -12,7 +12,7 @@ import { PublicShell } from '@/components/public/PublicShell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
 import { safeHref } from '@/lib/safe-url';
 
-interface Booked { appointmentId: string; token: number; startsAt: string; patientName: string; doctorName: string; clinicName: string; address: string | null; directionsUrl: string | null }
+interface Booked { appointmentId: string; token: number; startsAt: string; patientName: string; doctorName: string; clinicName: string; address: string | null; directionsUrl: string | null; mobile: string }
 
 export default function AppointmentPage() {
   return <PublicShell><Suspense fallback={<div className="mx-auto max-w-3xl px-4 py-10"><Skeleton n={1} /></div>}><Booking /></Suspense></PublicShell>;
@@ -110,6 +110,7 @@ function Booking() {
           <h1 className="mt-4 text-3xl font-black tracking-tight">Appointment booked</h1>
           <p className="mt-2 text-slate-600">{done.patientName} with {done.doctorName} at {done.clinicName}</p>
           <p className="mt-1 text-lg font-bold">{new Intl.DateTimeFormat('en-IN', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(done.startsAt))}</p>
+          <p className="mt-1 text-sm text-slate-600">{done.clinicName} can reach you on {done.mobile.replace(/^91/, '')}.</p>
           <dl className="mx-auto mt-5 grid max-w-sm grid-cols-2 gap-3 text-left text-sm">
             <div className="rounded-xl bg-mint p-3"><dt className="text-xs text-slate-500">Token</dt><dd className="text-xl font-black">{done.token}</dd></div>
             <div className="rounded-xl bg-mint p-3"><dt className="text-xs text-slate-500">Reference</dt><dd className="font-mono text-sm font-bold">{done.appointmentId.slice(0, 8).toUpperCase()}</dd></div>
