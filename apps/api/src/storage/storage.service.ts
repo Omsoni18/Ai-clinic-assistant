@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
 import { dirname, join, resolve } from 'path';
 import { env } from '../config/env';
 import { dataKey, encryptionReady } from '../common/crypto';
+import { bucketFromEnv } from './s3';
 
 /** Marks an encrypted file: magic, then 12-byte IV, 16-byte GCM tag, then the ciphertext. */
 const MAGIC = Buffer.from('CAE1');
@@ -13,17 +14,23 @@ const MAGIC = Buffer.from('CAE1');
  * (DATA_ENCRYPTION_KEY) before they touch the disk, so a copied disk or backup is unreadable
  * without the key. Files written before encryption was switched on are still read as they are.
  *
- * Production should point STORAGE_DIR at a volume in an Indian region, or swap this class for an
- * S3-compatible bucket in Mumbai; the encryption stays the same either way.
+ * Files go to an S3-compatible bucket when STORAGE_S3_* is set, which every server can reach, or
+ * else to STORAGE_DIR on this server's disk. The encryption is the same either way. After a switch
+ * to a bucket, files still only on the disk keep being read from there. Keep both in an Indian region.
  */
 @Injectable()
 export class StorageService {
   private readonly log = new Logger(StorageService.name);
   private root = resolve(env.storageDir);
+  private readonly bucket = bucketFromEnv();
   private warned = false;
 
   async put(key: string, data: Buffer): Promise<string> {
     const path = this.path(key);
+    if (this.bucket) {
+      await this.bucket.put(key, this.seal(data));
+      return key;
+    }
     await mkdir(dirname(path), { recursive: true });
     // Write then rename, so a crash never leaves half a file under the real name.
     const tmp = `${path}.${randomBytes(4).toString('hex')}.tmp`;
@@ -33,12 +40,15 @@ export class StorageService {
   }
 
   async get(key: string): Promise<Buffer> {
-    return this.open(await readFile(this.path(key)));
+    const path = this.path(key);
+    const stored = this.bucket ? await this.bucket.get(key) : null;
+    return this.open(stored ?? await readFile(path));
   }
 
   /** Deletes a file for good. Missing files are ignored. */
   async delete(key: string): Promise<void> {
     await rm(this.path(key), { force: true });
+    await this.bucket?.delete(key);
   }
 
   /** Whether files written now are encrypted. */

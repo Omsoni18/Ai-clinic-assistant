@@ -24,7 +24,7 @@ Why not Neon: its free plan gives 100 compute hours a month, and an app that is 
 time uses the database every minute (appointment reminders), so the database would stop halfway
 through the month.
 
-To keep uploaded files, change `plan: free` to `plan: 0.5c-512mb` ($7 a month) and add a `disk`
+To keep uploaded files for free, set up a Backblaze bucket (docs/SCALING.md, "Files in a bucket"). Or change `plan: free` to `plan: 0.5c-512mb` ($7 a month) and add a `disk`
 (see `docs/DEPLOY.md`).
 
 ## Steps

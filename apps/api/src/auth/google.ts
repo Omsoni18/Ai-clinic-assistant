@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
+import { circuit } from '../common/circuit-breaker';
 import { env } from '../config/env';
 
 /**
@@ -80,7 +81,7 @@ export class GoogleAuthService {
 
     let res: Response;
     try {
-      res = await this.fetchFn('https://oauth2.googleapis.com/token', {
+      res = await circuit('Google sign-in').fetch(() => this.fetchFn('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -88,7 +89,7 @@ export class GoogleAuthService {
           redirect_uri: this.redirectUri, grant_type: 'authorization_code', code_verifier: flow.verifier,
         }).toString(),
         signal: AbortSignal.timeout(10_000),
-      });
+      }));
     } catch (e) {
       this.log.error(`Google token endpoint unreachable: ${(e as Error).name}`);
       throw new ServiceUnavailableException('Could not reach Google. Please try again.');

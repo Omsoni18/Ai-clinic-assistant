@@ -21,8 +21,11 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `API_PUBLIC_URL` | Req | Public API address (webhooks, QR links). |
 | `WEB_ORIGIN` | Req | Allowed browser origin for CORS. |
 | `TRUST_PROXY` | Rec | Which proxies' `X-Forwarded-For` to believe. Default: local and private networks. |
-| `REDIS_URL` | Opt | Redis for the shared cache (`redis://` or `rediss://`). Holds only doctors' next free times and drug-list searches, never patient data. Empty: the cache lives in the server's memory. The app keeps working if Redis stops. |
-| `STORAGE_DIR` | Rec | Where encrypted files are written. Must be a persistent disk. |
+| `REDIS_URL` | Opt | Redis for the shared cache and request counts (`redis://` or `rediss://`). Holds doctors' next free times, drug-list searches, and how many requests each session or address made; never patient data. Empty: both live in the server's memory. The app keeps working if Redis stops. |
+| `STORAGE_DIR` | Rec | Where encrypted files are written when no bucket is set. Must be a persistent disk. |
+| `STORAGE_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | Rec | S3-compatible bucket for files; needed for more than one server. All or none (`_REGION` may be empty for Backblaze and AWS). See docs/SCALING.md. |
+| `DB_POOL_MAX` | Opt | Database connections per API server (default 10). |
+| `JOBS_CONCURRENCY`, `JOBS_POLL_SECONDS` | Opt | Background jobs run at once (4) and seconds between checks (5). |
 | `NODE_ENV` | Req | `production` on servers. Turns off dev OTP codes and forces secure cookies. |
 | `API_RATE_LIMIT_PER_MIN` | Opt | Requests one signed-in session may make to the API per minute (default 600). Sign-in, booking, the assistant and the directory have their own tighter limits. |
 | `API_ANON_RATE_LIMIT_PER_MIN` | Opt | Requests one address may make before signing in, per minute (default 300). Webhooks and `/health` are not counted. |

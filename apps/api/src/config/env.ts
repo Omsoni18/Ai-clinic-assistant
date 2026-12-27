@@ -8,6 +8,12 @@ function required(name: string, fallback?: string): string {
   return v;
 }
 
+/** Backblaze shows its endpoint without https://, so a bare address is accepted. */
+export function bucketEndpoint(raw: string) {
+  const given = raw.trim().replace(/\/+$/, '');
+  return !given || given.includes('://') ? given : `https://${given}`;
+}
+
 export const env = {
   get databaseUrl() { return required('DATABASE_URL'); },
   get jwtSecret() { return required('JWT_SECRET'); },
@@ -26,6 +32,22 @@ export const env = {
     return /^\d+$/.test(v) ? Number(v) : v;
   },
   get webOrigin() { return process.env.WEB_ORIGIN ?? 'http://localhost:3000'; },
+  /**
+   * S3-compatible bucket for uploaded files and PDFs (docs/SCALING.md). Empty: the local disk
+   * (STORAGE_DIR), which only works with one server and is wiped on hosts without a disk.
+   */
+  get storageS3() {
+    const v = (n: string) => (process.env[n] ?? '').trim();
+    const endpoint = bucketEndpoint(v('STORAGE_S3_ENDPOINT'));
+    // The region is part of the signature. Backblaze and AWS name it in the address.
+    const region = v('STORAGE_S3_REGION') || endpoint.match(/\/\/s3[.-]([a-z0-9-]+)\.(?:backblazeb2|amazonaws)\.com$/)?.[1] || 'auto';
+    return {
+      endpoint, bucket: v('STORAGE_S3_BUCKET'), region,
+      accessKeyId: v('STORAGE_S3_ACCESS_KEY_ID'), secretAccessKey: v('STORAGE_S3_SECRET_ACCESS_KEY'),
+    };
+  },
+  /** Database connections each server may open. Servers x this must stay under the database's limit. */
+  get dbPoolMax() { return Math.max(2, Math.floor(Number(process.env.DB_POOL_MAX)) || 10); },
   get storageDir() { return process.env.STORAGE_DIR ?? './storage'; },
   /** Key for hashing OTPs (HMAC-SHA256). Falls back to JWT_SECRET; set its own value in production. */
   get otpPepper() { return process.env.OTP_PEPPER || required('JWT_SECRET'); },

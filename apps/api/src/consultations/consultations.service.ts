@@ -9,6 +9,7 @@ import { DrugsService, type MatchedMedicine } from '../drugs/drugs.service';
 import { MessagingService } from '../whatsapp/messaging.service';
 import { clinicalAccess, requireFullClinical, requireVisitAccess } from '../access/clinical-access';
 import { ConsultationsLinks } from '../whatsapp/consultations-links';
+import { JobsService } from '../jobs/jobs.service';
 import { StorageService } from '../storage/storage.service';
 import { AppointmentStatus, PrescriptionStatus, Role } from '../../generated/prisma/enums';
 import { PdfService } from './pdf.service';
@@ -47,6 +48,7 @@ export class ConsultationsService {
     private readonly pdf: PdfService,
     private readonly storage: StorageService,
     private readonly messaging: MessagingService,
+    private readonly jobs: JobsService,
     private readonly links: ConsultationsLinks,
   ) {}
 
@@ -222,16 +224,12 @@ export class ConsultationsService {
         await tx.appointment.update({ where: { id: visit.appointmentId }, data: { status: AppointmentStatus.DONE } });
       }
       await this.audit.log(tx, auth, 'sign', 'prescription', rxId);
-      return { signed, patient, doctor };
+      // Saved with the signature and sent by the job queue, which tries again if WhatsApp is down.
+      await this.messaging.queue(tx, auth.clinicId, patient.mobile, this.prescriptionMessage(signed, patient, doctor), { patientId: patient.id });
+      return signed;
     });
-
-    // Delivery failure must not undo the signature; the desk can resend.
-    try {
-      await this.deliver(auth.clinicId, result.signed, result.patient, result.doctor);
-    } catch (e) {
-      this.log.error(`Prescription ${rxId} signed but not delivered: ${(e as Error).message}`);
-    }
-    return result.signed;
+    this.jobs.kick();
+    return result;
   }
 
   /**
@@ -250,7 +248,7 @@ export class ConsultationsService {
       return rx;
     });
     try {
-      await this.deliver(auth.clinicId, found, found.patient, found.doctor);
+      await this.messaging.sendDocument(auth.clinicId, found.patient.mobile, this.prescriptionMessage(found, found.patient, found.doctor), found.patient.id);
     } catch (e) {
       this.log.error(`Prescription ${rxId} resend failed: ${(e as Error).message}`);
       throw new ServiceUnavailableException('WhatsApp did not accept the message. Try again in a minute.');
@@ -258,17 +256,17 @@ export class ConsultationsService {
     return { sent: true, to: maskMobile(found.patient.mobile) };
   }
 
-  private deliver(
-    clinicId: string,
+  private prescriptionMessage(
     rx: { verifyToken: string },
-    patient: { id: string; name: string; mobile: string },
+    patient: { name: string },
     doctor: { name: string },
   ) {
-    return this.messaging.sendDocument(clinicId, patient.mobile, {
+    return {
+      kind: 'document' as const,
       url: this.links.publicPdfUrl(rx.verifyToken),
       filename: `Prescription-${patient.name.replace(/\W+/g, '_')}.pdf`,
       caption: `Your prescription from Dr. ${doctor.name.replace(/^dr\.?\s*/i, '')}.`,
-    }, patient.id);
+    };
   }
 
   async pdfForStaff(auth: AuthContext, rxId: string): Promise<Buffer> {

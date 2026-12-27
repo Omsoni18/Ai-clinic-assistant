@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, Prisma } from '../../generated/prisma/client';
 import { env } from '../config/env';
@@ -24,11 +24,11 @@ const STATEMENT_TIMEOUT = '10s';
  * patient portal (finding a patient's records by their verified mobile) and platform admin.
  */
 @Injectable()
-export class PrismaService implements OnModuleDestroy {
+export class PrismaService implements OnApplicationShutdown {
   readonly client: PrismaClient;
 
   constructor() {
-    this.client = new PrismaClient({ adapter: new PrismaPg({ connectionString: env.databaseUrl, connectionTimeoutMillis: CONNECT_TIMEOUT_MS }) });
+    this.client = new PrismaClient({ adapter: new PrismaPg({ connectionString: env.databaseUrl, connectionTimeoutMillis: CONNECT_TIMEOUT_MS, max: env.dbPoolMax }) });
   }
 
   async tenant<T>(clinicId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
@@ -45,7 +45,8 @@ export class PrismaService implements OnModuleDestroy {
     }));
   }
 
-  async onModuleDestroy() {
+  /** Last of all: requests and jobs still finishing during a shutdown need the database. */
+  async onApplicationShutdown() {
     await this.client.$disconnect();
   }
 }

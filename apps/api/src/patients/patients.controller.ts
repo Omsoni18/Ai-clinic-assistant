@@ -5,6 +5,7 @@ import { Auth, type AuthContext, Roles } from '../common/auth';
 import { pageQuery, sendPage } from '../common/paging';
 import { parse } from '../common/validate';
 import { Role } from '../../generated/prisma/enums';
+import { Idempotent } from '../idempotency/idempotency.interceptor';
 import { patientInput, patientPatch, PatientsService, preferencesInput } from './patients.service';
 import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
@@ -20,7 +21,7 @@ export class PatientsController {
   }
 
   @Roles(Role.DOCTOR, Role.RECEPTIONIST, Role.NURSE)
-  @Post()
+  @Idempotent((patient) => patient?.id) @Post()
   create(@Auth() auth: AuthContext, @Body() body: unknown) {
     return this.patients.create(auth, parse(patientInput, body));
   }

@@ -76,13 +76,15 @@ Then copy the newest file off the server, for example to object storage in an In
 2. Put the same `DATA_ENCRYPTION_KEY` (and `BACKUP_ENCRYPTION_KEY`) in `.env`.
 3. Copy the backup file over and run `pnpm restore <file> --target "$MIGRATION_DATABASE_URL" --storage "$STORAGE_DIR"`.
 4. The tool prints row and file counts and says whether they match the manifest. Run `npx prisma migrate deploy` if the code is newer than the backup.
-5. Start the API and sign in to check today's appointments.
+5. If files are kept in a bucket (`STORAGE_S3_*`), they are not in the backup file. Point the new server at the same bucket, or at a copy of it made at or after the time of the backup, with the same file names.
+6. Start the API and sign in. Check today's appointments, and open a recent X-ray and a recent prescription PDF: the row counts do not show a missing file.
 
 ## Monthly drill
 
-Once a month, pick a backup from the off-site copy (not the server) and run `pnpm backup:verify <file>` on a different machine. Write down the date, file and result. A backup that has never been restored is not a backup.
+Once a month, pick a backup from the off-site copy (not the server) and run `pnpm backup:verify <file>` on a different machine. With a bucket for files, also download a few from its copy and compare their sizes. Write down the date, file and result. A backup that has never been restored is not a backup.
 
 ## What this does not cover
 
+- Files in a storage bucket (`STORAGE_S3_*`). If that bucket is lost and has no copy, the records are restored but their X-rays and PDFs are not.
 - Point-in-time recovery between nightly backups. For that, use a managed Postgres with continuous backups as well.
 - Messages that are only on WhatsApp's side.

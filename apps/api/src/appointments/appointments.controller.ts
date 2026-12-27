@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Auth, type AuthContext, Roles } from '../common/auth';
 import { dateSchema, parse } from '../common/validate';
 import { istDate } from '../common/time';
+import { Idempotent } from '../idempotency/idempotency.interceptor';
 import { PrismaService } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, Role } from '../../generated/prisma/enums';
 import { AppointmentsService } from './appointments.service';
@@ -42,7 +43,7 @@ export class AppointmentsController {
     return this.db.tenant(auth.clinicId, (tx) => this.appts.calendar(tx, auth.clinicId, from, to, doctorId));
   }
 
-  @Roles(Role.RECEPTIONIST, Role.DOCTOR) @Post()
+  @Roles(Role.RECEPTIONIST, Role.DOCTOR) @Idempotent() @Post()
   book(@Auth() auth: AuthContext, @Body() body: unknown) {
     const input = parse(
       z.object({ patientId: z.uuid(), doctorId: z.uuid(), startsAt: z.iso.datetime({ offset: true }), notes: z.string().optional() }),
@@ -53,7 +54,7 @@ export class AppointmentsController {
     );
   }
 
-  @Roles(Role.RECEPTIONIST, Role.DOCTOR, Role.NURSE) @Post('walk-in')
+  @Roles(Role.RECEPTIONIST, Role.DOCTOR, Role.NURSE) @Idempotent() @Post('walk-in')
   walkIn(@Auth() auth: AuthContext, @Body() body: unknown) {
     const input = parse(z.object({ patientId: z.uuid(), doctorId: z.uuid() }), body);
     return this.db.tenant(auth.clinicId, (tx) => this.appts.walkIn(tx, auth.clinicId, input));

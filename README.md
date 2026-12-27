@@ -244,5 +244,5 @@ What is done, what is missing and what each next cycle covers is tracked in [doc
 - SMS sign-in needs an MSG91 account with DLT registration and an approved template. Until it is set, nobody can sign in on a production server.
 - Public pages are English only; listings have no logos or photos yet; no teleconsultation.
 - WhatsApp voice-note files are not yet removed when a patient is erased.
-- Files are stored on local disk; production should use object storage in an India region.
+- Files are stored on local disk unless a bucket is set (docs/SCALING.md); production should use one in an India region.
 - Prisma logs a harmless pg deprecation warning ("client.query while executing").

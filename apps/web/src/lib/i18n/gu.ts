@@ -61,6 +61,8 @@ export const gu: Record<string, string> = {
   'Reason': 'કારણ',
   'Refund reason': 'રિફંડનું કારણ',
   'Refund requested from Razorpay.': 'Razorpay પાસે રિફંડ માંગ્યું.',
+  'Refund checked with Razorpay.': 'Razorpay પાસે રિફંડની સ્થિતિ તપાસી.',
+  'Check now': 'હમણાં તપાસો',
   'Refund recorded. Hand the money back to the patient.': 'રિફંડ નોંધાઈ ગયું. પૈસા દર્દીને પરત આપો.',
   'Back': 'પાછા',
   'Refund…': 'રિફંડ…',
