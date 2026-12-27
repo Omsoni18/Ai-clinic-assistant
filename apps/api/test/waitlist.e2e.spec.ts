@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { JobsService } from '../src/jobs/jobs.service';
 import { WaitlistService } from '../src/waitlist/waitlist.service';
 import { istDateTime } from '../src/common/time';
 import { bootApp, type FakeGemini, http, login, nextMonday, owner, resetDb, say, seedClinic, toolUse } from './helpers';
@@ -57,6 +58,8 @@ describe('waitlist for full days', () => {
     });
   });
   beforeEach(async () => {
+    // Messages from the last test may still be sending; clearing the tables under them can deadlock.
+    await app.get(JobsService).drain();
     await asOwner(async (tx) => {
       await tx.waitlistOffer.deleteMany({});
       await tx.waitlistEntry.deleteMany({});
