@@ -9,6 +9,7 @@ import { useSession } from '@/lib/session';
 import { ContactsReview } from '@/components/admin/ContactsReview';
 import { AccessManagement } from '@/components/admin/AccessManagement';
 import { EmptyState, LinesSkeleton, RowsSkeleton } from '@/components/States';
+import { Reliability } from '@/components/admin/Reliability';
 
 interface ClinicRow {
   id: string; name: string; city: string | null; phone: string | null; plan: string; createdAt: string;
@@ -19,7 +20,7 @@ interface ClinicRow {
 interface DeletedOrg { id: string; clinicId: string; name: string; reason: string; counts: Record<string, number>; deletedAt: string; restoredAt: string | null; deletedBy: { name: string | null; mobile: string } | null }
 interface LogRow { id: string; action: string; at: string; meta: Record<string, unknown> | null; user: { name: string | null; mobile: string } | null; clinic: { name: string } | null }
 
-type Tab = 'clinics' | 'access' | 'contacts' | 'security' | 'support';
+type Tab = 'clinics' | 'access' | 'contacts' | 'security' | 'reliability' | 'support';
 
 export default function AdminPage() {
   const t = useT();
@@ -31,13 +32,14 @@ export default function AdminPage() {
     { key: 'access', label: tk('Access management'), show: has(role, 'SECURITY') },
     { key: 'contacts', label: tk('Contact listings'), show: has(role, 'SECURITY') || has(role, 'SUPPORT') },
     { key: 'security', label: tk('Security'), show: has(role, 'SECURITY') },
+    { key: 'reliability', label: tk('Reliability'), show: has(role, 'SECURITY') },
     { key: 'support', label: tk('Support'), show: has(role, 'SUPPORT') },
   ];
   return (
     <PlainShell title={t('Platform admin')}>
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <span className="badge border border-ink">{role ?? '—'}</span>
-        <nav aria-label={t('Sections')} className="flex border-[0.8px] border-ink">
+        <nav aria-label={t('Sections')} className="flex max-w-full overflow-x-auto border-[0.8px] border-ink">
           {tabs.filter((x) => x.show).map((x) => (
             <button key={x.key} onClick={() => setTab(x.key)} aria-current={tab === x.key ? 'page' : undefined}
               className={`px-4 py-2 text-[11px] font-bold uppercase tracking-[0.14em] ${tab === x.key ? 'bg-ink text-void' : 'hover:bg-pop/40'}`}>{t(x.label)}</button>
@@ -49,6 +51,7 @@ export default function AdminPage() {
       {tab === 'access' && <AccessManagement isSuper={role === 'SUPER'} />}
       {tab === 'contacts' && <ContactsReview canAct={has(role, 'SECURITY')} />}
       {tab === 'security' && <SecurityTab />}
+      {tab === 'reliability' && <Reliability />}
       {tab === 'support' && <SupportTab />}
     </PlainShell>
   );
