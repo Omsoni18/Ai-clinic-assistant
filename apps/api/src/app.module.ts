@@ -21,6 +21,7 @@ import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { ClinicsController } from './clinics/clinics.controller';
 import { AuthGuard } from './common/auth';
+import { RateLimitGuard } from './security/rate-limit.guard';
 import { ConsultationsController } from './consultations/consultations.controller';
 import { ConsultationsService } from './consultations/consultations.service';
 import { PdfService } from './consultations/pdf.service';
@@ -86,7 +87,9 @@ import { LatencyMonitor } from './observability/latency-monitor';
     AdminAccessController,
   ],
   providers: [
+    // In this order: who you are and what you may do, then how often.
     { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: RateLimitGuard },
     AuthService,
     GoogleAuthService,
     AccessCodesService,

@@ -4,12 +4,14 @@ import { z } from 'zod';
 import { Auth, type AuthContext, Roles, StepUp } from '../common/auth';
 import { parse } from '../common/validate';
 import { PrivacyService } from './privacy.service';
+import { MINUTE, RateLimit } from '../security/rate-limit.guard';
 
 /** Patient data requests (DPDP): clinic owners only, after re-confirming who they are (step-up). */
 @Controller('patients/:id')
 export class PrivacyController {
   constructor(private readonly privacy: PrivacyService) {}
 
+  @RateLimit('export', 20, 60 * MINUTE)
   @Roles() @StepUp() @Get('export')
   async export(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
     const { filename, data } = await this.privacy.export(auth, id);

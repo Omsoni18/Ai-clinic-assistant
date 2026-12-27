@@ -61,8 +61,8 @@ export class PortalController {
   }
 
   @Post('appointments/:id/reschedule') @HttpCode(200)
-  reschedule(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    rateLimit(`portal-move:${req.auth.userId}`, 10, 10 * 60_000);
+  async reschedule(@Req() req: Req_, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    await rateLimit(`portal-move:${req.auth.userId}`, 10, 10 * 60_000);
     const { startsAt } = parse(z.object({ startsAt: z.string().datetime({ offset: true }) }), body);
     return this.svc.reschedule(who(req), id, new Date(startsAt));
   }
