@@ -5,8 +5,9 @@
 set -eu
 cd /app/apps/api
 
-# Render gives the service's public address in RENDER_EXTERNAL_URL.
-SITE="${SITE_URL:-${RENDER_EXTERNAL_URL:-http://localhost:${PORT:-10000}}}"
+# Render gives the service's public address in RENDER_EXTERNAL_URL; Fly.io gives the app's name.
+FLY_URL="${FLY_APP_NAME:+https://$FLY_APP_NAME.fly.dev}"
+SITE="${SITE_URL:-${RENDER_EXTERNAL_URL:-${FLY_URL:-http://localhost:${PORT:-10000}}}}"
 export PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-$SITE}"
 export API_PUBLIC_URL="${API_PUBLIC_URL:-$SITE/api}"
 export WEB_ORIGIN="${WEB_ORIGIN:-$SITE}"

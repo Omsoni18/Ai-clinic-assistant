@@ -1,0 +1,30 @@
+# After the move to Fly.io: every change merged into main goes live on Fly once CI passes.
+# Does nothing until the FLY_APP variable and the FLY_API_TOKEN secret are set (docs/FLY.md).
+name: Deploy to Fly.io
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fly-deploy
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && vars.FLY_APP != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      APP: ${{ vars.FLY_APP }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --app "$APP" --local-only --ha=false --wait-timeout 10m

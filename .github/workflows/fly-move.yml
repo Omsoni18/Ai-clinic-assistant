@@ -1,0 +1,60 @@
+# Run once by hand (Actions → "Move to Fly.io" → Run workflow): creates the Fly app, copies every
+# setting from Render unchanged (encryption keys included), builds the image here on GitHub and
+# starts one always-on machine. Step by step: docs/FLY.md.
+name: Move to Fly.io
+
+on:
+  workflow_dispatch:
+    inputs:
+      copy_settings:
+        description: Copy the settings from Render (needed the first time)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fly-deploy
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      APP: ${{ vars.FLY_APP }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Check the GitHub settings
+        run: |
+          [ -n "$FLY_API_TOKEN" ] || { echo "::error::Add the FLY_API_TOKEN secret (docs/FLY.md, step 3)."; exit 1; }
+          [ -n "$APP" ] || { echo "::error::Add the FLY_APP variable (docs/FLY.md, step 3)."; exit 1; }
+      - name: Create the Fly app
+        run: |
+          if flyctl status --app "$APP" >/dev/null 2>&1; then
+            echo "The app $APP already exists."
+          else
+            flyctl apps create "$APP" || { echo "::error::Could not create $APP. The name may be taken: change the FLY_APP variable and run again."; exit 1; }
+          fi
+      - name: Copy the settings from Render
+        if: inputs.copy_settings
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+        run: |
+          f=$(mktemp)
+          python3 deploy/fly/copy-render-settings.py "$f"
+          flyctl secrets import --stage --app "$APP" < "$f"
+          rm -f "$f"
+      - name: Build and start
+        run: flyctl deploy --app "$APP" --local-only --ha=false --wait-timeout 10m
+      - name: Check the app answers
+        run: |
+          url="https://$APP.fly.dev/api/health"
+          for i in $(seq 1 30); do
+            if curl -fsS "$url"; then echo; echo "Live at https://$APP.fly.dev"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::$url did not answer. See the Fly dashboard, Logs."; exit 1

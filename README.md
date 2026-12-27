@@ -49,7 +49,7 @@ apps/web   Next.js web app (port 3000)
 
 ## A free link that is always there
 
-To get a permanent link without Codespaces, deploy it for free on Render and Supabase: see [docs/RENDER.md](docs/RENDER.md).
+To get a permanent link without Codespaces, deploy it for free on Render and Supabase: see [docs/RENDER.md](docs/RENDER.md). To keep it on all month with no hour limit, move it to Fly.io's free plan: [docs/FLY.md](docs/FLY.md).
 
 ## Try it in your browser (GitHub Codespaces)
 
