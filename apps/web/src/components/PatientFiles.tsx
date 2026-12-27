@@ -30,7 +30,8 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
   const [preview, setPreview] = useState<{ url: string; f: PFile } | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(() => api(`/patients/${patientId}/files`).then(setFiles).catch((e) => onError(e.message)), [patientId, onError]);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => api(`/patients/${patientId}/files`).then(setFiles).catch((e) => { setFailed(true); onError(e.message); }), [patientId, onError]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
@@ -84,7 +85,7 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
         <p className="text-xs text-slate-500">{t('PDF, JPG, PNG or WebP, up to 10 MB. Stored encrypted.')}</p>
         <button className="btn-primary btn-sm" disabled={busy} onClick={upload}>{busy ? t('Uploading…') : t('Upload')}</button>
       </div>
-      {files === null ? <LinesSkeleton lines={1} /> : files.length === 0 ? (
+      {files === null ? !failed && <LinesSkeleton lines={1} /> : files.length === 0 ? (
         <p className="text-sm text-slate-500">{t('No files yet.')}</p>
       ) : (
         <ul className="divide-y divide-slate-100 text-sm">

@@ -37,13 +37,18 @@ function Body() {
   // "Records found for your number" sits above the overview; wait for it so nothing is pushed down later.
   const [linksKnown, setLinksKnown] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which parts could not be read: only those stop showing a placeholder.
+  const [failed, setFailed] = useState<Record<string, boolean>>({});
 
-  const load = useCallback(() => Promise.all([
-    api<AppointmentsResponse>('/portal/appointments').then(setAppts),
-    api<PortalNotification[]>('/portal/notifications').then(setNotes),
-    api<{ conversations: WhatsAppThread[] }>('/portal/whatsapp').then((r) => setWa(r.conversations)),
-    api<Links>('/portal/links').then(setLinks).finally(() => setLinksKnown(true)),
-  ]).catch((e) => setError(e.message)), []);
+  const load = useCallback(() => {
+    const part = (name: string, read: Promise<unknown>) => read.catch((e) => { setError(e.message); setFailed((f) => ({ ...f, [name]: true })); });
+    return Promise.all([
+      part('appts', api<AppointmentsResponse>('/portal/appointments').then(setAppts)),
+      part('notes', api<PortalNotification[]>('/portal/notifications').then(setNotes)),
+      part('wa', api<{ conversations: WhatsAppThread[] }>('/portal/whatsapp').then((r) => setWa(r.conversations))),
+      part('links', api<Links>('/portal/links').then(setLinks).finally(() => setLinksKnown(true))),
+    ]);
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()));
@@ -70,7 +75,7 @@ function Body() {
           </div>
         </div>
         <Panel title={t('Notifications')} action={<Link href="/me/notifications" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('All')} →</Link>}>
-          {notes === null ? !error && <LinesSkeleton /> : notes.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing new.')}</p> : (
+          {notes === null ? !failed.notes && <LinesSkeleton /> : notes.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing new.')}</p> : (
             <ul className="space-y-2 text-sm">
               {notes.slice(0, 3).map((n) => (
                 <li key={n.id} className="flex items-start gap-2"><span aria-hidden className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-ink" />
@@ -102,7 +107,7 @@ function Body() {
             <h2 className="font-heavy text-3xl leading-none">{t('My Appointments')}</h2>
             <Link href="/me/appointments" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('All appointments')} →</Link>
           </div>
-          {appts === null ? !error && <LinesSkeleton /> : upcoming.length === 0 ? (
+          {appts === null ? !failed.appts && <LinesSkeleton /> : upcoming.length === 0 ? (
             <EmptyState icon="calendar" framed title={t('No upcoming appointments.')} action={<Link href="/me/book" className="btn-primary">+ {t('Add New Appointment')}</Link>}>
               {t('Book with a doctor, clinic, hospital, diagnostic centre, company or finance office.')}
             </EmptyState>
@@ -125,7 +130,7 @@ function Body() {
 
           {/* WhatsApp Conversations */}
           <Panel title={t('WhatsApp Conversations')} action={<Link href="/me/whatsapp" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('Open')} →</Link>}>
-            {wa === null ? !error && <LinesSkeleton /> : wa.length === 0 ? (
+            {wa === null ? !failed.wa && <LinesSkeleton /> : wa.length === 0 ? (
               <p className="text-sm text-slate-600">{t('Providers you book with appear here, with their WhatsApp number.')}</p>
             ) : (
               <ul className="space-y-2 text-sm">

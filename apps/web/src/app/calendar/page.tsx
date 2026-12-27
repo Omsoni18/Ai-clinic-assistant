@@ -59,6 +59,7 @@ export default function CalendarPage() {
   const [doctorId, setDoctorId] = useState('');
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false); // the calendar itself could not be read
   const lang = typeof document !== 'undefined' ? document.documentElement.lang || 'en' : 'en';
   const [from, to] = useMemo(() => range(view, anchor), [view, anchor]);
 
@@ -71,7 +72,7 @@ export default function CalendarPage() {
 
   const load = useCallback(() => {
     const q = new URLSearchParams({ from, to, ...(doctorId ? { doctorId } : {}) });
-    api<Data>(`/appointments/calendar?${q}`).then((d) => { setData(d); setError(null); }).catch((e) => setError(e.message));
+    api<Data>(`/appointments/calendar?${q}`).then((d) => { setData(d); setError(null); }).catch((e) => { setError(e.message); setFailed(true); });
   }, [from, to, doctorId]);
   useEffect(() => { load(); const id = setInterval(load, 60_000); return () => clearInterval(id); }, [load]);
 
@@ -120,7 +121,7 @@ export default function CalendarPage() {
         </div>
       </div>
       <ErrorNote error={error} />
-      {data === null && !error ? <CalendarSkeleton view={view} /> : view === 'month' ? (
+      {data === null && !failed ? <CalendarSkeleton view={view} /> : view === 'month' ? (
         <div className="card overflow-x-auto p-0">
           <div className="grid min-w-[700px] grid-cols-7 border-b border-ink/10 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">
             {monthGrid(anchor).slice(0, 7).map((d) => <div key={d} className="px-2 py-2">{fmt(d, { weekday: 'short' }, lang)}</div>)}

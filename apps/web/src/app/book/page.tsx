@@ -32,8 +32,11 @@ export default function BookPage() {
 
   useEffect(() => {
     if (!doctorId) return;
+    let asked = true; // false once another doctor or day is picked: this answer is then out of date
     setSlots(null);
-    api(`/appointments/slots?doctorId=${doctorId}&date=${date}`).then(setSlots).catch((e) => setError(e.message));
+    setError(null);
+    api(`/appointments/slots?doctorId=${doctorId}&date=${date}`).then((s) => { if (asked) setSlots(s); }).catch((e) => { if (asked) setError(e.message); });
+    return () => { asked = false; };
   }, [doctorId, date]);
 
   const act = async (fn: () => Promise<{ token: number; doctor: { name: string } }>) => {

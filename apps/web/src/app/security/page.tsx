@@ -91,7 +91,7 @@ export default function SecurityCenter() {
         <p className="max-w-xl text-sm text-slate-600">{t('How you signed in, where you are signed in, and anything unusual. Nothing here shows codes: we never store or show them.')}</p>
       </div>
       <ErrorNote error={error} />
-      {!d ? <OverviewSkeleton /> : (
+      {!d ? !error && <OverviewSkeleton /> : (
         <div className="space-y-5">
           {d.alerts.length > 0 && (
             <section aria-label={t('Alerts')} className="space-y-2">

@@ -49,7 +49,7 @@ export default function SoftwareArea() {
       <AreaHeader no="01" title={t('Software')} note={t('Your clinic’s account with us. Nothing here shows patient records or patient bills.')} />
       <ErrorNote error={error} />
       {done && <p role="status" className="mb-3 text-sm font-medium text-emerald-700">{done}</p>}
-      {!d || !sub ? <CardsSkeleton n={4} box="h-60" /> : (
+      {!d || !sub ? !error && <CardsSkeleton n={4} box="h-60" /> : (
         <div className="grid gap-4 lg:grid-cols-2">
           <section className="card space-y-3">
             <div className="flex items-center justify-between">

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, dateLabel, rupees } from '@/lib/api';
 import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
@@ -46,6 +46,13 @@ export default function SettingsPage() {
 }
 
 type Wrap = (fn: () => Promise<unknown>) => () => Promise<void>;
+
+/** Reads a section's data once when it opens. Says whether that failed, so its placeholder can go away. */
+function useFirstLoad(wrap: Wrap, load: () => Promise<unknown>) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { wrap(() => load().catch((e) => { setFailed(true); throw e; }))(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
+  return failed;
+}
 
 function ClinicProfile({ wrap, onSpecialty }: { wrap: Wrap; onSpecialty: (s: string) => void }) {
   const t = useT();
@@ -99,12 +106,12 @@ function Staff({ wrap }: { wrap: Wrap }) {
   const [emailFor, setEmailFor] = useState<{ id: string; email: string } | null>(null);
   const t = useT();
   const load = useCallback(() => api('/clinic/staff').then(setRows), []);
-  useEffect(() => { wrap(load)(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [load]);
+  const failed = useFirstLoad(wrap, load);
   return (
     <section className="card space-y-3">
       <h2 className="h2">{t('Staff')}</h2>
       <ul className="divide-y divide-slate-100 text-sm">
-        {rows === null && <li className="list-none"><LinesSkeleton /></li>}
+        {rows === null && !failed && <li className="list-none"><LinesSkeleton /></li>}
         {rows?.map((m) => (
           <li key={m.id} className="flex items-center justify-between py-2">
             <span>{m.user?.name ?? '—'} <span className="text-slate-400">+{m.user?.mobile}</span>
@@ -152,12 +159,12 @@ function Doctors({ wrap, specialty }: { wrap: Wrap; specialty: string | null }) 
   }, [specialty]);
   const [editing, setEditing] = useState<string | null>(null);
   const load = useCallback(() => api('/doctors').then(setRows), []);
-  useEffect(() => { wrap(load)(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [load]);
+  const failed = useFirstLoad(wrap, load);
   return (
     <section className="card space-y-3">
       <h2 className="h2">{t('Doctors and timings')}</h2>
       <div className="space-y-2">
-        {rows === null && <LinesSkeleton />}
+        {rows === null && !failed && <LinesSkeleton />}
         {rows?.map((d) => (
           <div key={d.id} className="rounded-lg border border-slate-200 p-3 text-sm">
             <div className="flex items-center justify-between">
@@ -230,12 +237,12 @@ function Holidays({ wrap }: { wrap: Wrap }) {
   const [rows, setRows] = useState<any[] | null>(null);
   const [f, setF] = useState({ date: '', reason: '' });
   const load = useCallback(() => api('/holidays').then(setRows), []);
-  useEffect(() => { wrap(load)(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [load]);
+  const failed = useFirstLoad(wrap, load);
   return (
     <section className="card space-y-3">
       <h2 className="h2">{t('Holidays')}</h2>
       <ul className="text-sm">
-        {rows === null && <li className="list-none"><LinesSkeleton /></li>}
+        {rows === null && !failed && <li className="list-none"><LinesSkeleton /></li>}
         {rows?.map((h) => (
           <li key={h.id} className="flex justify-between py-1">
             <span>{dateLabel(h.date.slice(0, 10))}{h.reason ? ` · ${h.reason}` : ''}{h.doctorId ? ` (${t('one doctor')})` : ''}</span>
@@ -263,20 +270,26 @@ const REMINDER_OPTIONS: [string, string][] = [
 function ReminderSettings({ wrap }: { wrap: Wrap }) {
   const t = useT();
   const [s, setS] = useState<Record<string, boolean> | null>(null);
-  useEffect(() => { wrap(() => api('/clinic').then((c) => setS(c.reminderSettings)))(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
-  if (!s) return <section className="card"><LinesSkeleton lines={6} /></section>;
+  // What was just ticked, shown over the saved settings until the server answers.
+  const [want, setWant] = useState<Record<string, boolean>>({});
+  // Saved one after the other: the server merges each change into the settings it already has.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const failed = useFirstLoad(wrap, () => api('/clinic').then((c) => setS(c.reminderSettings)));
+  const set = (k: string, on: boolean) => {
+    setWant((w) => ({ ...w, [k]: on }));
+    const save = queue.current.then(() => api('/clinic', { method: 'PATCH', json: { reminderSettings: { [k]: on } } }))
+      .then((c) => setS(c.reminderSettings))
+      .finally(() => setWant(({ [k]: _done, ...rest }) => rest));
+    queue.current = save.catch(() => undefined);
+    return save;
+  };
+  if (!s) return failed ? null : <section className="card"><LinesSkeleton lines={6} /></section>;
   return (
     <section className="card space-y-2">
       <h2 className="h2">{t('WhatsApp reminders')}</h2>
       {REMINDER_OPTIONS.map(([k, label]) => (
         <label key={k} className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-0.5" checked={!!s[k]} onChange={wrap(async () => {
-            // Ticks at once; goes back if the server says no.
-            const flip = (cur: Record<string, boolean> | null) => (cur ? { ...cur, [k]: !cur[k] } : cur);
-            setS(flip);
-            try { setS((await api('/clinic', { method: 'PATCH', json: { reminderSettings: { [k]: !s[k] } } })).reminderSettings); }
-            catch (e) { setS(flip); throw e; }
-          })} />
+          <input type="checkbox" className="mt-0.5" disabled={k in want} checked={want[k] ?? !!s[k]} onChange={(e) => wrap(() => set(k, e.target.checked))()} />
           {t(label)}
         </label>
       ))}
@@ -296,8 +309,8 @@ function PaymentSettings({ wrap }: { wrap: Wrap }) {
   const [form, setForm] = useState({ keyId: '', keySecret: '', webhookSecret: '' });
   const [saved, setSaved] = useState(false);
   const load = () => api<PaySettings>('/billing/settings').then((r) => { setS(r); setForm({ keyId: r.keyId ?? '', keySecret: '', webhookSecret: '' }); });
-  useEffect(() => { wrap(load)(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
-  if (!s) return <section className="card"><LinesSkeleton lines={6} /></section>;
+  const failed = useFirstLoad(wrap, load);
+  if (!s) return failed ? null : <section className="card"><LinesSkeleton lines={6} /></section>;
   return (
     <section className="card space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -350,14 +363,14 @@ function Packages({ wrap, specialty }: { wrap: Wrap; specialty: string | null })
   const [rows, setRows] = useState<Pkg[] | null>(null);
   const [f, setF] = useState(blankPkg);
   const load = useCallback(() => api<Pkg[]>('/packages?all=true').then(setRows), []);
-  useEffect(() => { wrap(load)(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [load]);
+  const failed = useFirstLoad(wrap, load);
   const price = toPaise(f.price);
   return (
     <section className="card space-y-3">
       <h2 className="h2">{t('Treatment packages')}</h2>
       <p className="text-sm text-slate-600">{t('For treatments done over several sittings or sessions, such as a course of physiotherapy, laser sessions or a root canal. The patient gets one bill and staff tick off each sitting.')}</p>
       <ul className="divide-y divide-slate-100 text-sm">
-        {rows === null && <li className="list-none"><LinesSkeleton /></li>}
+        {rows === null && !failed && <li className="list-none"><LinesSkeleton /></li>}
         {rows?.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
             <span className={p.active ? '' : 'text-slate-400 line-through'}>

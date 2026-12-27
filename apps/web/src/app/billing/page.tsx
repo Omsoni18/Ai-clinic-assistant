@@ -35,6 +35,7 @@ export default function BillingPage() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [daily, setDaily] = useState<Daily | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState({ rows: false, daily: false });
 
   const load = useCallback(() => {
     setError(null);
@@ -42,8 +43,8 @@ export default function BillingPage() {
     const q = filter === 'OPEN' ? '' : `?date=${date}${filter ? `&status=${filter}` : ''}`;
     api<Row[]>(`/billing/invoices${q}`)
       .then((r) => setRows(filter === 'OPEN' ? r.filter((x) => x.status === 'ISSUED' || x.status === 'PARTIALLY_PAID') : r))
-      .catch((e) => setError(e.message));
-    if (can(role, 'ACCOUNTANT')) api<Daily>(`/billing/reports/daily?date=${date}`).then(setDaily).catch((e) => setError(e.message));
+      .catch((e) => { setError(e.message); setFailed((f) => ({ ...f, rows: true })); });
+    if (can(role, 'ACCOUNTANT')) api<Daily>(`/billing/reports/daily?date=${date}`).then(setDaily).catch((e) => { setError(e.message); setFailed((f) => ({ ...f, daily: true })); });
   }, [date, filter, role]);
   useEffect(() => { if (role) load(); }, [load, role]);
 
@@ -68,7 +69,7 @@ export default function BillingPage() {
       </div>
       <ErrorNote error={error} />
 
-      {!daily && !error && filter !== 'OPEN' && can(role, 'ACCOUNTANT') && (
+      {!daily && !failed.daily && filter !== 'OPEN' && can(role, 'ACCOUNTANT') && (
         <Waiting className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => <div key={i} className="card h-[90px] space-y-2"><Bone className="h-3 w-20" /><Bone className="h-6 w-24" /><Bone className="h-3 w-16" /></div>)}
           <div className="card h-[232px] space-y-3 sm:col-span-2 sm:h-[104px] lg:col-span-4"><Bone className="h-3 w-32" /><Bone className="h-10 w-full" /></div>
@@ -101,7 +102,7 @@ export default function BillingPage() {
         ))}
       </div>
       <div className="card p-0">
-        {rows === null ? <RowsSkeleton />
+        {rows === null ? !failed.rows && <RowsSkeleton />
           : rows.length === 0 ? (
             <EmptyState icon="receipt" title={filter === 'OPEN' ? t('No unpaid bills') : t('No bills here.')}
               action={!filter && <Link href="/billing/new" className="btn-primary">{t('New bill')}</Link>}>

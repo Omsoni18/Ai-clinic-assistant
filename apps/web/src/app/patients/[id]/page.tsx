@@ -203,12 +203,14 @@ function Preferences({ p, onChange, onError }: { p: any; onChange: () => Promise
   const t = useT();
   // What was just ticked, shown until the server's answer arrives (or taken back if it refuses).
   const [want, setWant] = useState<{ remindersOptOut?: boolean; promoOptIn?: boolean }>({});
-  const busy = Object.keys(want).length > 0;
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setWant({}); }, [p]); // the patient was read again: that is the truth now
   const set = async (json: typeof want) => {
-    setWant(json);
+    setWant((w) => ({ ...w, ...json }));
+    setBusy(true);
     try { await api(`/patients/${p.id}/preferences`, { method: 'PATCH', json }); await onChange(); }
-    catch (e) { onError((e as Error).message); }
-    finally { setWant({}); }
+    catch (e) { setWant(({ ...w }) => { for (const k of Object.keys(json) as (keyof typeof json)[]) delete w[k]; return w; }); onError((e as Error).message); }
+    finally { setBusy(false); }
   };
   return (
     <section className="card space-y-2">

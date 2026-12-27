@@ -36,7 +36,8 @@ export function PatientPackages({ patientId, onError }: { patientId: string; onE
   const [note, setNote] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => api<PatientPackage[]>(`/patients/${patientId}/packages`).then(setList).catch((e) => onError(e.message)), [patientId, onError]);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => api<PatientPackage[]>(`/patients/${patientId}/packages`).then(setList).catch((e) => { setFailed(true); onError(e.message); }), [patientId, onError]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (selling && catalogue.length === 0) api<Pkg[]>('/packages').then(setCatalogue).catch((e) => onError(e.message)); }, [selling, catalogue.length, onError]);
 
@@ -45,7 +46,7 @@ export function PatientPackages({ patientId, onError }: { patientId: string; onE
     try { await fn(); await load(); } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
   };
 
-  if (!list) return <section className="card space-y-3"><h2 className="h2">{t('Treatment packages')}</h2><LinesSkeleton lines={1} /></section>;
+  if (!list) return <section className="card space-y-3"><h2 className="h2">{t('Treatment packages')}</h2>{!failed && <LinesSkeleton lines={1} />}</section>;
   return (
     <section className="card space-y-3">
       <div className="flex items-center justify-between">

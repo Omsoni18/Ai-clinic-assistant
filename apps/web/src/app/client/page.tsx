@@ -63,7 +63,7 @@ export default function ClientWorkspace() {
   return (
     <Shell hero={hero}>
       <ErrorNote error={error} />
-      {!data ? <CardsSkeleton n={3} grid="gap-4 md:grid-cols-3" box="h-72" /> : (
+      {!data ? !error && <CardsSkeleton n={3} grid="gap-4 md:grid-cols-3" box="h-72" /> : (
         <>
           <div className="grid gap-4 md:grid-cols-3">
             {AREAS.map((a, i) => {

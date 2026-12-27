@@ -56,7 +56,7 @@ export default function RemindersPage() {
       </div>
       <ErrorNote error={error} />
       <div className="card mt-3 p-0">
-        {rows === null ? <RowsSkeleton />
+        {rows === null ? !error && <RowsSkeleton />
           : rows.length === 0 ? filter
             ? <EmptyState icon="bell" title={t('No failed reminders.')} />
             : <EmptyState icon="bell" title={t('No reminders sent yet')}>{t('They go out a day and 2 hours before booked appointments, and around follow-up dates.')}</EmptyState>

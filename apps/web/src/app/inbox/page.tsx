@@ -7,6 +7,7 @@ import { ErrorNote, Shell } from '@/components/Shell';
 import { type Msg, Thread } from '@/components/Chat';
 import { useT } from '@/lib/i18n';
 import { Bone, EmptyState, RowsSkeleton, Waiting } from '@/components/States';
+import { useFreshReads } from '@/lib/fresh';
 
 interface Conv {
   id: string; waId: string; mode: 'BOT' | 'HUMAN'; alert: string | null; lastMessageAt: string;
@@ -15,9 +16,14 @@ interface Conv {
 
 export default function InboxPage() {
   const t = useT();
-  const [list, setList] = useState<Conv[] | null>(null);
+  const [saved, setSaved] = useState<Conv[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<Conv | null>(null);
+  // Changes still on their way to the server. They are laid over what the server last said, so a
+  // refused one is simply taken away and the chat is as it was, even without a connection.
+  const [changes, setChanges] = useState<{ key: number; chat: string; now: Partial<Conv> }[]>([]);
+  const withChanges = (c: Conv): Conv => changes.reduce((x, ch) => (ch.chat === c.id ? { ...x, ...ch.now } : x), c);
+  const list = saved && saved.map(withChanges);
   // Replies shown in the chat before the server has confirmed them.
   const [sending, setSending] = useState<(Msg & { chat: string })[]>([]);
   // One draft per chat, so words meant for one patient can never end up in another's box.
@@ -25,13 +31,20 @@ export default function InboxPage() {
   const text = (openId && drafts[openId]) || '';
   const [error, setError] = useState<string | null>(null);
 
-  const loadList = useCallback(() => api('/whatsapp/conversations').then(setList).catch((e) => setError(e.message)), []);
-  // Only the newest answer counts, so a slow one cannot replace a chat opened or changed since.
-  const newest = useRef(0);
+  const onScreen = useRef(openId);
+  onScreen.current = openId;
+
+  // A late answer must not undo a newer one, or replace a chat opened since.
+  const lists = useFreshReads();
+  const chats = useFreshReads();
+  const loadList = useCallback(() => {
+    const read = lists.ask();
+    return api('/whatsapp/conversations').then((l) => { if (lists.counts(read)) { lists.show(read); setSaved(l); } }).catch((e) => setError(e.message));
+  }, [lists]);
   const loadOpen = useCallback((id: string) => {
-    const mine = ++newest.current;
-    return api(`/whatsapp/conversations/${id}`).then((c) => { if (mine === newest.current) setLoaded(c); }).catch((e) => setError(e.message));
-  }, []);
+    const read = chats.ask();
+    return api(`/whatsapp/conversations/${id}`).then((c) => { if (onScreen.current === id && chats.counts(read)) { chats.show(read); setLoaded(c); } }).catch((e) => setError(e.message));
+  }, [chats]);
 
   useEffect(() => {
     loadList();
@@ -40,33 +53,40 @@ export default function InboxPage() {
     return () => clearInterval(timer);
   }, [loadList, loadOpen, openId]);
 
-  const open = loaded?.id === openId ? loaded : null;
-  const onScreen = useRef(openId);
-  onScreen.current = openId;
+  const open = loaded?.id === openId ? withChanges(loaded) : null;
+  const saving = !!open && changes.some((c) => c.chat === open.id);
 
-  /** Shows the change at once, sends it, then reads the chat again (which also undoes a refused change). */
-  const act = async (now: Partial<Conv>, fn: () => Promise<unknown>) => {
+  /** Shows the change at once and sends it. A refused change is taken back; either way the chat is then read again. */
+  const act = async (now: Partial<Conv>, send: () => Promise<Msg | null>) => {
     if (!open) return;
+    const chat = open.id;
+    const key = Date.now() + Math.random();
     setError(null);
-    newest.current++; // drop any answer already on its way: it does not know about this change
-    setLoaded({ ...open, ...now });
-    setList((l) => l && l.map((c) => (c.id === open.id ? { ...c, ...now } : c)));
-    try { await fn(); } catch (e) { setError((e as Error).message); }
-    // Another chat may have been opened meanwhile; then only the list needs reading again.
-    await Promise.all([onScreen.current === open.id && loadOpen(open.id), loadList()]);
+    setChanges((c) => [...c, { key, chat, now }]);
+    try {
+      const sent = await send();
+      // Accepted: keep it here too, so it stays on screen even if reading the chat again fails.
+      chats.drop(); lists.drop();
+      setLoaded((c) => (c?.id === chat ? { ...c, ...now, messages: sent && !c.messages.some((m) => m.id === sent.id) ? [...c.messages, sent] : c.messages } : c));
+      setSaved((l) => l && l.map((c) => (c.id === chat ? { ...c, ...now, messages: sent ? [sent] : c.messages } : c)));
+    } catch (e) { setError((e as Error).message); }
+    setChanges((c) => c.filter((x) => x.key !== key));
+    if (onScreen.current) loadOpen(onScreen.current); // perhaps another chat by now
+    loadList();
   };
 
   const reply = async () => {
-    if (!open || !text.trim()) return;
+    // One at a time per chat: a reply also takes the chat from the AI, so it must not cross "Hand back to AI".
+    if (!open || saving || !text.trim()) return;
     const msg = { id: `sending-${Date.now()}`, chat: open.id, direction: 'OUT', author: 'STAFF', kind: 'text', content: text, payload: null, status: 'sending', createdAt: new Date().toISOString() } as const;
     setDrafts((d) => ({ ...d, [msg.chat]: '' }));
     setSending((s) => [...s, msg]);
+    const settled = () => setSending((s) => s.filter((m) => m.id !== msg.id));
     await act({ mode: 'HUMAN', alert: null }, async () => {
-      try { await api(`/whatsapp/conversations/${msg.chat}/reply`, { method: 'POST', json: { text: msg.content } }); }
+      try { const sent = await api<Msg>(`/whatsapp/conversations/${msg.chat}/reply`, { method: 'POST', json: { text: msg.content } }); settled(); return sent; }
       // Not sent: the words go back in the box, unless something new is being typed.
-      catch (e) { setDrafts((d) => ({ ...d, [msg.chat]: d[msg.chat] || msg.content })); setSending((s) => s.filter((m) => m.id !== msg.id)); throw e; }
+      catch (e) { setDrafts((d) => ({ ...d, [msg.chat]: d[msg.chat] || msg.content })); settled(); throw e; }
     });
-    setSending((s) => s.filter((m) => m.id !== msg.id));
   };
 
   return (
@@ -111,15 +131,15 @@ export default function InboxPage() {
                   <div className="text-xs text-slate-500">+{open.waId} · {open.mode === 'BOT' ? t('AI is replying') : t('Staff is handling this chat')}</div>
                 </div>
                 <div className="flex gap-2">
-                  {open.alert && <button className="btn-secondary btn-sm" onClick={() => act({ alert: null }, () => api(`/whatsapp/conversations/${open.id}/clear-alert`, { method: 'POST' }))}>{t('Mark handled')}</button>}
-                  {open.mode === 'HUMAN' && <button className="btn-secondary btn-sm" onClick={() => act({ mode: 'BOT', alert: null }, () => api(`/whatsapp/conversations/${open.id}/release`, { method: 'POST' }))}>{t('Hand back to AI')}</button>}
+                  {open.alert && <button className="btn-secondary btn-sm" disabled={saving} onClick={() => act({ alert: null }, () => api(`/whatsapp/conversations/${open.id}/clear-alert`, { method: 'POST' }).then(() => null))}>{t('Mark handled')}</button>}
+                  {open.mode === 'HUMAN' && <button className="btn-secondary btn-sm" disabled={saving} onClick={() => act({ mode: 'BOT', alert: null }, () => api(`/whatsapp/conversations/${open.id}/release`, { method: 'POST' }).then(() => null))}>{t('Hand back to AI')}</button>}
                 </div>
               </div>
               {open.alert && <div className={`px-4 py-2 text-sm ${/^(EMERGENCY|URGENT)/.test(open.alert) ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>{open.alert}</div>}
               <div className="flex-1 overflow-y-auto bg-[#efeae2] p-4"><Thread messages={[...open.messages, ...sending.filter((m) => m.chat === open.id)]} /></div>
               <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); reply(); }}>
                 <input className="input" placeholder={t('Reply as clinic staff (the AI pauses for this chat)')} value={text} onChange={(e) => setDrafts({ ...drafts, [open.id]: e.target.value })} />
-                <button className="btn-primary">{t('Send')}</button>
+                <button className="btn-primary" disabled={saving}>{t('Send')}</button>
               </form>
             </>
           )}

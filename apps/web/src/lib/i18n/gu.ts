@@ -216,6 +216,7 @@ export const gu: Record<string, string> = {
   'Prescription PDF': 'પ્રિસ્ક્રિપ્શન PDF',
   'Bill': 'બિલ',
   'Sent to {to}': '{to} પર મોકલ્યું',
+  'Removing…': 'દૂર કરી રહ્યા છીએ…',
   'Sending…': 'મોકલી રહ્યા છીએ…',
   'Resend prescription': 'પ્રિસ્ક્રિપ્શન ફરી મોકલો',
   'Clinical profile': 'આરોગ્ય માહિતી',

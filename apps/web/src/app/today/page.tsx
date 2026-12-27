@@ -10,6 +10,7 @@ import { useT } from '@/lib/i18n';
 import { WaitlistPanel } from '@/components/WaitlistPanel';
 import { ShaderGradient, Spotlight } from '@/components/Paper';
 import { Bone, EmptyState, Waiting } from '@/components/States';
+import { useFreshReads } from '@/lib/fresh';
 
 interface Appt {
   id: string; token: number; status: string; source: string; startsAt: string; confirmedAt: string | null;
@@ -45,6 +46,7 @@ export default function TodayPage() {
   const [pending, setPending] = useState<Record<string, string>>({});
   const rows = saved && saved.map((a) => (pending[a.id] ? { ...a, status: pending[a.id] } : a));
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false); // the queue itself could not be read
   const [tick, setTick] = useState(0);
   // Cancelling cannot be undone, so the row asks first.
   const [cancelling, setCancelling] = useState<string | null>(null);
@@ -66,23 +68,31 @@ export default function TodayPage() {
   // Last queue seen, kept only for this browser tab (sessionStorage) so a shared desk computer
   // does not keep patient names after the tab is closed.
   const [savedAt, setSavedAt] = useState<string | null>(null);
-  // Only the newest answer counts: a slow, older one must not bring back what was just changed.
-  const newest = useRef(0);
+  // A slow, older answer must not bring back what was just changed, or another day's queue.
+  const reads = useFreshReads();
+  const showing = useRef('');
+  showing.current = `${date} ${doctorId}`;
   const load = useCallback(() => {
-    const mine = ++newest.current;
+    const read = reads.ask();
+    const counts = () => showing.current === `${date} ${doctorId}` && reads.counts(read);
     const q = new URLSearchParams({ date, ...(doctorId ? { doctorId } : {}) });
     const key = `today-queue:${session?.clinicId}:${q}`;
     api(`/appointments/queue?${q}`).then((r) => {
-      if (mine !== newest.current) return;
+      if (!counts()) return;
+      reads.show(read);
       setSaved(r); setTick((x) => x + 1); setSavedAt(null); setError(null);
       try { sessionStorage.setItem(key, JSON.stringify({ at: new Date().toISOString(), rows: r })); } catch { /* storage full or blocked */ }
     }).catch((e) => {
-      if (mine !== newest.current) return;
+      if (!counts()) return;
+      setFailed(true);
       const cached = (() => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } })();
       if (cached && !navigator.onLine) { setSaved(cached.rows); setSavedAt(cached.at); return; }
       setError(e.message);
     });
-  }, [date, doctorId, session?.clinicId]);
+  }, [date, doctorId, session?.clinicId, reads]);
+  // For use after a save: by then another day or doctor may have been picked.
+  const reload = useRef(load);
+  reload.current = load;
 
   useEffect(() => {
     if (role === 'ACCOUNTANT') return;
@@ -92,13 +102,15 @@ export default function TodayPage() {
   }, [load, role, online]);
 
   const setStatus = async (id: string, status: string) => {
+    if (pending[id]) return; // its last change is still being saved
     setError(null);
     if (!navigator.onLine) { setError(t('Changes are paused until you are back online.')); return; }
     setPending((p) => ({ ...p, [id]: status }));
     try {
       await api(`/appointments/${id}/status`, { method: 'PATCH', json: { status } });
+      reads.drop();
       setSaved((r) => r && r.map((a) => (a.id === id ? { ...a, status } : a)));
-      load();
+      reload.current();
     } catch (e) { setError((e as Error).message); }
     finally { setPending(({ [id]: _done, ...rest }) => rest); }
   };
@@ -134,7 +146,7 @@ export default function TodayPage() {
         </h1>
         <p className="mt-3 max-w-md text-[15px] sm:mt-6 leading-relaxed text-steel sm:text-base">
           {/* No zeros before the queue is known: they would read as an empty day. */}
-          {rows || error ? t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts) : <Bone className="my-1 h-4 w-72 max-w-full" />}
+          {rows || failed ? t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts) : <Bone className="my-1 h-4 w-72 max-w-full" />}
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-7">
           {can(role, 'RECEPTIONIST', 'DOCTOR') && (
@@ -230,7 +242,7 @@ export default function TodayPage() {
           </div>
         </div>
         {rows === null ? (
-          !error && <QueueSkeleton />
+          !failed && <QueueSkeleton />
         ) : rows.length === 0 ? (
           <EmptyState icon="calendar" title={t('No appointments for this day.')}
             action={doctorId && role !== 'DOCTOR' ? <button className="btn-secondary" onClick={() => setDoctorId('')}>{t('All doctors')}</button>
@@ -308,7 +320,8 @@ export default function TodayPage() {
                       </button>
                     )}
                     {['CHECKED_IN', 'IN_CONSULTATION', 'DONE'].includes(a.status) && can(role, 'RECEPTIONIST') && (
-                      <Link className="btn-secondary btn-sm"
+                      // No bill until the server has accepted the check-in: a bill cannot be undone here.
+                      pending[a.id] ? <button className="btn-secondary btn-sm">{t('Bill')}</button> : <Link className="btn-secondary btn-sm"
                         href={`/billing/new?${new URLSearchParams({ appointmentId: a.id, patientId: a.patient.id, name: a.patient.name, mobile: a.patient.mobile, doctorId: a.doctor.id })}`}>
                         {t('Bill')}
                       </Link>

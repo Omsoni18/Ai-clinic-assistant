@@ -52,7 +52,7 @@ export default function FinanceArea() {
         <Link href="/billing" className="btn-primary ml-auto">{t('Open billing')}</Link>
       </form>
       <ErrorNote error={error} />
-      {!d || !b ? <OverviewSkeleton /> : (
+      {!d || !b ? !error && <OverviewSkeleton /> : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
             <Stat label={t('Billed')} value={rupees(b.billedPaise)} />

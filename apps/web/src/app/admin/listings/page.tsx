@@ -36,7 +36,7 @@ export default function ListingsAdmin() {
       </div>
       <p className="mt-2 max-w-3xl text-sm text-slate-600">{t('Check each detail before verifying: call the phone number, match the address and map location, and for healthcare check each doctor’s registration with the state council. Write what you checked in the note; it goes to the audit log.')}</p>
       <ErrorNote error={error} />
-      {!rows ? <div className="mt-4"><CardsSkeleton n={3} grid="gap-4" box="h-44" /></div> : rows.length === 0 ? <div className="mt-4"><EmptyState icon="file" framed title={t('No organisation has asked to be listed.')} /></div> : (
+      {!rows ? !error && <div className="mt-4"><CardsSkeleton n={3} grid="gap-4" box="h-44" /></div> : rows.length === 0 ? <div className="mt-4"><EmptyState icon="file" framed title={t('No organisation has asked to be listed.')} /></div> : (
         <div className="mt-4 grid gap-4">
           {rows.map((r) => (
             <div key={r.id} className="card space-y-2">

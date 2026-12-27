@@ -216,6 +216,7 @@ export const hi: Record<string, string> = {
   'Prescription PDF': 'पर्चे का PDF',
   'Bill': 'बिल',
   'Sent to {to}': '{to} पर भेजा',
+  'Removing…': 'हटा रहे हैं…',
   'Sending…': 'भेज रहे हैं…',
   'Resend prescription': 'पर्चा फिर भेजें',
   'Clinical profile': 'स्वास्थ्य जानकारी',
