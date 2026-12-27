@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, dateLabel } from '@/lib/api';
 import { can, useSession, useBusiness } from '@/lib/session';
 import { tk, useT } from '@/lib/i18n';
+import { LinesSkeleton } from '@/components/States';
 
 interface PFile { id: string; kind: string; title: string; mimeType: string; sizeBytes: number; createdAt: string; visitId: string | null; uploadedBy: string | null }
 
@@ -83,7 +84,7 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
         <p className="text-xs text-slate-500">{t('PDF, JPG, PNG or WebP, up to 10 MB. Stored encrypted.')}</p>
         <button className="btn-primary btn-sm" disabled={busy} onClick={upload}>{busy ? t('Uploading…') : t('Upload')}</button>
       </div>
-      {files === null ? null : files.length === 0 ? (
+      {files === null ? <LinesSkeleton lines={1} /> : files.length === 0 ? (
         <p className="text-sm text-slate-500">{t('No files yet.')}</p>
       ) : (
         <ul className="divide-y divide-slate-100 text-sm">

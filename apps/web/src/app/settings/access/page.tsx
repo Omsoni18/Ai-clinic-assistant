@@ -6,6 +6,7 @@ import { api, dateLabel } from '@/lib/api';
 import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
 import { CodeStatus, type CodeRow, HistoryTable, type HistoryRow, ShownOnce } from '@/components/admin/AccessManagement';
+import { CardsSkeleton } from '@/components/States';
 
 interface Overview { needsCode: boolean; type: 'HOSPITAL' | 'CLINIC' | 'CLIENT'; codes: CodeRow[]; history: HistoryRow[] }
 const STAFF_ROLES = ['DOCTOR', 'RECEPTIONIST', 'NURSE', 'ACCOUNTANT'] as const;
@@ -33,8 +34,9 @@ export default function AccessPage() {
       <h1 className="h1 mb-4 mt-2">{t('Access codes')}</h1>
       <ErrorNote error={error} />
       <ShownOnce code={shown} onClose={() => setShown(null)} />
+      {!o && !error && <CardsSkeleton n={2} box="h-56" />}
       {o?.needsCode && (
-        <div className="mt-3 grid gap-4 lg:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-2">
           <section className="card space-y-3">
             <h2 className="h2">{o.type === 'HOSPITAL' ? t('Hospital sign-in code') : o.type === 'CLIENT' ? t('Client sign-in code') : t('Clinic sign-in code')}</h2>
             <p className="text-sm text-slate-600">{o.type === 'HOSPITAL' ? t('Your staff enter this code after their SMS code in the Hospital portal.') : o.type === 'CLIENT' ? t('Your team enter this code after their SMS code in the Client portal.') : t('Your staff enter this code after their SMS code in the Clinic portal.')}</p>

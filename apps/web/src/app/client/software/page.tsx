@@ -6,7 +6,8 @@ import { api, dateLabel, rupees, timeIST } from '@/lib/api';
 import { SUB_STATUS, CYCLE_LABEL } from '@/lib/plans';
 import { tk, useT } from '@/lib/i18n';
 import { ErrorNote, ROLE_LABEL, Shell } from '@/components/Shell';
-import { AreaHeader, Dot, Loading, Stat } from '@/components/ClientUi';
+import { AreaHeader, Dot, Stat } from '@/components/ClientUi';
+import { CardsSkeleton } from '@/components/States';
 
 interface Ticket { id: string; kind: string; subject: string; body: string; status: string; reply: string | null; requestedPlan: string | null; createdAt: string }
 interface Software {
@@ -48,7 +49,7 @@ export default function SoftwareArea() {
       <AreaHeader no="01" title={t('Software')} note={t('Your clinic’s account with us. Nothing here shows patient records or patient bills.')} />
       <ErrorNote error={error} />
       {done && <p role="status" className="mb-3 text-sm font-medium text-emerald-700">{done}</p>}
-      {!d || !sub ? <Loading /> : (
+      {!d || !sub ? <CardsSkeleton n={4} box="h-60" /> : (
         <div className="grid gap-4 lg:grid-cols-2">
           <section className="card space-y-3">
             <div className="flex items-center justify-between">

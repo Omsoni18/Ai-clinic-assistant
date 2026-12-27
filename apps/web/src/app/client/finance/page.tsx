@@ -6,8 +6,9 @@ import { api, dateLabel, rupees, todayIST } from '@/lib/api';
 import { CYCLE_LABEL, SUB_STATUS } from '@/lib/plans';
 import { tk, useT } from '@/lib/i18n';
 import { ErrorNote, Shell } from '@/components/Shell';
-import { AreaHeader, Loading, Stat } from '@/components/ClientUi';
+import { AreaHeader, Stat } from '@/components/ClientUi';
 import { LockIcon } from '@/components/StepUp';
+import { OverviewSkeleton } from '@/components/States';
 
 interface Finance {
   clinicBilling: {
@@ -51,7 +52,7 @@ export default function FinanceArea() {
         <Link href="/billing" className="btn-primary ml-auto">{t('Open billing')}</Link>
       </form>
       <ErrorNote error={error} />
-      {!d || !b ? <Loading /> : (
+      {!d || !b ? <OverviewSkeleton /> : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
             <Stat label={t('Billed')} value={rupees(b.billedPaise)} />

@@ -9,6 +9,7 @@ import { ErrorNote, Shell, STATUS_LABEL, STATUS_STYLE } from '@/components/Shell
 import { useT } from '@/lib/i18n';
 import { WaitlistPanel } from '@/components/WaitlistPanel';
 import { ShaderGradient, Spotlight } from '@/components/Paper';
+import { Bone, EmptyState, Waiting } from '@/components/States';
 
 interface Appt {
   id: string; token: number; status: string; source: string; startsAt: string; confirmedAt: string | null;
@@ -38,7 +39,11 @@ export default function TodayPage() {
   const [date, setDate] = useState(todayIST());
   const [doctors, setDoctors] = useState<{ id: string; name: string }[]>([]);
   const [doctorId, setDoctorId] = useState('');
-  const [rows, setRows] = useState<Appt[] | null>(null);
+  const [saved, setSaved] = useState<Appt[] | null>(null);
+  // Status changes still on their way to the server, by appointment. The queue shows them at once;
+  // a refused one is dropped, which puts the row back as it was.
+  const [pending, setPending] = useState<Record<string, string>>({});
+  const rows = saved && saved.map((a) => (pending[a.id] ? { ...a, status: pending[a.id] } : a));
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   // Cancelling cannot be undone, so the row asks first.
@@ -61,15 +66,20 @@ export default function TodayPage() {
   // Last queue seen, kept only for this browser tab (sessionStorage) so a shared desk computer
   // does not keep patient names after the tab is closed.
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  // Only the newest answer counts: a slow, older one must not bring back what was just changed.
+  const newest = useRef(0);
   const load = useCallback(() => {
+    const mine = ++newest.current;
     const q = new URLSearchParams({ date, ...(doctorId ? { doctorId } : {}) });
     const key = `today-queue:${session?.clinicId}:${q}`;
     api(`/appointments/queue?${q}`).then((r) => {
-      setRows(r); setTick((x) => x + 1); setSavedAt(null); setError(null);
+      if (mine !== newest.current) return;
+      setSaved(r); setTick((x) => x + 1); setSavedAt(null); setError(null);
       try { sessionStorage.setItem(key, JSON.stringify({ at: new Date().toISOString(), rows: r })); } catch { /* storage full or blocked */ }
     }).catch((e) => {
+      if (mine !== newest.current) return;
       const cached = (() => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null'); } catch { return null; } })();
-      if (cached && !navigator.onLine) { setRows(cached.rows); setSavedAt(cached.at); return; }
+      if (cached && !navigator.onLine) { setSaved(cached.rows); setSavedAt(cached.at); return; }
       setError(e.message);
     });
   }, [date, doctorId, session?.clinicId]);
@@ -84,8 +94,13 @@ export default function TodayPage() {
   const setStatus = async (id: string, status: string) => {
     setError(null);
     if (!navigator.onLine) { setError(t('Changes are paused until you are back online.')); return; }
-    try { await api(`/appointments/${id}/status`, { method: 'PATCH', json: { status } }); load(); }
-    catch (e) { setError((e as Error).message); }
+    setPending((p) => ({ ...p, [id]: status }));
+    try {
+      await api(`/appointments/${id}/status`, { method: 'PATCH', json: { status } });
+      setSaved((r) => r && r.map((a) => (a.id === id ? { ...a, status } : a)));
+      load();
+    } catch (e) { setError((e as Error).message); }
+    finally { setPending(({ [id]: _done, ...rest }) => rest); }
   };
 
   const all = rows ?? [];
@@ -118,7 +133,8 @@ export default function TodayPage() {
           {isToday && userName ? <Greeting name={firstName(userName)} /> : <span className="animate-blur-in inline-block">{dateLabel(date)}</span>}
         </h1>
         <p className="mt-3 max-w-md text-[15px] sm:mt-6 leading-relaxed text-steel sm:text-base">
-          {t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts)}
+          {/* No zeros before the queue is known: they would read as an empty day. */}
+          {rows || error ? t('{total} patients · {waiting} waiting · {done} done · {noShow} no-show', counts) : <Bone className="my-1 h-4 w-72 max-w-full" />}
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-3 sm:mt-7">
           {can(role, 'RECEPTIONIST', 'DOCTOR') && (
@@ -214,9 +230,13 @@ export default function TodayPage() {
           </div>
         </div>
         {rows === null ? (
-          !error && <p role="status" className="border-b-[0.8px] border-ink/20 py-12 text-center text-sm text-muted">{t('Loading…')}</p>
+          !error && <QueueSkeleton />
         ) : rows.length === 0 ? (
-          <p className="border-b-[0.8px] border-ink/20 py-12 text-center text-sm text-muted">{t('No appointments for this day.')}</p>
+          <EmptyState icon="calendar" title={t('No appointments for this day.')}
+            action={doctorId && role !== 'DOCTOR' ? <button className="btn-secondary" onClick={() => setDoctorId('')}>{t('All doctors')}</button>
+              : can(role, 'RECEPTIONIST', 'DOCTOR') && <Link href="/book" className="btn-primary">{t('+ Book / walk-in')}</Link>}>
+            {t('People you book or add as walk-ins show here with their token.')}
+          </EmptyState>
         ) : (
           <ol>
             {ordered.map((a, i) => (
@@ -251,7 +271,8 @@ export default function TodayPage() {
                       {a.confirmedAt && a.status === 'BOOKED' && <span className="badge border border-ink/25 text-ink/70" title={t('Patient confirmed on WhatsApp')}>✓ {t('Confirmed')}</span>}
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 empty:hidden md:ml-auto md:justify-end">
+                  {/* Buttons wait while this row's last change is being saved. */}
+                  <fieldset disabled={!!pending[a.id]} className="flex min-w-0 flex-wrap gap-1.5 empty:hidden md:ml-auto md:justify-end">
                     {a.status === 'BOOKED' && cancelling === a.id && (
                       <div role="group" aria-label={t('Cancel this appointment?')} className="flex flex-wrap items-center gap-1.5">
                         <span className="mr-1 text-sm font-semibold">{t('Cancel this appointment?')}</span>
@@ -295,7 +316,7 @@ export default function TodayPage() {
                     {a.status === 'DONE' && a.visit?.prescription?.status === 'SIGNED' && role === 'RECEPTIONIST' && (
                       <ResendButton rxId={a.visit.prescription.id} onError={setError} />
                     )}
-                  </div>
+                  </fieldset>
                 </div>
               </li>
               </Fragment>
@@ -306,6 +327,24 @@ export default function TodayPage() {
       <WaitlistPanel date={date} doctorId={doctorId} refresh={tick} onError={setError} />
       </div>
     </Shell>
+  );
+}
+
+/** Queue rows before the queue arrives: token, name and buttons. */
+function QueueSkeleton() {
+  return (
+    <Waiting>
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="flex items-start gap-3 border-b-[0.8px] border-ink/20 px-2 py-4 sm:gap-5 sm:px-3 md:items-center">
+          <Bone className="h-8 w-10 shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col gap-2 md:flex-row md:items-center md:gap-4">
+            <div className="space-y-2 md:w-52"><Bone className="h-4 w-36" /><Bone className="h-3 w-44 max-w-full" /></div>
+            <Bone className="h-4 w-40 md:w-48" />
+            <Bone className="h-8 w-48 max-w-full !rounded-full md:ml-auto" />
+          </div>
+        </div>
+      ))}
+    </Waiting>
   );
 }
 

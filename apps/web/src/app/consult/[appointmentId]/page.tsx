@@ -9,6 +9,7 @@ import { VisitCard } from '@/components/VisitCard';
 import { PatientFiles } from '@/components/PatientFiles';
 import { tk, useT } from '@/lib/i18n';
 import { usePageTitle } from '@/lib/page-title';
+import { CardsSkeleton } from '@/components/States';
 
 interface Med {
   name: string; strength: string | null; form: string | null; dose: string | null; frequency: string | null;
@@ -50,7 +51,7 @@ export default function ConsultPage() {
       <ErrorNote error={error} />
       {error
         ? <button className="btn-secondary mt-4" onClick={() => router.push('/today')}>{t('Back to queue')}</button>
-        : <p role="status" className="text-sm text-slate-500">{t('Opening visit…')}</p>}
+        : <CardsSkeleton box="h-72" />}
     </Shell>
   );
   const p = visit.patient;

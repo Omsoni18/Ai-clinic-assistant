@@ -1,10 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { type Msg, Thread } from '@/components/Chat';
 import { useT } from '@/lib/i18n';
+import { Bone, EmptyState, RowsSkeleton, Waiting } from '@/components/States';
 
 interface Conv {
   id: string; waId: string; mode: 'BOT' | 'HUMAN'; alert: string | null; lastMessageAt: string;
@@ -14,22 +16,57 @@ interface Conv {
 export default function InboxPage() {
   const t = useT();
   const [list, setList] = useState<Conv[] | null>(null);
-  const [open, setOpen] = useState<Conv | null>(null);
-  const [text, setText] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<Conv | null>(null);
+  // Replies shown in the chat before the server has confirmed them.
+  const [sending, setSending] = useState<(Msg & { chat: string })[]>([]);
+  // One draft per chat, so words meant for one patient can never end up in another's box.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const text = (openId && drafts[openId]) || '';
   const [error, setError] = useState<string | null>(null);
 
   const loadList = useCallback(() => api('/whatsapp/conversations').then(setList).catch((e) => setError(e.message)), []);
-  const loadOpen = useCallback((id: string) => api(`/whatsapp/conversations/${id}`).then(setOpen).catch((e) => setError(e.message)), []);
+  // Only the newest answer counts, so a slow one cannot replace a chat opened or changed since.
+  const newest = useRef(0);
+  const loadOpen = useCallback((id: string) => {
+    const mine = ++newest.current;
+    return api(`/whatsapp/conversations/${id}`).then((c) => { if (mine === newest.current) setLoaded(c); }).catch((e) => setError(e.message));
+  }, []);
 
   useEffect(() => {
     loadList();
-    const timer = setInterval(() => { loadList(); if (open) loadOpen(open.id); }, 8000);
+    if (openId) loadOpen(openId);
+    const timer = setInterval(() => { loadList(); if (openId) loadOpen(openId); }, 8000);
     return () => clearInterval(timer);
-  }, [loadList, loadOpen, open]);
+  }, [loadList, loadOpen, openId]);
 
-  const act = async (fn: () => Promise<unknown>) => {
+  const open = loaded?.id === openId ? loaded : null;
+  const onScreen = useRef(openId);
+  onScreen.current = openId;
+
+  /** Shows the change at once, sends it, then reads the chat again (which also undoes a refused change). */
+  const act = async (now: Partial<Conv>, fn: () => Promise<unknown>) => {
+    if (!open) return;
     setError(null);
-    try { await fn(); if (open) await loadOpen(open.id); await loadList(); } catch (e) { setError((e as Error).message); }
+    newest.current++; // drop any answer already on its way: it does not know about this change
+    setLoaded({ ...open, ...now });
+    setList((l) => l && l.map((c) => (c.id === open.id ? { ...c, ...now } : c)));
+    try { await fn(); } catch (e) { setError((e as Error).message); }
+    // Another chat may have been opened meanwhile; then only the list needs reading again.
+    await Promise.all([onScreen.current === open.id && loadOpen(open.id), loadList()]);
+  };
+
+  const reply = async () => {
+    if (!open || !text.trim()) return;
+    const msg = { id: `sending-${Date.now()}`, chat: open.id, direction: 'OUT', author: 'STAFF', kind: 'text', content: text, payload: null, status: 'sending', createdAt: new Date().toISOString() } as const;
+    setDrafts((d) => ({ ...d, [msg.chat]: '' }));
+    setSending((s) => [...s, msg]);
+    await act({ mode: 'HUMAN', alert: null }, async () => {
+      try { await api(`/whatsapp/conversations/${msg.chat}/reply`, { method: 'POST', json: { text: msg.content } }); }
+      // Not sent: the words go back in the box, unless something new is being typed.
+      catch (e) { setDrafts((d) => ({ ...d, [msg.chat]: d[msg.chat] || msg.content })); setSending((s) => s.filter((m) => m.id !== msg.id)); throw e; }
+    });
+    setSending((s) => s.filter((m) => m.id !== msg.id));
   };
 
   return (
@@ -38,12 +75,16 @@ export default function InboxPage() {
       <ErrorNote error={error} />
       <div className="mt-3 grid h-[calc(100vh-12rem)] gap-4 lg:grid-cols-[22rem_1fr]">
         {/* Phones show either the list or the open chat; larger screens show both. */}
-        <div className={`card overflow-y-auto p-0 ${open ? 'max-lg:hidden' : ''}`}>
-          {list === null && !error && <p role="status" className="p-6 text-sm text-slate-500">{t('Loading…')}</p>}
-          {list?.length === 0 && <p className="p-6 text-sm text-slate-500">{t('No chats yet. Try the Simulator.')}</p>}
+        <div className={`card overflow-y-auto p-0 ${openId ? 'max-lg:hidden' : ''}`}>
+          {list === null && !error && <RowsSkeleton />}
+          {list?.length === 0 && (
+            <EmptyState icon="chat" title={t('No chats yet')} action={<Link href="/simulator" className="btn-secondary">{t('Try the simulator')}</Link>}>
+              {t('When a patient messages the clinic on WhatsApp, the chat opens here.')}
+            </EmptyState>
+          )}
           {list?.map((c) => (
-            <button key={c.id} onClick={() => loadOpen(c.id)}
-              className={`block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${open?.id === c.id ? 'bg-brand-50' : ''}`}>
+            <button key={c.id} onClick={() => setOpenId(c.id)}
+              className={`block w-full border-b border-slate-100 px-4 py-3 text-left hover:bg-slate-50 ${openId === c.id ? 'bg-brand-50' : ''}`}>
               <div className="flex items-center justify-between">
                 <span className="font-medium">{c.patient?.name ?? `+${c.waId}`}</span>
                 <span className="text-xs text-slate-400">{dateLabel(c.lastMessageAt)} {timeIST(c.lastMessageAt)}</span>
@@ -53,28 +94,31 @@ export default function InboxPage() {
             </button>
           ))}
         </div>
-        <div className={`card flex min-h-0 flex-col p-0 ${open ? '' : 'max-lg:hidden'}`}>
-          {!open ? <p className="m-auto text-sm text-slate-500">{t('Pick a chat')}</p> : (
+        <div className={`card flex min-h-0 flex-col p-0 ${openId ? '' : 'max-lg:hidden'}`}>
+          {!openId ? (
+            !!list?.length && <div className="m-auto"><EmptyState icon="chat" title={t('Pick a chat')}>{t('Choose someone from the list to read and reply.')}</EmptyState></div>
+          ) : !open ? (
+            <Waiting className="space-y-3 p-4">
+              <button className="text-sm text-brand-700 lg:hidden" onClick={() => setOpenId(null)}>← {t('All chats')}</button>
+              <Bone className="h-12 w-3/5" /><Bone className="ml-auto h-16 w-2/3" /><Bone className="h-10 w-1/2" />
+            </Waiting>
+          ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                <button className="text-sm text-brand-700 lg:hidden" onClick={() => setOpen(null)}>← {t('All chats')}</button>
+                <button className="text-sm text-brand-700 lg:hidden" onClick={() => setOpenId(null)}>← {t('All chats')}</button>
                 <div className="min-w-0 flex-1">
                   <div className="font-medium">{open.patient?.name ?? `+${open.waId}`}</div>
                   <div className="text-xs text-slate-500">+{open.waId} · {open.mode === 'BOT' ? t('AI is replying') : t('Staff is handling this chat')}</div>
                 </div>
                 <div className="flex gap-2">
-                  {open.alert && <button className="btn-secondary btn-sm" onClick={() => act(() => api(`/whatsapp/conversations/${open.id}/clear-alert`, { method: 'POST' }))}>{t('Mark handled')}</button>}
-                  {open.mode === 'HUMAN' && <button className="btn-secondary btn-sm" onClick={() => act(() => api(`/whatsapp/conversations/${open.id}/release`, { method: 'POST' }))}>{t('Hand back to AI')}</button>}
+                  {open.alert && <button className="btn-secondary btn-sm" onClick={() => act({ alert: null }, () => api(`/whatsapp/conversations/${open.id}/clear-alert`, { method: 'POST' }))}>{t('Mark handled')}</button>}
+                  {open.mode === 'HUMAN' && <button className="btn-secondary btn-sm" onClick={() => act({ mode: 'BOT', alert: null }, () => api(`/whatsapp/conversations/${open.id}/release`, { method: 'POST' }))}>{t('Hand back to AI')}</button>}
                 </div>
               </div>
               {open.alert && <div className={`px-4 py-2 text-sm ${/^(EMERGENCY|URGENT)/.test(open.alert) ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>{open.alert}</div>}
-              <div className="flex-1 overflow-y-auto bg-[#efeae2] p-4"><Thread messages={open.messages} /></div>
-              <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => {
-                e.preventDefault();
-                if (!text.trim()) return;
-                act(() => api(`/whatsapp/conversations/${open.id}/reply`, { method: 'POST', json: { text } })).then(() => setText(''));
-              }}>
-                <input className="input" placeholder={t('Reply as clinic staff (the AI pauses for this chat)')} value={text} onChange={(e) => setText(e.target.value)} />
+              <div className="flex-1 overflow-y-auto bg-[#efeae2] p-4"><Thread messages={[...open.messages, ...sending.filter((m) => m.chat === open.id)]} /></div>
+              <form className="flex gap-2 border-t border-slate-100 p-3" onSubmit={(e) => { e.preventDefault(); reply(); }}>
+                <input className="input" placeholder={t('Reply as clinic staff (the AI pauses for this chat)')} value={text} onChange={(e) => setDrafts({ ...drafts, [open.id]: e.target.value })} />
                 <button className="btn-primary">{t('Send')}</button>
               </form>
             </>

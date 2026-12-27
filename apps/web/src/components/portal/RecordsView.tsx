@@ -7,6 +7,7 @@ import { LinkClinics, type Links } from '@/components/portal/LinkClinics';
 import { PageTitle, PortalShell } from '@/components/portal/PortalShell';
 import { tk, useT } from '@/lib/i18n';
 import { safeHref } from '@/lib/safe-url';
+import { CardsSkeleton, EmptyState, LinesSkeleton } from '@/components/States';
 
 interface ClinicRecords {
   clinic: { id: string; name: string; city: string | null; address: string | null; phone: string | null; mapUrl: string | null };
@@ -36,10 +37,8 @@ export function RecordsView({ invoicesOnly = false }: { invoicesOnly?: boolean }
   const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => Promise.all([
-    api('/portal').then(setData),
-    api<Links>('/portal/links').then(setLinks),
-  ]).catch((e) => setError(e.message)), []);
+  // Shown together: the "link your records" box sits above the records and would push them down.
+  const load = useCallback(() => Promise.all([api('/portal'), api<Links>('/portal/links')]).then(([d, l]) => { setLinks(l); setData(d); }).catch((e) => setError(e.message)), []);
   useEffect(() => { load(); }, [load]);
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -53,13 +52,10 @@ export function RecordsView({ invoicesOnly = false }: { invoicesOnly?: boolean }
       <div className="mb-8"><PageTitle title={invoicesOnly ? t('Invoices') : t('Health Records')} note={invoicesOnly ? t('Bills from providers you linked to your number.') : t('Prescriptions and bills from providers you linked to your number.')} /></div>
       <ErrorNote error={error} />
       {links && links.available.length > 0 && <LinkClinics available={links.available} onLinked={load} />}
-      {data === null ? (
-        <p className="text-sm text-slate-500">{t('Loading…')}</p>
-      ) : data.clinics.length === 0 ? (
-        <div className="card max-w-lg space-y-2">
-          <h1 className="h1">{links?.available.length ? t('Link your records to see them') : t('No records yet')}</h1>
-          <p className="text-sm text-slate-600">{links?.available.length ? t('Your records stay hidden until you confirm they are yours.') : t('We could not find any clinic visits for this number. Records appear here once a clinic using this app registers you with this mobile number.')}</p>
-        </div>
+      {data === null ? !error && <CardsSkeleton n={2} grid="gap-6" box="h-56" /> : data.clinics.length === 0 ? (
+        <EmptyState icon="file" framed title={links?.available.length ? t('Link your records to see them') : t('No records yet')}>
+          {links?.available.length ? t('Your records stay hidden until you confirm they are yours.') : t('We could not find any clinic visits for this number. Records appear here once a clinic using this app registers you with this mobile number.')}
+        </EmptyState>
       ) : (
         <div className="space-y-6">
           {data.clinics.map((c) => (
@@ -117,7 +113,7 @@ export function RecordsView({ invoicesOnly = false }: { invoicesOnly?: boolean }
               <h2 className="h2">{t('Who opened my records')}</h2>
               <button className="btn-secondary btn-sm" onClick={() => { setShowLog(!showLog); if (!log) api<AccessRow[]>('/portal/access-log').then(setLog).catch((e) => setError(e.message)); }}>{showLog ? t('Hide') : t('Show')}</button>
             </div>
-            {showLog && (log === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : log.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing yet.')}</p> : (
+            {showLog && (log === null ? <LinesSkeleton /> : log.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing yet.')}</p> : (
               <ul className="divide-y divide-slate-100 text-sm">
                 {log.map((r, i) => (
                   <li key={i} className="flex flex-wrap justify-between gap-2 py-1.5">

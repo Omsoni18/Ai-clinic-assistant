@@ -6,6 +6,7 @@ import { addDays, api, dateLabel, rupees, timeIST, todayIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { PatientPicker, type PatientLite } from '@/components/PatientPicker';
 import { useT } from '@/lib/i18n';
+import { Bone, EmptyState, Waiting } from '@/components/States';
 
 interface Doctor { id: string; name: string; specialty: string; feePaise: number; active: boolean }
 interface Slot { startsAt: string; time: string; available: boolean }
@@ -14,7 +15,7 @@ export default function BookPage() {
   const router = useRouter();
   const t = useT();
   const [patient, setPatient] = useState<PatientLite | null>(null);
-  const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const [doctors, setDoctors] = useState<Doctor[] | null>(null);
   const [doctorId, setDoctorId] = useState('');
   const [date, setDate] = useState(todayIST());
   const [slots, setSlots] = useState<Slot[] | null>(null);
@@ -66,7 +67,8 @@ export default function BookPage() {
         <section className="card space-y-4">
           <h2 className="h2">{t('2. Doctor and time')}</h2>
           <div className="flex flex-wrap gap-2">
-            {doctors.map((d) => (
+            {doctors === null && !error && <Waiting className="flex gap-2">{[0, 1].map((i) => <Bone key={i} className="h-[54px] w-40" />)}</Waiting>}
+            {doctors?.map((d) => (
               <button key={d.id} onClick={() => setDoctorId(d.id)}
                 className={`rounded-lg border px-3 py-2 text-left text-sm ${doctorId === d.id ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:bg-slate-50'}`}>
                 <div className="font-medium">{d.name}</div>
@@ -74,6 +76,7 @@ export default function BookPage() {
               </button>
             ))}
           </div>
+          {doctors?.length === 0 && <EmptyState icon="people" title={t('No doctors yet')}>{t('The owner adds doctors and their timings in Settings.')}</EmptyState>}
           {doctorId && (
             <>
               <div className="flex gap-1 overflow-x-auto">
@@ -84,8 +87,10 @@ export default function BookPage() {
                   </button>
                 ))}
               </div>
-              {slots === null ? <p className="text-sm text-slate-500">{t('Loading slots…')}</p> : slots.length === 0 ? (
-                <p className="text-sm text-slate-500">{t('The doctor is not available this day.')}</p>
+              {slots === null ? !error && (
+                <Waiting className="grid grid-cols-4 gap-2 sm:grid-cols-6">{Array.from({ length: 18 }, (_, i) => <Bone key={i} className="h-[38px]" />)}</Waiting>
+              ) : slots.length === 0 ? (
+                <EmptyState icon="calendar" framed title={t('The doctor is not available this day.')}>{t('Pick another day above.')}</EmptyState>
               ) : (
                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
                   {slots.map((s) => (

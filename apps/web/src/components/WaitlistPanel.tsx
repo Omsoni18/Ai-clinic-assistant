@@ -31,8 +31,11 @@ export function WaitlistPanel({ date, doctorId, refresh, onError }: { date: stri
   const waiting = rows.filter((r) => r.status === 'WAITING').length;
 
   const remove = async (id: string) => {
-    try { await api(`/waitlist/${id}/remove`, { method: 'POST' }); load(); }
+    // Closed on screen at once; the list is read again either way, so a refusal puts it back.
+    setRows((r) => r.map((x) => (x.id === id ? { ...x, status: 'CLOSED' } : x)));
+    try { await api(`/waitlist/${id}/remove`, { method: 'POST' }); }
     catch (e) { onError((e as Error).message); }
+    load();
   };
 
   return (

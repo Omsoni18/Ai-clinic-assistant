@@ -7,6 +7,7 @@ import { api, dateLabel, rupees } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
 import { CYCLE_LABEL, METHOD_LABEL, type Payment } from '@/lib/plans';
+import { CardsSkeleton } from '@/components/States';
 
 interface Invoice extends Payment {
   planName: string;
@@ -35,6 +36,7 @@ export default function SubscriptionInvoicePage() {
         {inv && <button className="btn-secondary" onClick={() => window.print()}>{t('Print')}</button>}
       </div>
       <ErrorNote error={error} />
+      {!inv && !error && <CardsSkeleton n={1} grid="max-w-3xl" box="h-96" />}
       {inv && (
         <article className="card max-w-3xl print:border-0 print:shadow-none">
           {!inv.sellerReady && (

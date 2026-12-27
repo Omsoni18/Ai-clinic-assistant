@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
+import { EmptyState, RowsSkeleton } from '@/components/States';
 
 interface Row {
   id: string;
@@ -55,8 +56,10 @@ export default function RemindersPage() {
       </div>
       <ErrorNote error={error} />
       <div className="card mt-3 p-0">
-        {rows === null ? <p className="p-6 text-sm text-slate-500">{t('Loading…')}</p>
-          : rows.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">{filter ? t('No failed reminders.') : t('No reminders sent yet. They go out a day and 2 hours before booked appointments, and around follow-up dates.')}</p>
+        {rows === null ? <RowsSkeleton />
+          : rows.length === 0 ? filter
+            ? <EmptyState icon="bell" title={t('No failed reminders.')} />
+            : <EmptyState icon="bell" title={t('No reminders sent yet')}>{t('They go out a day and 2 hours before booked appointments, and around follow-up dates.')}</EmptyState>
           : (
             <ul className="divide-y divide-slate-100">
               {rows.map((r) => (

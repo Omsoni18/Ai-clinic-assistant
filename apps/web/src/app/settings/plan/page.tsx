@@ -6,6 +6,7 @@ import { api, dateLabel, rupees } from '@/lib/api';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { useT } from '@/lib/i18n';
 import { CYCLE_LABEL, METHOD_LABEL, SUB_STATUS, type Subscription } from '@/lib/plans';
+import { CardsSkeleton } from '@/components/States';
 
 export default function PlanPage() {
   const t = useT();
@@ -18,6 +19,7 @@ export default function PlanPage() {
       <Link href="/settings" className="text-sm text-slate-500 hover:text-slate-800">← {t('Clinic settings')}</Link>
       <h1 className="h1 mb-4 mt-2">{t('Plan and billing')}</h1>
       <ErrorNote error={error} />
+      {!s && !error && <CardsSkeleton n={2} box="h-56" />}
       {s && (
         <div className="grid gap-4 lg:grid-cols-2">
           <section className="card space-y-3">

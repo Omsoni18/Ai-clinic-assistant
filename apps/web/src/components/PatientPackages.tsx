@@ -6,6 +6,7 @@ import { api, dateLabel } from '@/lib/api';
 import { inr } from '@/lib/billing';
 import { can, useSession } from '@/lib/session';
 import { tk, useT } from '@/lib/i18n';
+import { LinesSkeleton } from '@/components/States';
 
 type Status = 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
 interface PatientPackage {
@@ -44,7 +45,7 @@ export function PatientPackages({ patientId, onError }: { patientId: string; onE
     try { await fn(); await load(); } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
   };
 
-  if (!list) return null;
+  if (!list) return <section className="card space-y-3"><h2 className="h2">{t('Treatment packages')}</h2><LinesSkeleton lines={1} /></section>;
   return (
     <section className="card space-y-3">
       <div className="flex items-center justify-between">

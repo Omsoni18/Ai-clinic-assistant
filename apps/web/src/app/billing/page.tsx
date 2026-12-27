@@ -7,6 +7,7 @@ import { can, useSession } from '@/lib/session';
 import { INVOICE_STATUS, inr, METHOD_LABEL, type InvoiceStatus, type PaymentMethod } from '@/lib/billing';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
+import { Bone, EmptyState, RowsSkeleton, Waiting } from '@/components/States';
 
 interface Row {
   id: string; number: string; totalPaise: number; receivedPaise: number; paidPaise: number; status: InvoiceStatus; createdAt: string;
@@ -67,6 +68,12 @@ export default function BillingPage() {
       </div>
       <ErrorNote error={error} />
 
+      {!daily && !error && filter !== 'OPEN' && can(role, 'ACCOUNTANT') && (
+        <Waiting className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="card h-[90px] space-y-2"><Bone className="h-3 w-20" /><Bone className="h-6 w-24" /><Bone className="h-3 w-16" /></div>)}
+          <div className="card h-[232px] space-y-3 sm:col-span-2 sm:h-[104px] lg:col-span-4"><Bone className="h-3 w-32" /><Bone className="h-10 w-full" /></div>
+        </Waiting>
+      )}
       {daily && filter !== 'OPEN' && (
         <section className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Stat label={t('Collected (net)')} value={inr(daily.netPaise)} note={daily.refundedPaise ? t('{received} in, {refunded} refunded', { received: inr(daily.receivedPaise), refunded: inr(daily.refundedPaise) }) : t('{n} payments', { n: daily.methods.reduce((a, m) => a + m.count, 0) })} />
@@ -94,8 +101,13 @@ export default function BillingPage() {
         ))}
       </div>
       <div className="card p-0">
-        {rows === null ? <p className="p-6 text-sm text-slate-500">{t('Loading…')}</p>
-          : rows.length === 0 ? <p className="p-8 text-center text-sm text-slate-500">{t('No bills here.')}</p>
+        {rows === null ? <RowsSkeleton />
+          : rows.length === 0 ? (
+            <EmptyState icon="receipt" title={filter === 'OPEN' ? t('No unpaid bills') : t('No bills here.')}
+              action={!filter && <Link href="/billing/new" className="btn-primary">{t('New bill')}</Link>}>
+              {!filter && t('Bills made on this day show here.')}
+            </EmptyState>
+          )
           : (
             <ul className="divide-y divide-slate-100">
               {rows.map((r) => (

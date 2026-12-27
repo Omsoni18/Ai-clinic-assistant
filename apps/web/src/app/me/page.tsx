@@ -9,6 +9,7 @@ import { ErrorNote } from '@/components/Shell';
 import { AppointmentCard } from '@/components/portal/AppointmentCard';
 import { LinkClinics, type Links } from '@/components/portal/LinkClinics';
 import { Panel, PortalShell, usePortal } from '@/components/portal/PortalShell';
+import { CardsSkeleton, EmptyState, LinesSkeleton } from '@/components/States';
 
 const QUICK: { href: string; label: string; no: string }[] = [
   { href: '/me/book?category=doctor', label: tk('Find a Doctor'), no: '01' },
@@ -33,13 +34,15 @@ function Body() {
   const [notes, setNotes] = useState<PortalNotification[] | null>(null);
   const [wa, setWa] = useState<WhatsAppThread[] | null>(null);
   const [links, setLinks] = useState<Links | null>(null);
+  // "Records found for your number" sits above the overview; wait for it so nothing is pushed down later.
+  const [linksKnown, setLinksKnown] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => Promise.all([
     api<AppointmentsResponse>('/portal/appointments').then(setAppts),
     api<PortalNotification[]>('/portal/notifications').then(setNotes),
     api<{ conversations: WhatsAppThread[] }>('/portal/whatsapp').then((r) => setWa(r.conversations)),
-    api<Links>('/portal/links').then(setLinks),
+    api<Links>('/portal/links').then(setLinks).finally(() => setLinksKnown(true)),
   ]).catch((e) => setError(e.message)), []);
   useEffect(() => { load(); }, [load]);
 
@@ -67,7 +70,7 @@ function Body() {
           </div>
         </div>
         <Panel title={t('Notifications')} action={<Link href="/me/notifications" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('All')} →</Link>}>
-          {notes === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : notes.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing new.')}</p> : (
+          {notes === null ? !error && <LinesSkeleton /> : notes.length === 0 ? <p className="text-sm text-slate-500">{t('Nothing new.')}</p> : (
             <ul className="space-y-2 text-sm">
               {notes.slice(0, 3).map((n) => (
                 <li key={n.id} className="flex items-start gap-2"><span aria-hidden className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-ink" />
@@ -81,6 +84,7 @@ function Body() {
       <ErrorNote error={error} />
       {links && links.available.length > 0 && <LinkClinics available={links.available} onLinked={load} />}
 
+      {!linksKnown ? <CardsSkeleton n={2} box="h-64" /> : <>
       {/* B. Appointment overview */}
       <section aria-label={t('Appointment overview')} className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {([['upcoming', tk('Upcoming'), s?.upcoming], ['pending', tk('Pending'), s?.pending], ['confirmed', tk('Confirmed'), s?.confirmed], ['completed', tk('Completed'), s?.completed], ['cancelled', tk('Cancelled'), s?.cancelled]] as const).map(([key, label, n]) => (
@@ -91,19 +95,17 @@ function Body() {
         ))}
       </section>
 
-      <div className="grid gap-8 lg:grid-cols-[1.5fr_1fr]">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.5fr_1fr]">
         {/* C. My appointments */}
         <section className="space-y-3">
-          <div className="flex items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
             <h2 className="font-heavy text-3xl leading-none">{t('My Appointments')}</h2>
             <Link href="/me/appointments" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('All appointments')} →</Link>
           </div>
-          {appts === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : upcoming.length === 0 ? (
-            <div className="border-[0.8px] border-dashed border-ink/60 p-5">
-              <p className="font-semibold">{t('No upcoming appointments.')}</p>
-              <p className="mt-1 text-sm text-slate-600">{t('Book with a doctor, clinic, hospital, diagnostic centre, company or finance office.')}</p>
-              <Link href="/me/book" className="btn-primary mt-3">+ {t('Add New Appointment')}</Link>
-            </div>
+          {appts === null ? !error && <LinesSkeleton /> : upcoming.length === 0 ? (
+            <EmptyState icon="calendar" framed title={t('No upcoming appointments.')} action={<Link href="/me/book" className="btn-primary">+ {t('Add New Appointment')}</Link>}>
+              {t('Book with a doctor, clinic, hospital, diagnostic centre, company or finance office.')}
+            </EmptyState>
           ) : (
             <div className="space-y-3">{upcoming.slice(0, 3).map((a) => <AppointmentCard key={a.id} a={a} onChanged={load} />)}</div>
           )}
@@ -123,7 +125,7 @@ function Body() {
 
           {/* WhatsApp Conversations */}
           <Panel title={t('WhatsApp Conversations')} action={<Link href="/me/whatsapp" className="text-[11px] font-semibold uppercase tracking-[0.12em] hover:underline">{t('Open')} →</Link>}>
-            {wa === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : wa.length === 0 ? (
+            {wa === null ? !error && <LinesSkeleton /> : wa.length === 0 ? (
               <p className="text-sm text-slate-600">{t('Providers you book with appear here, with their WhatsApp number.')}</p>
             ) : (
               <ul className="space-y-2 text-sm">
@@ -143,6 +145,7 @@ function Body() {
           </Panel>
         </div>
       </div>
+      </>}
     </div>
   );
 }

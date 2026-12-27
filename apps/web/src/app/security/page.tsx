@@ -8,7 +8,8 @@ import { ErrorNote, PlainShell, ROLE_LABEL, Shell } from '@/components/Shell';
 import { Spotlight } from '@/components/Paper';
 import { CodeInput } from '@/components/CodeInput';
 import { LockIcon } from '@/components/StepUp';
-import { Dot, Loading, Stat } from '@/components/ClientUi';
+import { Dot, Stat } from '@/components/ClientUi';
+import { OverviewSkeleton } from '@/components/States';
 
 interface Ev { id: string; type: string; severity: string; at: string; ip: string | null; userAgent: string | null; meta: Record<string, unknown> | null; acknowledgedAt: string | null }
 interface Overview {
@@ -85,12 +86,12 @@ export default function SecurityCenter() {
   const body = (
     <>
       <div className="mb-6 space-y-2">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted"><LockIcon /> {d?.account.mobile ?? ' '}</div>
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted"><LockIcon /> {d?.account.mobile ?? '\u00a0'}</div>
         <h1 className="font-heavy text-[clamp(2.5rem,11vw,4.5rem)] leading-[0.9] tracking-tight">{t('Security Center')}</h1>
         <p className="max-w-xl text-sm text-slate-600">{t('How you signed in, where you are signed in, and anything unusual. Nothing here shows codes: we never store or show them.')}</p>
       </div>
       <ErrorNote error={error} />
-      {!d ? <Loading /> : (
+      {!d ? <OverviewSkeleton /> : (
         <div className="space-y-5">
           {d.alerts.length > 0 && (
             <section aria-label={t('Alerts')} className="space-y-2">
