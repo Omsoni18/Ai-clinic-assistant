@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { useState } from 'react';
+import { useDebounced, usePaged } from '@/lib/paging';
+import { LoadMore } from '@/components/LoadMore';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { PatientPicker, type PatientLite } from '@/components/PatientPicker';
 import { useRouter } from 'next/navigation';
@@ -12,14 +13,12 @@ export default function PatientsPage() {
   const router = useRouter();
   const t = useT();
   const [q, setQ] = useState('');
-  const [rows, setRows] = useState<PatientLite[] | null>(null);
+  const term = useDebounced(q.trim());
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
 
-  useEffect(() => {
-    const timer = setTimeout(() => api(`/patients?q=${encodeURIComponent(q)}`).then((r) => { setRows(r); setError(null); }).catch((e) => setError(e.message)), 250);
-    return () => clearTimeout(timer);
-  }, [q]);
+  const list = usePaged<PatientLite>(`/patients?q=${encodeURIComponent(term)}`, setError);
+  const { rows } = list;
 
   return (
     <Shell>
@@ -39,6 +38,7 @@ export default function PatientsPage() {
           </Link>
         ))}
         {rows?.length === 0 && <p className="p-6 text-center text-sm text-slate-500">{t('No patients found.')}</p>}
+        <LoadMore list={list} />
       </div>
     </Shell>
   );

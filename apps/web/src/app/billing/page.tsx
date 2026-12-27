@@ -1,8 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { addDays, api, dateLabel, timeIST, todayIST } from '@/lib/api';
+import { usePaged } from '@/lib/paging';
+import { LoadMore } from '@/components/LoadMore';
 import { can, useSession } from '@/lib/session';
 import { INVOICE_STATUS, inr, METHOD_LABEL, type InvoiceStatus, type PaymentMethod } from '@/lib/billing';
 import { ErrorNote, Shell } from '@/components/Shell';
@@ -31,20 +33,16 @@ export default function BillingPage() {
   const t = useT();
   const [date, setDate] = useState(todayIST());
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['key']>('');
-  const [rows, setRows] = useState<Row[] | null>(null);
   const [daily, setDaily] = useState<Daily | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    setError(null);
-    // "Unpaid" spans all dates: it is the list to chase.
-    const q = filter === 'OPEN' ? '' : `?date=${date}${filter ? `&status=${filter}` : ''}`;
-    api<Row[]>(`/billing/invoices${q}`)
-      .then((r) => setRows(filter === 'OPEN' ? r.filter((x) => x.status === 'ISSUED' || x.status === 'PARTIALLY_PAID') : r))
-      .catch((e) => setError(e.message));
+  // "Unpaid" spans all dates: it is the list to chase.
+  const query = filter === 'OPEN' ? 'unpaid=true' : `date=${date}${filter ? `&status=${filter}` : ''}`;
+  const list = usePaged<Row>(role ? `/billing/invoices?${query}` : null, setError);
+  const { rows } = list;
+  useEffect(() => {
     if (can(role, 'ACCOUNTANT')) api<Daily>(`/billing/reports/daily?date=${date}`).then(setDaily).catch((e) => setError(e.message));
-  }, [date, filter, role]);
-  useEffect(() => { if (role) load(); }, [load, role]);
+  }, [date, role]);
 
   return (
     <Shell>
@@ -115,6 +113,7 @@ export default function BillingPage() {
               ))}
             </ul>
           )}
+        <LoadMore list={list} />
       </div>
     </Shell>
   );

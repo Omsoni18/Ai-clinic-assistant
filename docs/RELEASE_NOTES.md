@@ -1,5 +1,17 @@
 # Release notes
 
+## Faster pages and lists (27 December 2026)
+
+- **Fewer database queries.** The public search, homepage, provider pages, moving an appointment and the admin's organisation list read everything in a fixed number of queries. With 60 clinics of 3 doctors, a search went from 5,464 queries to 14.
+- **Cache.** Doctors' next free times (30 seconds) and drug-list searches (10 minutes) are kept in Redis when `REDIS_URL` is set, otherwise in the server's memory. Booking pages always read free times afresh, and paused or unverified listings still disappear at once. No patient data is cached.
+- **Long lists come a page at a time**: patients, bills, reminders, WhatsApp chats and the admin's clinics have **Load more**. API: `?limit=` and `?after=`; the `X-Next-Cursor` response header holds the next `after`. Bodies are still plain lists.
+- **Search while typing** waits for a pause on the admin pages too, and a slow old answer never replaces a newer one.
+- **Patient photos** show as small WebP thumbnails and a WebP preview (`GET /files/:id/preview?size=thumb|view`). The uploaded file is kept exactly as it was, behind **Open original**. The copies are encrypted, access-checked and audited like the originals, and erased with them.
+- **Images and maps load when scrolled to.**
+- **Brotli.** `apps/web/server.mjs` replaces `next start` and compresses with Brotli (gzip for old browsers). Caddy uses Zstandard for the API.
+- **Fixed:** the Unpaid bills list missed unpaid bills older than the latest 200 bills, and chats with more than 200 messages showed the oldest ones instead of the latest.
+- **Tests.** `apps/api/test/speed.e2e.spec.ts`.
+
 ## Separate Register and Log in (24 December 2026)
 
 - **Register** (`/register`) is its own page, for patients, clients, hospitals and clinics using the app for the first time. Organisations get their access code at the end. A hospital can now register as a hospital (it used to be saved as a clinic and got a clinic code).

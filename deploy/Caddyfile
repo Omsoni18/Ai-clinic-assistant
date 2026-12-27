@@ -2,7 +2,8 @@
 # SITE_ADDRESS is the clinic app's domain, e.g. app.example.in (":80" for a local test).
 {$SITE_ADDRESS}
 
-encode gzip
+# The web app sends its pages already compressed with Brotli; this covers the API.
+encode zstd gzip
 
 # API (also receives WhatsApp and Razorpay webhooks). The /api prefix is removed.
 handle_path /api/* {

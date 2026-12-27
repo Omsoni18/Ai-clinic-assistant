@@ -5,6 +5,7 @@ import type { AuthContext } from '../common/auth';
 import { fromDbDate } from '../common/time';
 import { zip } from '../common/zip';
 import { PrismaService } from '../db/prisma.service';
+import { PREVIEW_SIZES, previewKey } from '../files/preview';
 import { StorageService } from '../storage/storage.service';
 import { AppointmentStatus, WaitlistOfferStatus, WaitlistStatus } from '../../generated/prisma/enums';
 
@@ -188,7 +189,8 @@ export class PrivacyService {
     // retried from the keys in the audit log, but the record no longer points to them.
     let failed = 0;
     for (const key of toDelete) {
-      await this.storage.delete(key).catch((e) => {
+      // An image's preview copies go with it.
+      await Promise.all([key, ...PREVIEW_SIZES.map((s) => previewKey(key, s))].map((k) => this.storage.delete(k))).catch((e) => {
         failed++;
         this.log.error(`Erase ${patientId}: could not delete ${key}: ${(e as Error).message}`);
       });

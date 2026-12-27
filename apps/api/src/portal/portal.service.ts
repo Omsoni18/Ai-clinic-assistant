@@ -5,11 +5,11 @@ import { RateLimitService } from '../security/rate-limit.service';
 import { SecurityEventsService } from '../security/security-events.service';
 import { PrismaService } from '../db/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { AppointmentsService } from '../appointments/appointments.service';
+import { AppointmentsService, nextDates } from '../appointments/appointments.service';
 import { StorageService } from '../storage/storage.service';
 import { WaitlistService } from '../waitlist/waitlist.service';
 import { AppointmentStatus, PrescriptionStatus, ReminderStatus } from '../../generated/prisma/enums';
-import { addDays, istDate } from '../common/time';
+import { istDate } from '../common/time';
 import { categoryOf, HEALTHCARE_KINDS } from '../discovery/specialties';
 import { directionsUrl } from '../discovery/discovery.service';
 import { buildPublicContacts } from '../contacts/contacts.service';
@@ -322,13 +322,10 @@ export class PortalService {
     );
     if (appt.status !== AppointmentStatus.BOOKED || appt.startsAt <= new Date()) throw new BadRequestException('This appointment can no longer be moved here. Please contact the provider.');
     return this.db.tenant(appt.clinicId, async (tx) => {
-      const days = [];
-      for (let i = 0; i < 14; i++) {
-        const date = addDays(istDate(), i);
-        const free = (await this.appts.slots(tx, appt.clinicId, appt.doctorId, date)).filter((s) => s.available).map(({ startsAt, time }) => ({ startsAt, time }));
-        if (free.length) days.push({ date, slots: free });
-      }
-      return { appointmentId: appt.id, days };
+      const doctor = await tx.doctor.findFirst({ where: { id: appt.doctorId, active: true }, select: { id: true, clinicId: true, slotMinutes: true } });
+      if (!doctor) throw new NotFoundException('Doctor not found');
+      const open = (await this.appts.freeSlots(tx, [doctor], nextDates(14))).get(doctor.id)!;
+      return { appointmentId: appt.id, days: open.map((d) => ({ date: d.date, slots: d.slots.map(({ startsAt, time }) => ({ startsAt, time })) })) };
     });
   }
 

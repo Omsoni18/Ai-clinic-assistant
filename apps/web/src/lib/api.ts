@@ -31,7 +31,17 @@ export function onStepUp(fn: (() => Promise<boolean>) | null) {
 /** Paths where a 401 is an answer to show, not a reason to leave the page. */
 const NO_REDIRECT = ['/auth/otp', '/auth/me', '/auth/mfa', '/auth/step-up'];
 
-export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}, retried = false): Promise<T> {
+export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  return (await call<T>(path, init)).data;
+}
+
+/** One page of a long list, and where the next one starts (null on the last page). */
+export async function apiPage<T>(path: string, after?: string): Promise<{ rows: T[]; next: string | null }> {
+  const { data, res } = await call<T[]>(after ? `${path}${path.includes('?') ? '&' : '?'}after=${after}` : path);
+  return { rows: data, next: res.headers.get('X-Next-Cursor') };
+}
+
+async function call<T>(path: string, init: RequestInit & { json?: unknown } = {}, retried = false): Promise<{ data: T; res: Response }> {
   const headers = new Headers(init.headers);
   const method = (init.method ?? 'GET').toUpperCase();
   const token = csrf();
@@ -52,7 +62,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   }
   // A sensitive action asks the person to confirm it is them, then tries once more.
   if (res.status === 403 && code === 'STEP_UP_REQUIRED' && stepUpHandler && !retried) {
-    if (await stepUpHandler()) return api<T>(path, init, true);
+    if (await stepUpHandler()) return call<T>(path, init, true);
   }
   if (!res.ok) {
     const d = data as { message?: string | string[]; issues?: { path: string; message: string }[] };
@@ -61,7 +71,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
       : Array.isArray(d?.message) ? d.message.join('; ') : (d?.message ?? `Request failed (${res.status})`);
     throw new ApiError(res.status, msg, data);
   }
-  return data as T;
+  return { data: data as T, res };
 }
 
 export const errorCode = (e: unknown) => ((e as ApiError)?.body as { code?: string } | undefined)?.code;

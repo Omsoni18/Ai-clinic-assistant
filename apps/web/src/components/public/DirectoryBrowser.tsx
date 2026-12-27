@@ -5,7 +5,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { CATEGORY_INFO, pub, type Category, type SearchResponse } from '@/lib/directory';
 import { DoctorCardView, Empty, ProviderCardView, Skeleton } from './Cards';
 import { Icon } from './Icons';
-import { MapView } from './MapView';
+import { LazyMap } from './LazyMap';
 import { PublicShell } from './PublicShell';
 import { SearchBar, useLocateMe } from './SearchBar';
 
@@ -122,7 +122,7 @@ function Browser({ category, nearby }: { category?: Category; nearby: boolean })
         ) : (
           <>
             <p className="mb-3 text-sm text-slate-600" aria-live="polite">{data.total} verified {data.total === 1 ? 'result' : 'results'}{data.note ? `. ${data.note}` : ''}</p>
-            {view === 'map' && <div className="mb-6"><MapView providers={cat === 'doctor' ? [] : data.results} center={here} /></div>}
+            {view === 'map' && <div className="mb-6"><LazyMap providers={cat === 'doctor' ? [] : data.results} center={here} /></div>}
             {view === 'map' && cat === 'doctor' && <p className="mb-4 text-sm text-slate-600">Open a doctor's clinic to see it on the map.</p>}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {data.doctors.map((d) => <DoctorCardView key={d.id} d={d} />)}

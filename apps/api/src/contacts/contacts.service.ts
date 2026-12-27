@@ -89,6 +89,16 @@ const sortContacts = <T extends Pick<ContactPoint, 'isPrimary' | 'purpose' | 'cr
     || PURPOSE_ORDER.indexOf(a.purpose) - PURPOSE_ORDER.indexOf(b.purpose)
     || a.createdAt.getTime() - b.createdAt.getTime());
 
+export function byClinic<T extends { clinicId: string }>(rows: T[]): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const r of rows) {
+    const list = out.get(r.clinicId);
+    if (list) list.push(r);
+    else out.set(r.clinicId, [r]);
+  }
+  return out;
+}
+
 /** The public view of one row, or null when nothing in it may be shown. */
 export function publicContact(c: ContactPoint): PublicContact | null {
   if (!c.isPublic || c.suspendedAt) return null;
@@ -167,6 +177,20 @@ export class ContactsService {
       tx.doctor.findMany({ where: { clinicId, active: true }, select: { id: true, contactMode: true, clinicContactId: true, directEnquiries: true, consultationPrefs: true } }),
     ]);
     return buildPublicContacts(clinic.doctorContactPolicy, rows, doctors);
+  }
+
+  /**
+   * Public contacts of several organisations at once, for the directory lists. Needs a transaction
+   * that may read them all; the rows are split by organisation before anything is built from them.
+   */
+  async publicForMany(tx: Tx, clinicIds: string[]): Promise<Map<string, PublicContacts>> {
+    const clinics = await tx.clinic.findMany({ where: { id: { in: clinicIds } }, select: { id: true, doctorContactPolicy: true } });
+    const rows = byClinic(await tx.contactPoint.findMany({ where: { clinicId: { in: clinicIds } } }));
+    const doctors = byClinic(await tx.doctor.findMany({
+      where: { clinicId: { in: clinicIds }, active: true },
+      select: { id: true, clinicId: true, contactMode: true, clinicContactId: true, directEnquiries: true, consultationPrefs: true },
+    }));
+    return new Map(clinics.map((c) => [c.id, buildPublicContacts(c.doctorContactPolicy, rows.get(c.id) ?? [], doctors.get(c.id) ?? [])]));
   }
 
   /** A visitor reports a listed contact (wrong number, not this provider, fraud). */

@@ -1,6 +1,8 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { Auth, type AuthContext, Roles } from '../common/auth';
+import { pageArgs, pageQuery, sendPage } from '../common/paging';
 import { parse } from '../common/validate';
 import { PrismaService } from '../db/prisma.service';
 import { ReminderStatus, Role } from '../../generated/prisma/enums';
@@ -11,13 +13,13 @@ export class RemindersController {
 
   /** Recent automatic reminders for the front desk: who got what, and what failed. */
   @Roles(Role.RECEPTIONIST) @Get()
-  list(@Auth() auth: AuthContext, @Query() q: unknown) {
-    const { status } = parse(z.object({ status: z.enum(ReminderStatus).optional() }), q);
-    return this.db.tenant(auth.clinicId, (tx) =>
+  async list(@Auth() auth: AuthContext, @Query() q: unknown, @Res({ passthrough: true }) res: Response) {
+    const { status, ...page } = parse(pageQuery(50).extend({ status: z.enum(ReminderStatus).optional() }), q);
+    const rows = await this.db.tenant(auth.clinicId, (tx) =>
       tx.reminder.findMany({
         where: { clinicId: auth.clinicId, ...(status ? { status } : {}) },
-        orderBy: { createdAt: 'desc' },
-        take: 200,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        ...pageArgs(page),
         select: {
           id: true, kind: true, status: true, error: true, createdAt: true, sentAt: true,
           patient: { select: { id: true, name: true, mobile: true } },
@@ -26,5 +28,6 @@ export class RemindersController {
         },
       }),
     );
+    return sendPage(res, rows, page);
   }
 }

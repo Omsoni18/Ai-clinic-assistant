@@ -94,14 +94,15 @@ export class AdminAccessController {
   /** Hospitals, clinics and client businesses, with whether each has a working sign-in code. */
   @Get('organisations')
   async organisations(@Query('q') q?: string) {
-    const rows = await this.db.system((tx) => tx.clinic.findMany({
-      where: q?.trim() ? { name: { contains: q.trim(), mode: 'insensitive' } } : {},
-      select: { id: true, name: true, city: true, specialty: true, facilityType: true, suspendedAt: true },
-      orderBy: { createdAt: 'desc' }, take: 200,
-    }));
-    return Promise.all(rows.map(async (c) => ({
-      ...c, portal: orgPortal(c), hasLoginCode: await this.codes.hasActiveLoginCode(c.id),
-    })));
+    return this.db.system(async (tx) => {
+      const rows = await tx.clinic.findMany({
+        where: q?.trim() ? { name: { contains: q.trim(), mode: 'insensitive' } } : {},
+        select: { id: true, name: true, city: true, specialty: true, facilityType: true, suspendedAt: true },
+        orderBy: { createdAt: 'desc' }, take: 200,
+      });
+      const have = await this.codes.withActiveLoginCode(tx, rows);
+      return rows.map((c) => ({ ...c, portal: orgPortal(c), hasLoginCode: have.has(c.id) }));
+    });
   }
 
   /**

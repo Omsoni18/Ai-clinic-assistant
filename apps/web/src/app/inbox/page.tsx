@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, timeIST } from '@/lib/api';
+import { usePaged } from '@/lib/paging';
+import { LoadMore } from '@/components/LoadMore';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { type Msg, Thread } from '@/components/Chat';
 import { useT } from '@/lib/i18n';
@@ -13,16 +15,15 @@ interface Conv {
 
 export default function InboxPage() {
   const t = useT();
-  const [list, setList] = useState<Conv[] | null>(null);
   const [open, setOpen] = useState<Conv | null>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const loadList = useCallback(() => api('/whatsapp/conversations').then(setList).catch((e) => setError(e.message)), []);
+  const chats = usePaged<Conv>('/whatsapp/conversations', setError);
+  const { rows: list, refresh: loadList } = chats;
   const loadOpen = useCallback((id: string) => api(`/whatsapp/conversations/${id}`).then(setOpen).catch((e) => setError(e.message)), []);
 
   useEffect(() => {
-    loadList();
     const timer = setInterval(() => { loadList(); if (open) loadOpen(open.id); }, 8000);
     return () => clearInterval(timer);
   }, [loadList, loadOpen, open]);
@@ -52,6 +53,7 @@ export default function InboxPage() {
               <div className="mt-0.5 truncate text-xs text-slate-500">{c.mode === 'HUMAN' ? `${t('Staff')} · ` : `${t('AI')} · `}{c.messages[0]?.content}</div>
             </button>
           ))}
+          <LoadMore list={chats} />
         </div>
         <div className={`card flex min-h-0 flex-col p-0 ${open ? '' : 'max-lg:hidden'}`}>
           {!open ? <p className="m-auto text-sm text-slate-500">{t('Pick a chat')}</p> : (

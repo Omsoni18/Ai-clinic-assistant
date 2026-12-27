@@ -1,13 +1,14 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { AppointmentsService } from '../appointments/appointments.service';
+import { AppointmentsService, nextDates } from '../appointments/appointments.service';
+import { CacheService } from '../cache/cache.service';
 import { addDays, istDate } from '../common/time';
 import { safeHttpUrl } from '../common/safe-url';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus } from '../../generated/prisma/enums';
 import type { Clinic } from '../../generated/prisma/client';
 import { specialtyLabel } from '../clinics/specialties';
-import { ContactsService, type DoctorContact, type PublicContact } from '../contacts/contacts.service';
+import { byClinic, ContactsService, type DoctorContact, type PublicContact, type PublicContacts } from '../contacts/contacts.service';
 import { categoryOf, clinicKindMatches, doctorMatches, FACILITY_LABEL, HEALTHCARE_KINDS, SEARCH_SPECIALTIES, type Category, type FacilityType } from './specialties';
 
 export interface SearchParams {
@@ -116,6 +117,15 @@ export function directionsUrl(c: Pick<Clinic, 'latitude' | 'longitude' | 'name' 
 
 const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
 
+/** How far ahead a card looks for a doctor's next free time, and how long that answer is kept. */
+const CARD_DAYS = 7;
+const AVAILABILITY_SECONDS = 30;
+/** Next free time by doctor id, for one clinic. */
+type Availability = Record<string, DoctorCard['nextAvailable']>;
+const availabilityKey = (clinicId: string) => `availability:${clinicId}:${istDate()}`;
+const nextAvailable = (open: { date: string; slots: { time: string }[] }[] | undefined): DoctorCard['nextAvailable'] =>
+  open?.length ? { date: open[0].date, time: open[0].slots[0].time, freeSlots: open[0].slots.length } : null;
+
 const STAFF_WORD: Record<string, string> = { gym: 'Trainer', wellness: 'Therapist', nutrition: 'Dietitian', ca: 'Chartered accountant', advisor: 'Advisor', software: 'Consultant', business: 'Consultant' };
 
 /**
@@ -128,6 +138,7 @@ export class DiscoveryService {
     private readonly db: PrismaService,
     private readonly appts: AppointmentsService,
     private readonly contacts: ContactsService,
+    private readonly cache: CacheService,
   ) {}
 
   /** Clinics whose listing is on, verified, unchanged since verification, and not paused. */
@@ -174,8 +185,9 @@ export class DiscoveryService {
 
     const q = norm(p.q);
     const out: ProviderCard[] = [];
+    const cards = await this.cards(pool.map((x) => x.c));
     for (const { c, distanceKm } of pool) {
-      const card = await this.card(c, distanceKm, 7);
+      const card = { ...cards.get(c.id)!, distanceKm };
       let doctors = card.doctors;
       if (p.specialty) {
         const clinicMatch = clinicKindMatches(p.specialty, c.specialty);
@@ -220,11 +232,9 @@ export class DiscoveryService {
     const all = await this.listed();
     const by = (cat: string) => all.filter((c) => (cat === 'doctor' ? HEALTHCARE_KINDS.has(c.specialty) : categoryOf(c.specialty, c.facilityType) === cat))
       .sort((a, b) => b.directoryVerifiedAt!.getTime() - a.directoryVerifiedAt!.getTime()).slice(0, 6);
-    const cards = async (list: ListedClinic[]) => Promise.all(list.map((c) => this.card(c, null, 7)));
-    const clinics = await cards(by('clinic'));
-    const hospitals = await cards(by('hospital'));
-    const companies = await cards(by('company'));
-    const finance = await cards(by('finance'));
+    const picked = { clinic: by('clinic'), hospital: by('hospital'), company: by('company'), finance: by('finance') };
+    const cards = await this.cards(Object.values(picked).flat());
+    const [clinics, hospitals, companies, finance] = Object.values(picked).map((list) => list.map((c) => cards.get(c.id)!));
     const doctors = [...clinics, ...hospitals].flatMap((r) => r.doctors.map((d) => ({ ...d, provider: { id: r.id, name: r.name, category: r.category, city: r.city, area: r.area, address: r.address, phone: r.phone, whatsapp: r.whatsapp, directionsUrl: r.directionsUrl, distanceKm: null } }))).slice(0, 6);
     const counts = { clinic: 0, hospital: 0, company: 0, finance: 0 } as Record<string, number>;
     for (const c of all) counts[categoryOf(c.specialty, c.facilityType)]++;
@@ -247,8 +257,8 @@ export class DiscoveryService {
   async provider(clinicId: string) {
     const [c] = await this.listed({ id: clinicId });
     if (!c) throw new NotFoundException('No verified provider with that id');
-    const card = await this.card(c, null, 7);
-    const { hours, blocks, branches } = await this.db.tenant(c.id, async (tx) => {
+    const card = (await this.cards([c])).get(c.id)!;
+    const { hours, blocks, branches, open } = await this.db.tenant(c.id, async (tx) => {
       const rows = await tx.doctorSchedule.findMany({ where: { clinicId: c.id, doctorId: { in: card.doctors.map((d) => d.id) } }, orderBy: [{ weekday: 'asc' }, { startTime: 'asc' }], select: { doctorId: true, weekday: true, startTime: true, endTime: true, branchId: true } });
       const out: Record<string, { weekday: number; start: string; end: string }[]> = {};
       for (const r of rows) (out[r.doctorId] ??= []).push({ weekday: r.weekday, start: r.startTime, end: r.endTime });
@@ -258,53 +268,65 @@ export class DiscoveryService {
       const used = [...new Set([...rows.flatMap((r) => (r.branchId ? [r.branchId] : [])), ...Object.keys(pub.branches)])];
       const found = used.length ? await tx.branch.findMany({ where: { clinicId: c.id, id: { in: used } }, select: { id: true, name: true, address: true }, orderBy: { name: 'asc' } }) : [];
       const branches = found.map((b) => ({ ...b, contacts: pub.branches[b.id] ?? [] }));
-      return { hours: out, blocks: rows, branches };
+      // The times offered here are always read afresh, never from the cache.
+      const people = await tx.doctor.findMany({ where: { clinicId: c.id, active: true }, select: { id: true, clinicId: true, slotMinutes: true } });
+      return { hours: out, blocks: rows, branches, open: await this.appts.freeSlots(tx, people, nextDates(CARD_DAYS)) };
     });
     const branchOf = (doctorId: string, date: string, time: string) => {
       const wd = new Date(`${date}T00:00:00Z`).getUTCDay();
       return blocks.find((b) => b.doctorId === doctorId && b.weekday === wd && b.startTime <= time && time < b.endTime)?.branchId ?? null;
     };
-    const days = await this.db.tenant(c.id, async (tx) => {
-      const out: Record<string, { date: string; slots: { startsAt: string; time: string; branchId: string | null }[] }[]> = {};
-      for (const d of card.doctors) {
-        out[d.id] = [];
-        for (let i = 0; i < 7; i++) {
-          const date = addDays(istDate(), i);
-          const free = (await this.appts.slots(tx, c.id, d.id, date)).filter((s) => s.available).map(({ startsAt, time }) => ({ startsAt, time, branchId: branchOf(d.id, date, time) }));
-          if (free.length) out[d.id].push({ date, slots: free });
-        }
-      }
-      return out;
-    });
-    return { ...card, slots: days, hours, branches };
+    const days = Object.fromEntries(card.doctors.map((d) => [d.id, (open.get(d.id) ?? []).map(({ date, slots }) => ({
+      date, slots: slots.map(({ startsAt, time }) => ({ startsAt, time, branchId: branchOf(d.id, date, time) })),
+    }))]));
+    const doctors = card.doctors.map((d) => ({ ...d, nextAvailable: nextAvailable(open.get(d.id)) }));
+    return { ...card, doctors, bookable: doctors.some((d) => d.nextAvailable), slots: days, hours, branches };
   }
 
-  private async card(c: ListedClinic, distanceKm: number | null, days: number): Promise<ProviderCard> {
-    const medical = HEALTHCARE_KINDS.has(c.specialty);
-    const { doctors, contacts } = await this.db.tenant(c.id, async (tx) => {
-      const contacts = await this.contacts.publicFor(tx, c.id);
-      const list = await tx.doctor.findMany({
-        where: { clinicId: c.id, active: true },
-        select: { id: true, name: true, qualification: true, specialty: true, registrationCouncil: true, registrationNumber: true, feePaise: true },
+  /**
+   * Public cards of these listed clinics, by id, with a fixed number of queries however many
+   * there are. Reading across clinics needs the system path; `listed` holds only verified, public
+   * clinics, and only their public fields are read. Names, fees and contacts always come from the
+   * database, so a hidden or suspended detail disappears at once; only each doctor's next free
+   * time may be up to AVAILABILITY_SECONDS old.
+   */
+  private async cards(listed: ListedClinic[]): Promise<Map<string, ProviderCard>> {
+    if (!listed.length) return new Map();
+    const ids = listed.map((c) => c.id);
+    const cached = await this.cache.getMany<Availability>(ids.map(availabilityKey));
+    const fresh: [string, Availability][] = [];
+    const { contacts, doctors } = await this.db.system(async (tx) => {
+      const contacts = await this.contacts.publicForMany(tx, ids);
+      const doctors = byClinic(await tx.doctor.findMany({
+        where: { clinicId: { in: ids }, active: true },
+        select: { id: true, clinicId: true, slotMinutes: true, name: true, qualification: true, specialty: true, registrationCouncil: true, registrationNumber: true, feePaise: true },
         orderBy: { name: 'asc' },
-      });
-      const cards: DoctorCard[] = [];
-      for (const d of list) {
-        const open = await this.appts.nextOpenDays(tx, c.id, d.id, Math.min(Math.max(days, 1), 14));
-        cards.push({
-          id: d.id,
-          role: medical ? 'Doctor' : STAFF_WORD[c.specialty] ?? 'Consultant',
-          name: d.name,
-          qualification: d.qualification,
-          specialty: d.specialty,
-          registration: medical && d.registrationNumber ? { council: d.registrationCouncil, number: d.registrationNumber, status: 'provided_by_clinic' } : null,
-          feeRupees: Math.round(d.feePaise / 100),
-          nextAvailable: open[0] ? { date: open[0].date, time: open[0].first, freeSlots: open[0].free } : null,
-          contact: contacts.doctors[d.id] ?? null,
-        });
-      }
-      return { doctors: cards, contacts };
+      }));
+      const missing = ids.filter((_, i) => !cached[i]);
+      const open = await this.appts.freeSlots(tx, missing.flatMap((id) => doctors.get(id) ?? []), nextDates(CARD_DAYS));
+      for (const id of missing) fresh.push([id, Object.fromEntries((doctors.get(id) ?? []).map((d) => [d.id, nextAvailable(open.get(d.id))]))]);
+      return { contacts, doctors };
     });
+    await this.cache.setMany(fresh.map(([id, a]) => [availabilityKey(id), a]), AVAILABILITY_SECONDS);
+    const next: Availability = Object.assign({}, ...cached, ...fresh.map(([, a]) => a));
+    return new Map(listed.map((c) => {
+      const medical = HEALTHCARE_KINDS.has(c.specialty);
+      const own = contacts.get(c.id)!;
+      return [c.id, this.card(c, own, (doctors.get(c.id) ?? []).map((d) => ({
+        id: d.id,
+        role: medical ? 'Doctor' : STAFF_WORD[c.specialty] ?? 'Consultant',
+        name: d.name,
+        qualification: d.qualification,
+        specialty: d.specialty,
+        registration: medical && d.registrationNumber ? { council: d.registrationCouncil, number: d.registrationNumber, status: 'provided_by_clinic' as const } : null,
+        feeRupees: Math.round(d.feePaise / 100),
+        nextAvailable: next[d.id] ?? null,
+        contact: own.doctors[d.id] ?? null,
+      })))];
+    }));
+  }
+
+  private card(c: ListedClinic, contacts: PublicContacts, doctors: DoctorCard[]): ProviderCard {
     const ft = (FACILITY_LABEL[c.facilityType as FacilityType] ? c.facilityType : 'clinic') as FacilityType;
     return {
       id: c.id,
@@ -326,7 +348,7 @@ export class DiscoveryService {
       openingHours: c.openingHours,
       website: safeHttpUrl(c.website),
       location: c.latitude != null && c.longitude != null ? { lat: c.latitude, lng: c.longitude } : null,
-      distanceKm,
+      distanceKm: null,
       mapUrl: safeHttpUrl(c.mapUrl),
       directionsUrl: directionsUrl(c),
       verifiedAt: c.directoryVerifiedAt!.toISOString(),
@@ -457,7 +479,7 @@ export class DiscoveryService {
     }));
     if (clash) throw new ConflictException({ message: 'You already have an appointment at this time. Pick another time.', code: 'PATIENT_CLASH' });
 
-    return this.db.tenant(c.id, async (tx) => {
+    const booked = await this.db.tenant(c.id, async (tx) => {
       // The doctor must work for this provider, and the branch (when chosen) must be where they work at that time.
       const doctor = await tx.doctor.findFirst({ where: { id: input.doctorId, clinicId: c.id, active: true }, select: { id: true } });
       if (!doctor) throw new NotFoundException('That doctor does not work here');
@@ -494,6 +516,8 @@ export class DiscoveryService {
         doctorName: appt.doctor.name, clinicName: c.name, address: c.address, directionsUrl: directionsUrl(c),
       };
     });
+    await this.cache.forget(availabilityKey(c.id)); // the next search no longer offers this time
+    return booked;
   }
 
   /** Specialties a visitor can pick, with their labels. */

@@ -21,6 +21,10 @@ services:
       # The database owner's connection string (Supabase: Connect → Session pooler).
       - key: DATABASE_OWNER_URL
         sync: false
+      # Optional. The internal URL of a Render Key Value (Redis) instance; one free instance is
+      # enough. Without it the cache lives in the app's own memory.
+      - key: REDIS_URL
+        sync: false
       # Optional. A free Google Gemini key from aistudio.google.com. Leave empty to keep
       # AI replies, prescription drafting and voice dictation off.
       - key: GEMINI_API_KEY

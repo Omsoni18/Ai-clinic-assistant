@@ -19,6 +19,12 @@ services:
       interval: 5s
       retries: 20
 
+  # Cache only: nothing is written to disk, and the app keeps working if this stops.
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+
   api:
     build: { context: .., target: api }
     image: clinic-api
@@ -28,6 +34,7 @@ services:
       DATABASE_URL: postgresql://clinic_app:${APP_DB_PASSWORD}@postgres:5432/clinic
       MIGRATION_DATABASE_URL: postgresql://clinic:${DB_OWNER_PASSWORD}@postgres:5432/clinic
       PORT: "4000"
+      REDIS_URL: redis://redis:6379
       STORAGE_DIR: /app/apps/api/storage
       BACKUP_DIR: /app/apps/api/backups
     volumes:
@@ -35,6 +42,7 @@ services:
       - backups:/app/apps/api/backups
     depends_on:
       postgres: { condition: service_healthy }
+      redis: { condition: service_started }
 
   web:
     build:

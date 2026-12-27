@@ -20,6 +20,22 @@ const TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = {
   CANCELLED: [],
 };
 
+/** The next `days` clinic dates, starting today. */
+export const nextDates = (days: number, now = new Date()) => Array.from({ length: days }, (_, i) => addDays(istDate(now), i));
+
+/** Every slot in a day's working blocks, and whether it can still be booked. */
+function slotsIn(blocks: { startTime: string; endTime: string }[], slotMinutes: number, date: string, taken: Set<number>, now: Date): Slot[] {
+  const out: Slot[] = [];
+  for (const b of blocks) {
+    for (let m = minutes(b.startTime); m + slotMinutes <= minutes(b.endTime); m += slotMinutes) {
+      const time = hhmm(m);
+      const at = istDateTime(date, time);
+      out.push({ startsAt: at.toISOString(), time, available: at > now && !taken.has(at.getTime()) });
+    }
+  }
+  return out;
+}
+
 /**
  * Appointment rules shared by the desk, the doctor's app and the WhatsApp bot.
  * All methods take a transaction already scoped to one clinic.
@@ -47,15 +63,46 @@ export class AppointmentsService {
     });
     const takenSet = new Set(taken.map((a) => a.startsAt.getTime()));
 
-    const out: Slot[] = [];
-    for (const b of blocks) {
-      for (let m = minutes(b.startTime); m + doctor.slotMinutes <= minutes(b.endTime); m += doctor.slotMinutes) {
-        const time = hhmm(m);
-        const at = istDateTime(date, time);
-        out.push({ startsAt: at.toISOString(), time, available: at > now && !takenSet.has(at.getTime()) });
-      }
+    return slotsIn(blocks, doctor.slotMinutes, date, takenSet, now);
+  }
+
+  /**
+   * Free slots of several doctors over several days, read with three queries however many there
+   * are. Same rules as slots(). Keyed by doctor id; only days with a free slot are listed. The
+   * doctors may belong to different clinics, when the transaction may read them.
+   */
+  async freeSlots(
+    tx: Tx, doctors: { id: string; clinicId: string; slotMinutes: number }[], dates: string[], now = new Date(),
+  ): Promise<Map<string, { date: string; slots: Slot[] }[]>> {
+    if (!doctors.length || !dates.length) return new Map();
+    const doctorId = { in: doctors.map((d) => d.id) };
+    const clinicId = { in: [...new Set(doctors.map((d) => d.clinicId))] };
+    const date = { in: dates.map(dbDate) };
+    const holidays = await tx.holiday.findMany({
+      where: { clinicId, date, OR: [{ doctorId: null }, { doctorId }] }, select: { clinicId: true, doctorId: true, date: true },
+    });
+    const blocks = await tx.doctorSchedule.findMany({
+      where: { doctorId }, orderBy: { startTime: 'asc' }, select: { doctorId: true, weekday: true, startTime: true, endTime: true },
+    });
+    const taken = await tx.appointment.findMany({
+      where: { doctorId, date, status: { not: AppointmentStatus.CANCELLED }, source: { not: AppointmentSource.WALK_IN } },
+      select: { doctorId: true, startsAt: true },
+    });
+    const off = new Set(holidays.map((h) => `${h.doctorId ?? h.clinicId}:${fromDbDate(h.date)}`));
+    const takenAt = new Map<string, Set<number>>();
+    for (const a of taken) {
+      const set = takenAt.get(a.doctorId) ?? new Set<number>();
+      takenAt.set(a.doctorId, set.add(a.startsAt.getTime()));
     }
-    return out;
+    const blocksOf = new Map<string, typeof blocks>();
+    for (const b of blocks) blocksOf.set(b.doctorId, [...(blocksOf.get(b.doctorId) ?? []), b]);
+    return new Map(doctors.map((d) => [d.id, dates.flatMap((day) => {
+      if (off.has(`${d.clinicId}:${day}`) || off.has(`${d.id}:${day}`)) return [];
+      const wd = weekday(day);
+      const today = (blocksOf.get(d.id) ?? []).filter((b) => b.weekday === wd);
+      const slots = slotsIn(today, d.slotMinutes, day, takenAt.get(d.id) ?? new Set(), now).filter((s) => s.available);
+      return slots.length ? [{ date: day, slots }] : [];
+    })]));
   }
 
   /**
@@ -75,14 +122,10 @@ export class AppointmentsService {
 
   /** Next dates (from today, up to `days`) that still have a free slot. Used by the bot. */
   async nextOpenDays(tx: Tx, clinicId: string, doctorId: string, days = 7, now = new Date()) {
-    const today = istDate(now);
-    const out: { date: string; free: number; first: string }[] = [];
-    for (let i = 0; i < days; i++) {
-      const date = addDays(today, i);
-      const free = (await this.slots(tx, clinicId, doctorId, date, now)).filter((s) => s.available);
-      if (free.length) out.push({ date, free: free.length, first: free[0].time });
-    }
-    return out;
+    const doctor = await tx.doctor.findFirst({ where: { id: doctorId, clinicId, active: true }, select: { id: true, clinicId: true, slotMinutes: true } });
+    if (!doctor) throw new NotFoundException('Doctor not found');
+    const open = await this.freeSlots(tx, [doctor], nextDates(days, now), now);
+    return open.get(doctorId)!.map((d) => ({ date: d.date, free: d.slots.length, first: d.slots[0].time }));
   }
 
   async book(

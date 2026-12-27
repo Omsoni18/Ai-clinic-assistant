@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { CacheService } from '../cache/cache.service';
 import type { Tx } from '../db/prisma.service';
 
 export interface MatchedMedicine {
@@ -20,23 +21,30 @@ export interface MatchedMedicine {
  */
 @Injectable()
 export class DrugsService {
+  constructor(private readonly cache: CacheService) {}
+
+  /** Medicine auto-complete. The drug list is the same for every clinic and changes only on a data load. */
   search(tx: Tx, q: string) {
-    if (q.trim().length < 2) return Promise.resolve([]);
-    return tx.drug.findMany({
-      where: { OR: [{ brand: { startsWith: q, mode: 'insensitive' } }, { generic: { contains: q, mode: 'insensitive' } }] },
-      orderBy: { brand: 'asc' },
-      take: 15,
-    });
+    const term = q.trim().toLowerCase();
+    if (term.length < 2) return Promise.resolve([]);
+    return this.cache.remember(`drugs:${term}`, 600, () =>
+      tx.drug.findMany({
+        where: { OR: [{ brand: { startsWith: term, mode: 'insensitive' } }, { generic: { contains: term, mode: 'insensitive' } }] },
+        orderBy: { brand: 'asc' },
+        take: 15,
+      }),
+    );
   }
 
   async match(tx: Tx, medicines: Omit<MatchedMedicine, 'generic' | 'drugId'>[]): Promise<MatchedMedicine[]> {
+    const names = [...new Set(medicines.map((m) => m.name.trim()))];
+    const drugs = names.length
+      ? await tx.drug.findMany({ where: { OR: [{ brand: { in: names, mode: 'insensitive' } }, { generic: { in: names, mode: 'insensitive' } }] } })
+      : [];
     const out: MatchedMedicine[] = [];
     for (const m of medicines) {
-      const name = m.name.trim();
-      const candidates = await tx.drug.findMany({
-        where: { OR: [{ brand: { equals: name, mode: 'insensitive' } }, { generic: { equals: name, mode: 'insensitive' } }] },
-        take: 10,
-      });
+      const name = m.name.trim().toLowerCase();
+      const candidates = drugs.filter((d) => d.brand.toLowerCase() === name || d.generic.toLowerCase() === name);
       const byStrength = m.strength
         ? candidates.find((c) => norm(c.strength) === norm(m.strength))
         : undefined;

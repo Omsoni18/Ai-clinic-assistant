@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, dateLabel } from '@/lib/api';
+import { API_URL, api, dateLabel } from '@/lib/api';
 import { can, useSession, useBusiness } from '@/lib/session';
 import { tk, useT } from '@/lib/i18n';
 
@@ -53,11 +53,13 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
     finally { setBusy(false); }
   };
 
-  const open = async (f: PFile) => {
+  /** Images open as a light WebP copy; `original` (and every PDF) opens the uploaded file itself. */
+  const open = async (f: PFile, original = false) => {
+    const image = f.mimeType.startsWith('image/') && !original;
     try {
-      const blob = await api<Blob>(`/files/${f.id}`);
+      const blob = await api<Blob>(`/files/${f.id}${image ? '/preview' : ''}`);
       const url = URL.createObjectURL(blob);
-      if (f.mimeType.startsWith('image/')) setPreview({ url, f });
+      if (image) setPreview({ url, f });
       else window.open(url, '_blank');
     } catch (e) { onError((e as Error).message); }
   };
@@ -89,11 +91,20 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
         <ul className="divide-y divide-slate-100 text-sm">
           {files.map((f) => (
             <li key={f.id} className="flex items-center justify-between gap-2 py-2">
-              <button className="min-w-0 text-left" onClick={() => open(f)}>
-                <span className="font-medium text-brand-700 hover:underline">{f.title}</span>
-                <span className="block text-xs text-slate-500">
-                  {t(FILE_KIND[f.kind] ?? 'Other')} · {dateLabel(f.createdAt)} · {size(f.sizeBytes)}{f.uploadedBy ? ` · ${f.uploadedBy}` : ''}
-                  {visitId && f.visitId === visitId ? ` · ${t('this visit')}` : ''}
+              <button className="flex min-w-0 items-center gap-3 text-left" onClick={() => open(f)}>
+                {/* The box keeps its size while the picture loads, and pictures further down wait until they are scrolled to. */}
+                <span aria-hidden className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden bg-slate-100 text-[10px] font-semibold text-slate-500">
+                  {f.mimeType.startsWith('image/')
+                    // eslint-disable-next-line @next/next/no-img-element
+                    ? <img src={`${API_URL}/files/${f.id}/preview?size=thumb`} alt="" width={48} height={48} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                    : 'PDF'}
+                </span>
+                <span className="min-w-0">
+                  <span className="font-medium text-brand-700 hover:underline">{f.title}</span>
+                  <span className="block text-xs text-slate-500">
+                    {t(FILE_KIND[f.kind] ?? 'Other')} · {dateLabel(f.createdAt)} · {size(f.sizeBytes)}{f.uploadedBy ? ` · ${f.uploadedBy}` : ''}
+                    {visitId && f.visitId === visitId ? ` · ${t('this visit')}` : ''}
+                  </span>
                 </span>
               </button>
               {can(session?.role, 'DOCTOR') && (
@@ -107,7 +118,10 @@ export function PatientFiles({ patientId, visitId, onError }: { patientId: strin
         <div className="fixed inset-0 z-50 flex flex-col bg-black/80 p-4" role="dialog" aria-label={preview.f.title} onClick={() => setPreview(null)}>
           <div className="mb-2 flex items-center justify-between text-white">
             <span className="font-medium">{preview.f.title}</span>
-            <button className="btn-secondary btn-sm" onClick={() => setPreview(null)}>{t('Close')}</button>
+            <span className="flex gap-2">
+              <button className="btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); open(preview.f, true); }}>{t('Open original')}</button>
+              <button className="btn-secondary btn-sm" onClick={() => setPreview(null)}>{t('Close')}</button>
+            </span>
           </div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={preview.url} alt={preview.f.title} className="mx-auto max-h-full max-w-full object-contain" onClick={(e) => e.stopPropagation()} />

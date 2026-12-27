@@ -40,7 +40,7 @@ WEB_PORT="${PORT:-10000}"
   exec node dist/src/main.js
 ) &
 api=$!
-(cd /app/apps/web && PORT="$WEB_PORT" exec node_modules/.bin/next start -p "$WEB_PORT") &
+(cd /app/apps/web && PORT="$WEB_PORT" exec node server.mjs) &
 web=$!
 
 # Stop both when either exits.

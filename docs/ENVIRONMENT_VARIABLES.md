@@ -21,6 +21,7 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `API_PUBLIC_URL` | Req | Public API address (webhooks, QR links). |
 | `WEB_ORIGIN` | Req | Allowed browser origin for CORS. |
 | `TRUST_PROXY` | Rec | Which proxies' `X-Forwarded-For` to believe. Default: local and private networks. |
+| `REDIS_URL` | Opt | Redis for the shared cache (`redis://` or `rediss://`). Holds only doctors' next free times and drug-list searches, never patient data. Empty: the cache lives in the server's memory. The app keeps working if Redis stops. |
 | `STORAGE_DIR` | Rec | Where encrypted files are written. Must be a persistent disk. |
 | `NODE_ENV` | Req | `production` on servers. Turns off dev OTP codes and forces secure cookies. |
 | `API_RATE_LIMIT_PER_MIN` | Opt | Requests one signed-in session may make to the API per minute (default 600). Sign-in, booking, the assistant and the directory have their own tighter limits. |

@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { clinicalAccess, requireFullClinical } from '../access/clinical-access';
+import { previewKey, toWebp, type PreviewSize } from './preview';
 import { StorageService } from '../storage/storage.service';
 import { FileKind } from '../../generated/prisma/enums';
 
@@ -97,6 +98,34 @@ export class FilesService {
     });
     const data = await this.storage.get(f.storageKey);
     return { data, mimeType: f.mimeType, filename: `${f.title.replace(/[^\w\- ]+/g, '').trim() || 'file'}.${EXT[f.mimeType] ?? 'bin'}` };
+  }
+
+  /**
+   * A small WebP copy of an image, for the list and the on-screen preview. The uploaded file is
+   * never changed: the copy is made the first time it is needed and stored encrypted beside it.
+   * Falls back to the original when the image cannot be read. Checked and audited like any other view.
+   */
+  async preview(auth: AuthContext, id: string, size: PreviewSize) {
+    const f = await this.db.tenant(auth.clinicId, async (tx) => {
+      const f = await tx.patientFile.findFirst({ where: { id, clinicId: auth.clinicId, deletedAt: null } });
+      if (!f) throw new NotFoundException('File not found');
+      await this.mustAccess(tx, auth, f.patientId);
+      if (!f.mimeType.startsWith('image/')) throw new BadRequestException('Only images have a preview');
+      await this.audit.log(tx, auth, 'read', 'patient_file', f.id, { patientId: f.patientId, view: size });
+      return f;
+    });
+    const key = previewKey(f.storageKey, size);
+    const kept = await this.storage.get(key).catch(() => null);
+    if (kept) return { data: kept, mimeType: 'image/webp' };
+
+    const original = await this.storage.get(f.storageKey);
+    const data = await toWebp(original, size).catch(() => null);
+    if (!data) return { data: original, mimeType: f.mimeType };
+    await this.storage.put(key, data);
+    // Erased while the copy was being made: it must not outlive the original.
+    const still = await this.db.tenant(auth.clinicId, (tx) => tx.patientFile.count({ where: { id, deletedAt: null } }));
+    if (!still) await this.storage.delete(key);
+    return { data, mimeType: 'image/webp' };
   }
 
   remove(auth: AuthContext, id: string) {

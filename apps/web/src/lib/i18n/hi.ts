@@ -6,6 +6,8 @@ export const hi: Record<string, string> = {
   'Your devices': 'आपके डिवाइस',
   'Places where you are signed in. Sessions end after a few hours without use. Lost a phone? Sign it out here.': 'जहाँ-जहाँ आप साइन इन हैं। कुछ घंटे इस्तेमाल न होने पर सेशन अपने-आप खत्म हो जाता है। फ़ोन खो गया? यहाँ से उसे साइन आउट करें।',
   'Loading…': 'लोड हो रहा है…',
+  'Load more': 'और दिखाएं',
+  'Open original': 'मूल फ़ाइल खोलें',
   'this device': 'यह डिवाइस',
   'Last active {when}': 'आखिरी बार सक्रिय {when}',
   'Sign out': 'साइन आउट',

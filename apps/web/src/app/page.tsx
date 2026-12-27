@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { CATEGORY_INFO, pub, type Featured } from '@/lib/directory';
 import { DoctorCardView, ProviderCardView, Skeleton } from '@/components/public/Cards';
 import { Icon } from '@/components/public/Icons';
-import { MapView } from '@/components/public/MapView';
+import { LazyMap } from '@/components/public/LazyMap';
 import { PublicShell } from '@/components/public/PublicShell';
 import { SearchBar, useLocateMe } from '@/components/public/SearchBar';
 import type { ProviderCard } from '@/lib/directory';
@@ -137,7 +137,7 @@ export default function Home() {
           <div className="pub-card mt-6 p-6 text-slate-600">No verified providers within 25 km yet. Try <Link className="text-teal underline" href="/search">searching by city</Link>.</div>
         ) : (
           <div className="mt-6 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-            <MapView providers={near.list} center={near.at} />
+            <LazyMap providers={near.list} center={near.at} />
             <div className="grid max-h-[420px] gap-3 overflow-y-auto pr-1">{near.list.map((p) => <ProviderCardView key={p.id} p={p} />)}</div>
           </div>
         )}

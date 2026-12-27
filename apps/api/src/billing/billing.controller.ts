@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { Auth, type AuthContext, Public, Roles, StepUp } from '../common/auth';
 import { dateSchema, parse } from '../common/validate';
+import { pageQuery, sendPage } from '../common/paging';
 import { istDate } from '../common/time';
 import { env } from '../config/env';
 import { PrismaService } from '../db/prisma.service';
@@ -37,9 +38,12 @@ export class BillingController {
   }
 
   @Roles(...FRONT, Role.DOCTOR) @Get('invoices')
-  list(@Auth() auth: AuthContext, @Query() q: unknown) {
-    const input = parse(z.object({ status: z.enum(InvoiceStatus).optional(), patientId: z.uuid().optional(), date: dateSchema.optional() }), q);
-    return this.billing.list(auth.clinicId, input);
+  async list(@Auth() auth: AuthContext, @Query() q: unknown, @Res({ passthrough: true }) res: Response) {
+    const { limit, after, unpaid, ...filter } = parse(pageQuery(50).extend({
+      status: z.enum(InvoiceStatus).optional(), unpaid: z.enum(['true', 'false']).optional(), patientId: z.uuid().optional(), date: dateSchema.optional(),
+    }), q);
+    const page = { limit, after };
+    return sendPage(res, await this.billing.list(auth.clinicId, { ...filter, unpaid: unpaid === 'true' }, page), page);
   }
 
   @Roles(...FRONT, Role.DOCTOR) @Post('invoices')

@@ -45,4 +45,4 @@ COPY --from=build --chown=node:node /app/apps/web /app/apps/web
 WORKDIR /app/apps/web
 USER node
 EXPOSE 3000
-CMD ["node_modules/.bin/next", "start", "-p", "3000"]
+CMD ["node", "server.mjs"]

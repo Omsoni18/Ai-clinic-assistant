@@ -1,9 +1,10 @@
 import { Global, Module } from '@nestjs/common';
 import { PrismaService } from './prisma.service';
+import { CacheService } from '../cache/cache.service';
 import { AuditService } from '../audit/audit.service';
 import { RateLimitService } from '../security/rate-limit.service';
 import { SecurityEventsService } from '../security/security-events.service';
 
 @Global()
-@Module({ providers: [PrismaService, AuditService, RateLimitService, SecurityEventsService], exports: [PrismaService, AuditService, RateLimitService, SecurityEventsService] })
+@Module({ providers: [PrismaService, AuditService, RateLimitService, SecurityEventsService, CacheService], exports: [PrismaService, AuditService, RateLimitService, SecurityEventsService, CacheService] })
 export class DbModule {}

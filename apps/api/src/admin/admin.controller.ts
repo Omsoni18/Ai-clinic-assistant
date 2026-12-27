@@ -1,6 +1,8 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { PlatformAdmin, StepUp, type UserOnlyContext } from '../common/auth';
+import { pageQuery, sendPage } from '../common/paging';
 import { dateSchema, emailSchema, mobileSchema, parse } from '../common/validate';
 import { PLAN_CODES } from '../plans/plans';
 import { PlatformRole } from '../../generated/prisma/enums';
@@ -20,8 +22,9 @@ export class AdminController {
   constructor(private readonly svc: AdminService) {}
 
   @Get('clinics')
-  clinics(@Query('q') q?: string) {
-    return this.svc.clinics(q?.trim() || undefined);
+  async clinics(@Query() query: unknown, @Res({ passthrough: true }) res: Response) {
+    const { q, ...page } = parse(pageQuery(50).extend({ q: z.string().trim().max(120).optional() }), query);
+    return sendPage(res, await this.svc.clinics(q || undefined, page), page);
   }
 
   @PlatformAdmin(SECURITY) @Post('clinics/:id/suspend') @HttpCode(200)

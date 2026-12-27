@@ -1,8 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
-import { api, dateLabel, timeIST } from '@/lib/api';
+import { useEffect, useState } from 'react';
+import { dateLabel, timeIST } from '@/lib/api';
+import { usePaged } from '@/lib/paging';
+import { LoadMore } from '@/components/LoadMore';
 import { ErrorNote, Shell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
 
@@ -32,14 +34,12 @@ const STATUS: Record<Row['status'], string> = {
 };
 
 export default function RemindersPage() {
-  const [rows, setRows] = useState<Row[] | null>(null);
   const t = useT();
   const [filter, setFilter] = useState<'' | 'FAILED'>('');
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => {
-    api<Row[]>(`/reminders${filter ? `?status=${filter}` : ''}`).then(setRows).catch((e) => setError(e.message));
-  }, [filter]);
-  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
+  const list = usePaged<Row>(`/reminders${filter ? `?status=${filter}` : ''}`, setError);
+  const { rows, refresh } = list;
+  useEffect(() => { const t = setInterval(refresh, 60000); return () => clearInterval(t); }, [refresh]);
 
   return (
     <Shell>
@@ -81,6 +81,7 @@ export default function RemindersPage() {
               ))}
             </ul>
           )}
+        <LoadMore list={list} />
       </div>
     </Shell>
   );

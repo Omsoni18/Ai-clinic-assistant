@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, dateLabel, rupees, timeIST } from '@/lib/api';
 import { CYCLE_LABEL, METHOD_LABEL, SUB_STATUS, type Subscription } from '@/lib/plans';
+import { useDebounced, usePaged } from '@/lib/paging';
+import { LoadMore } from '@/components/LoadMore';
 import { ErrorNote, PlainShell } from '@/components/Shell';
 import { tk, useT } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
@@ -57,7 +59,6 @@ const has = (role: string | null | undefined, r: string) => role === 'SUPER' || 
 
 function Clinics({ role }: { role: string | null | undefined }) {
   const t = useT();
-  const [rows, setRows] = useState<ClinicRow[] | null>(null);
   const [log, setLog] = useState<LogRow[]>([]);
   const [q, setQ] = useState('');
   const [pausing, setPausing] = useState<string | null>(null);
@@ -67,22 +68,26 @@ function Clinics({ role }: { role: string | null | undefined }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const term = useDebounced(q.trim());
+  const list = usePaged<ClinicRow>(`/admin/clinics${term ? `?q=${encodeURIComponent(term)}` : ''}`, setError);
+  const { rows, refresh } = list;
 
-  const load = useCallback(async (query = '') => {
+  const loadLogs = useCallback(async () => {
     try {
-      setRows(await api(`/admin/clinics${query ? `?q=${encodeURIComponent(query)}` : ''}`));
       if (has(role, 'SECURITY')) {
         setLog(await api('/admin/log'));
         setDeleted(await api('/admin/deleted-organisations'));
       }
     } catch (e) { setError((e as Error).message); }
   }, [role]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadLogs(); }, [loadLogs]);
+  // Back to the first page, so a change to any row shows even when it was further down.
+  const load = useCallback(async () => { await Promise.all([refresh(false), loadLogs()]); }, [refresh, loadLogs]);
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
-    try { await fn(); await load(q); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { await fn(); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
 
   return (
@@ -91,10 +96,7 @@ function Clinics({ role }: { role: string | null | undefined }) {
         <div>
           <h1 className="h1">{t('Clinics')}</h1>
         </div>
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); load(q); }}>
-          <input className="input" placeholder={t('Search name or city')} value={q} onChange={(e) => setQ(e.target.value)} />
-          <button className="btn-secondary">{t('Search')}</button>
-        </form>
+        <input type="search" className="input w-auto" aria-label={t('Search name or city')} placeholder={t('Search name or city')} value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <ErrorNote error={error} />
       {rows === null ? <p className="text-sm text-slate-500">{t('Loading…')}</p> : (
@@ -162,7 +164,7 @@ function Clinics({ role }: { role: string | null | undefined }) {
                   </td>
                 </tr>,
                 managing === c.id && (
-                  <tr key={`${c.id}-manage`}><td colSpan={8} className="bg-slate-50 px-3 py-3"><ManagePlan clinicId={c.id} onChange={() => load(q)} /></td></tr>
+                  <tr key={`${c.id}-manage`}><td colSpan={8} className="bg-slate-50 px-3 py-3"><ManagePlan clinicId={c.id} onChange={load} /></td></tr>
                 ),
                 deleting === c.id && c.suspendedAt && (
                   <tr key={`${c.id}-delete`}><td colSpan={8} className="bg-red-50 px-3 py-3">
@@ -173,6 +175,7 @@ function Clinics({ role }: { role: string | null | undefined }) {
               ])}
             </tbody>
           </table>
+          <LoadMore list={list} />
         </div>
       )}
       {has(role, 'SECURITY') && deleted.length > 0 && (
