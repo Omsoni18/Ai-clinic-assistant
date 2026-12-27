@@ -28,6 +28,8 @@ export interface Manifest {
   migration: string | null;
   rows: Record<string, number>;
   files: { count: number; bytes: number };
+  /** Database roles the tables are granted to. Missing in backups made before this was recorded. */
+  roles?: string[];
 }
 
 export function backupKey(raw = process.env.BACKUP_ENCRYPTION_KEY || process.env.DATA_ENCRYPTION_KEY || ''): Buffer {
@@ -69,6 +71,39 @@ async function rowCounts(dbUrl: string): Promise<{ rows: Record<string, number>;
   }
 }
 
+/** Roles that hold rights on the app's tables. A restore needs them to exist before it can grant. */
+async function grantedRoles(dbUrl: string): Promise<string[]> {
+  const c = new Client({ connectionString: dbUrl });
+  await c.connect();
+  try {
+    const r = await c.query<{ rolname: string }>(`
+      SELECT DISTINCT r.rolname FROM pg_class k
+      JOIN pg_namespace n ON n.oid = k.relnamespace AND n.nspname = 'public',
+      LATERAL aclexplode(k.relacl) a JOIN pg_roles r ON r.oid = a.grantee
+      UNION SELECT DISTINCT r.rolname FROM pg_proc f
+      JOIN pg_namespace n ON n.oid = f.pronamespace AND n.nspname = 'public',
+      LATERAL aclexplode(f.proacl) a JOIN pg_roles r ON r.oid = a.grantee
+      UNION SELECT r.rolname FROM pg_policy p JOIN pg_class k ON k.oid = p.polrelid
+      JOIN pg_namespace n ON n.oid = k.relnamespace AND n.nspname = 'public', unnest(p.polroles) o JOIN pg_roles r ON r.oid = o
+      ORDER BY 1`);
+    return r.rows.map((x) => x.rolname);
+  } finally {
+    await c.end();
+  }
+}
+
+/** Creates the roles a backup grants rights to, without a login, when this server lacks them. */
+async function ensureRoles(dbUrl: string, roles: string[]) {
+  const c = new Client({ connectionString: dbUrl });
+  await c.connect();
+  try {
+    const have = new Set((await c.query<{ rolname: string }>('SELECT rolname FROM pg_roles')).rows.map((r) => r.rolname));
+    for (const r of roles) if (!have.has(r)) await c.query(`CREATE ROLE "${r.replace(/"/g, '""')}" NOLOGIN`);
+  } finally {
+    await c.end();
+  }
+}
+
 async function fileTotals(dir: string): Promise<{ count: number; bytes: number }> {
   let count = 0;
   let bytes = 0;
@@ -92,11 +127,13 @@ export async function createBackup(o: { dbUrl: string; storageDir: string; outDi
   const now = o.now ?? new Date();
   const staging = await mkdtemp(join(tmpdir(), 'clinic-backup-'));
   try {
-    await run('pg_dump', ['--enable-row-security', '-Fc', '-f', join(staging, 'db.dump'), o.dbUrl], { env: BYPASS });
+    // Only the app's own schema: hosts such as Supabase add schemas of their own that the owner may
+    // not read, which would make the whole dump fail.
+    await run('pg_dump', ['--enable-row-security', '--schema=public', '-Fc', '-f', join(staging, 'db.dump'), o.dbUrl], { env: BYPASS });
     const storage = resolve(o.storageDir);
     await mkdir(storage, { recursive: true });
     const { rows, migration } = await rowCounts(o.dbUrl);
-    const manifest: Manifest = { version: VERSION, createdAt: now.toISOString(), migration, rows, files: await fileTotals(storage) };
+    const manifest: Manifest = { version: VERSION, createdAt: now.toISOString(), migration, rows, files: await fileTotals(storage), roles: await grantedRoles(o.dbUrl) };
     await writeFile(join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2));
     await symlink(storage, join(staging, 'storage'));
 
@@ -170,6 +207,33 @@ async function unpack(file: string, key: Buffer): Promise<{ dir: string; manifes
   }
 }
 
+/** What to restore from a dump. The new database already has a "public" schema and its own defaults. */
+async function writeRestoreList(dir: string): Promise<string> {
+  const all = join(dir, 'contents.txt');
+  await run('pg_restore', ['--list', '-f', all, join(dir, 'db.dump')]);
+  const lines = (await readFile(all, 'utf8')).split('\n');
+  const list = join(dir, 'restore.txt');
+  await writeFile(list, lines.filter((l) => !/^\d+; \d+ \d+ (SCHEMA - public |COMMENT - SCHEMA public |ACL - SCHEMA public |DEFAULT ACL )/.test(l)).join('\n'));
+  return list;
+}
+
+/**
+ * Checks that a backup file can be opened with the key and that everything in it is readable,
+ * without a database. Quick enough to run after every backup; verifyBackup is the full drill.
+ */
+export async function checkBackupFile(file: string, key: Buffer): Promise<Manifest> {
+  const { dir, manifest } = await unpack(file, key);
+  try {
+    // Reads the whole dump through, data included.
+    await run('pg_restore', ['-f', '/dev/null', join(dir, 'db.dump')]);
+    const files = await fileTotals(join(dir, 'storage'));
+    if (files.count !== manifest.files.count || files.bytes !== manifest.files.bytes) throw new Error('Backup is missing stored files');
+    return manifest;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function isEmptyDb(dbUrl: string) {
   const c = new Client({ connectionString: dbUrl });
   await c.connect();
@@ -205,7 +269,8 @@ export async function restoreBackup(o: { file: string; key: Buffer; targetDbUrl:
     const existing = await readdir(storage).catch(() => [] as string[]);
     if (!o.force && existing.length) throw new Error(`The storage folder ${storage} is not empty. Use an empty folder, or pass --force.`);
 
-    await run('pg_restore', ['--no-owner', '--exit-on-error', ...(o.force ? ['--clean', '--if-exists'] : []), '-d', o.targetDbUrl, join(dir, 'db.dump')], { env: BYPASS });
+    await ensureRoles(o.targetDbUrl, manifest.roles ?? []);
+    await run('pg_restore', ['--no-owner', '--exit-on-error', '-L', await writeRestoreList(dir), ...(o.force ? ['--clean', '--if-exists'] : []), '-d', o.targetDbUrl, join(dir, 'db.dump')], { env: BYPASS });
     await mkdir(storage, { recursive: true });
     await cp(join(dir, 'storage'), storage, { recursive: true, force: true });
 

@@ -4,6 +4,8 @@ import { PlatformAdmin, StepUp, type UserOnlyContext } from '../common/auth';
 import { dateSchema, emailSchema, mobileSchema, parse } from '../common/validate';
 import { PLAN_CODES } from '../plans/plans';
 import { PlatformRole } from '../../generated/prisma/enums';
+import { BackupScheduler } from '../backup/scheduler';
+import { LatencyMonitor } from '../observability/latency-monitor';
 import { AdminService } from './admin.service';
 
 type Req_ = { auth: UserOnlyContext };
@@ -17,7 +19,11 @@ const { SUPPORT, BILLING, SECURITY } = PlatformRole;
 @Controller('admin')
 @PlatformAdmin()
 export class AdminController {
-  constructor(private readonly svc: AdminService) {}
+  constructor(
+    private readonly svc: AdminService,
+    private readonly latency: LatencyMonitor,
+    private readonly backups: BackupScheduler,
+  ) {}
 
   @Get('clinics')
   clinics(@Query('q') q?: string) {
@@ -82,6 +88,13 @@ export class AdminController {
   @PlatformAdmin(SECURITY) @Get('log')
   log() {
     return this.svc.log();
+  }
+
+  /** Answer times (p95) and the state of the daily backup. Figures only, no records. */
+  @PlatformAdmin(SECURITY) @Get('reliability')
+  async reliability(@Query() q: unknown) {
+    const { hours } = parse(z.object({ hours: z.coerce.number().int().min(1).max(24).default(24) }), q);
+    return { latency: this.latency.report(hours), backup: await this.backups.status() };
   }
 
   // ----- Security -----

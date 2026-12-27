@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { AppModule } from '../src/app.module';
@@ -38,13 +39,14 @@ export async function resetDb() {
   await owner.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(', ')} CASCADE`);
 }
 
-export async function bootApp() {
+export async function bootApp(configure?: (app: NestExpressApplication) => void) {
   const gemini = new FakeGemini();
   const mod = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(GeminiService)
     .useValue(gemini)
     .compile();
-  const app = mod.createNestApplication({ rawBody: true });
+  const app = mod.createNestApplication<NestExpressApplication>({ rawBody: true });
+  configure?.(app);
   await app.init();
   return { app, gemini };
 }

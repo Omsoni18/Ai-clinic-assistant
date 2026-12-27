@@ -13,6 +13,11 @@ RUN --mount=type=secret,id=ca,required=false \
   if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; \
   export DATABASE_URL=postgresql://build@localhost/none; \
   pnpm install --frozen-lockfile && pnpm -r build
+# pg_dump and pg_restore for the daily backup. They must be at least as new as the database server
+# (Supabase), and an older server is fine. Same Debian release as node:22; fails here if it ever differs.
+COPY --from=postgres:18-bookworm /usr/lib/postgresql/18/bin/pg_dump /usr/lib/postgresql/18/bin/pg_restore /usr/local/bin/
+COPY --from=postgres:18-bookworm /usr/lib/x86_64-linux-gnu/libpq.so.5* /usr/local/lib/
+RUN ldconfig && pg_dump --version && pg_restore --version
 ENV NODE_ENV=production
 EXPOSE 10000
 CMD ["sh", "deploy/render/start.sh"]

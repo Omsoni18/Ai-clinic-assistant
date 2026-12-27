@@ -9,6 +9,7 @@ export class HealthController {
   @Public() @Get()
   async health() {
     await this.db.client.$queryRaw`SELECT 1`;
-    return { ok: true };
+    // Which release is running, so a bad one can be told apart from a slow start (deploy/release-watch.mjs).
+    return { ok: true, version: (process.env.RENDER_GIT_COMMIT ?? '').slice(0, 7) || undefined };
   }
 }
