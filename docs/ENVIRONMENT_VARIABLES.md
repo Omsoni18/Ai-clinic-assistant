@@ -21,7 +21,7 @@ Legend: **Req** = production refuses to work properly without it. **Rec** = reco
 | `API_PUBLIC_URL` | Req | Public API address (webhooks, QR links). |
 | `WEB_ORIGIN` | Req | Allowed browser origin for CORS. |
 | `TRUST_PROXY` | Rec | Which proxies' `X-Forwarded-For` to believe. Default: local and private networks. |
-| `REDIS_URL` | Opt | Redis for the shared cache and request counts (`redis://` or `rediss://`). Holds doctors' next free times, drug-list searches, and how many requests each session or address made; never patient data. Empty: both live in the server's memory. The app keeps working if Redis stops. |
+| `REDIS_URL` | Opt | Redis for the shared cache and request counts (`redis://` or `rediss://`). Holds doctors' next free times, drug-list searches, and how many requests each session or address made; never patient data. Empty: both live in the server's memory. The app keeps working if Redis stops or is full; set its eviction policy to `noeviction`, so request counts are never dropped early. |
 | `STORAGE_DIR` | Rec | Where encrypted files are written when no bucket is set. Must be a persistent disk. |
 | `STORAGE_S3_ENDPOINT`, `_REGION`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | Rec | S3-compatible bucket for files; needed for more than one server. All or none (`_REGION` may be empty for Backblaze and AWS). See docs/SCALING.md. |
 | `DB_POOL_MAX` | Opt | Database connections per API server (default 10). |

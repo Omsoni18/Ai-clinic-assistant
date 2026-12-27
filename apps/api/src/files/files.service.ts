@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
-import { BadRequestException, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth';
@@ -10,6 +10,8 @@ import { StorageService } from '../storage/storage.service';
 import { FileKind } from '../../generated/prisma/enums';
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** Longest a file's row stays locked while its preview is saved. Transactions end after five seconds. */
+const LOCK_MS = 3000;
 
 export const uploadInput = z.object({
   kind: z.enum(FileKind),
@@ -31,6 +33,8 @@ const EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'j
 /** X-rays, reports, photos and signed forms on a patient's record. Every read and change is audited. */
 @Injectable()
 export class FilesService {
+  private readonly log = new Logger(FilesService.name);
+
   constructor(private readonly db: PrismaService, private readonly storage: StorageService, private readonly audit: AuditService) {}
 
   async upload(auth: AuthContext, patientId: string, input: z.infer<typeof uploadInput>, data: Buffer | undefined) {
@@ -121,11 +125,37 @@ export class FilesService {
     const original = await this.storage.get(f.storageKey);
     const data = await toWebp(original, size).catch(() => null);
     if (!data) return { data: original, mimeType: f.mimeType };
-    await this.storage.put(key, data);
-    // Erased while the copy was being made: it must not outlive the original.
-    const still = await this.db.tenant(auth.clinicId, (tx) => tx.patientFile.count({ where: { id, deletedAt: null } }));
-    if (!still) await this.storage.delete(key);
+    await this.keepPreview(auth.clinicId, id, key, data);
     return { data, mimeType: 'image/webp' };
+  }
+
+  /**
+   * Saves a preview for next time. The picture is already made, so a full disk or a bucket that
+   * is down never stops anyone seeing it. The row stays locked while saving: erasing the patient
+   * waits for that, then deletes the copy too, so none can appear after its original is gone.
+   */
+  private async keepPreview(clinicId: string, id: string, key: string, data: Buffer) {
+    let saving: Promise<unknown> | undefined;
+    let saved = false;
+    try {
+      await this.db.tenant(clinicId, async (tx) => {
+        const live = await tx.$queryRaw<unknown[]>`SELECT 1 FROM patient_files WHERE id = ${id}::uuid AND deleted_at IS NULL FOR SHARE`;
+        if (!live.length) return;
+        saving = this.storage.put(key, data);
+        saving.catch(() => undefined); // reported below
+        let timer: NodeJS.Timeout | undefined;
+        saved = await Promise.race([saving.then(() => true), new Promise<boolean>((done) => { timer = setTimeout(() => done(false), LOCK_MS); })])
+          .finally(() => clearTimeout(timer));
+      });
+    } catch (e) {
+      this.log.warn(`Preview not kept, it will be made again: ${(e as Error).message}`);
+    }
+    if (!saving || saved) return;
+    // Slow storage: the lock is gone, so look again once the write ends, without making anyone wait.
+    void saving.then(async () => {
+      const live = await this.db.tenant(clinicId, (tx) => tx.patientFile.count({ where: { id, deletedAt: null } }));
+      if (!live) await this.storage.delete(key);
+    }).catch((e) => this.log.warn(`Preview ${key} not kept: ${(e as Error).message}`));
   }
 
   remove(auth: AuthContext, id: string) {

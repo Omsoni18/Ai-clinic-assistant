@@ -4,7 +4,8 @@ import dynamic from 'next/dynamic';
 import { type ComponentProps, useEffect, useRef, useState } from 'react';
 import type { MapView } from './MapView';
 
-const Map = dynamic(() => import('./MapView').then((m) => m.MapView), { ssr: false });
+const load = () => import('./MapView').then((m) => m.MapView);
+const Map = dynamic(load, { ssr: false });
 
 /** The map, with its code, styles and tile images fetched only once it is about to be on screen. */
 export function LazyMap(props: ComponentProps<typeof MapView>) {
@@ -16,6 +17,13 @@ export function LazyMap(props: ComponentProps<typeof MapView>) {
     seen.observe(box.current);
     return () => seen.disconnect();
   }, [near]);
-  // The same height before and after, so nothing below it moves.
-  return <div ref={box} className={near ? undefined : `rounded-2xl bg-mint/40 ${props.className ?? 'h-[420px]'}`}>{near && <Map {...props} />}</div>;
+  // The map's height is held until its code has arrived too, so nothing below it moves.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!near) return;
+    let here = true;
+    load().then(() => here && setReady(true), () => undefined);
+    return () => { here = false; };
+  }, [near]);
+  return <div ref={box} className={ready ? undefined : `rounded-2xl bg-mint/40 ${props.className ?? 'h-[420px]'}`}>{ready && <Map {...props} />}</div>;
 }
