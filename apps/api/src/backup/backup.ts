@@ -46,7 +46,7 @@ function run(cmd: string, args: string[], opts: { env?: Record<string, string>; 
     if (opts.stdin) (opts.stdin as NodeJS.ReadableStream).pipe(p.stdin!).on('error', () => undefined);
     if (opts.stdout) p.stdout!.pipe(opts.stdout as NodeJS.WritableStream);
     p.on('error', fail);
-    p.on('close', (code) => (code === 0 ? done() : fail(new Error(`${cmd} failed (${code}): ${err.trim().slice(0, 500)}`))));
+    p.on('close', (code) => (code === 0 ? done() : fail(Object.assign(new Error(`${cmd} failed (${code}): ${err.trim().slice(0, 500)}`), { stderr: err }))));
   });
 }
 
@@ -234,6 +234,24 @@ export async function checkBackupFile(file: string, key: Buffer): Promise<Manife
   }
 }
 
+/**
+ * Loads the dump, stopping at the first error. The tools (18 in the Render image) may be newer than
+ * the server: from version 17 on they first send a setting that older servers do not know. There
+ * pg_restore has to carry on after an error, and that one is the only error accepted.
+ */
+async function loadDump(dbUrl: string, args: string[]) {
+  const c = new Client({ connectionString: dbUrl });
+  await c.connect();
+  const version = await c.query<{ v: number }>(`SELECT current_setting('server_version_num')::int AS v`).finally(() => c.end());
+  if (version.rows[0].v >= 170_000) return run('pg_restore', ['--exit-on-error', ...args], { env: BYPASS });
+  try {
+    await run('pg_restore', args, { env: BYPASS });
+  } catch (e) {
+    const errors = ((e as { stderr?: string }).stderr ?? '').split('\n').filter((l) => /^pg_restore: error:/.test(l));
+    if (!errors.length || errors.some((l) => !/unrecognized configuration parameter "transaction_timeout"/.test(l))) throw e;
+  }
+}
+
 async function isEmptyDb(dbUrl: string) {
   const c = new Client({ connectionString: dbUrl });
   await c.connect();
@@ -270,7 +288,7 @@ export async function restoreBackup(o: { file: string; key: Buffer; targetDbUrl:
     if (!o.force && existing.length) throw new Error(`The storage folder ${storage} is not empty. Use an empty folder, or pass --force.`);
 
     await ensureRoles(o.targetDbUrl, manifest.roles ?? []);
-    await run('pg_restore', ['--no-owner', '--exit-on-error', '-L', await writeRestoreList(dir), ...(o.force ? ['--clean', '--if-exists'] : []), '-d', o.targetDbUrl, join(dir, 'db.dump')], { env: BYPASS });
+    await loadDump(o.targetDbUrl, ['--no-owner', '-L', await writeRestoreList(dir), ...(o.force ? ['--clean', '--if-exists'] : []), '-d', o.targetDbUrl, join(dir, 'db.dump')]);
     await mkdir(storage, { recursive: true });
     await cp(join(dir, 'storage'), storage, { recursive: true, force: true });
 
