@@ -7,6 +7,7 @@ import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
 import { contactOnly } from '../portal/contact-only';
 import { lockNumber, optWord } from './opt-out';
+import { REACHED_PHONE } from './reached';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
 import type { Message } from '../../generated/prisma/client';
@@ -648,7 +649,7 @@ export class BotService implements OnModuleInit {
    */
   private async history(tx: Tx, conversationId: string): Promise<Content[]> {
     const rows = (await tx.message.findMany({
-      where: { conversationId, OR: [{ direction: MessageDirection.IN }, { status: { notIn: ['queued', 'failed'] } }] }, orderBy: { createdAt: 'desc' }, take: HISTORY,
+      where: { conversationId, ...REACHED_PHONE }, orderBy: { createdAt: 'desc' }, take: HISTORY,
     })).reverse();
     const turns: Content[] = [];
     for (const r of rows) {
@@ -669,7 +670,8 @@ export class BotService implements OnModuleInit {
     const stop = word === 'stop';
     const l = await this.db.tenant(m.clinicId, async (tx) => {
       await lockNumber(tx, m.clinicId, m.waId);
-      const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId } });
+      // In the order the assistant's tools lock them, so the two never wait for each other.
+      const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId }, orderBy: { id: 'asc' } });
       // Trying this message again must not undo a later STOP or START, nor note the consent twice.
       const msg = await tx.message.findUniqueOrThrow({ where: { id: messageId } });
       const payload = (msg.payload ?? {}) as Record<string, unknown>;

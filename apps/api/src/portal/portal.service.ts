@@ -9,6 +9,7 @@ import { AuditService } from '../audit/audit.service';
 import { AppointmentsService, nextDates } from '../appointments/appointments.service';
 import { StorageService } from '../storage/storage.service';
 import { WaitlistService } from '../waitlist/waitlist.service';
+import { REACHED_PHONE } from '../whatsapp/reached';
 import { AppointmentSource, AppointmentStatus, PrescriptionStatus, ReminderStatus } from '../../generated/prisma/enums';
 import { istDate } from '../common/time';
 import { categoryOf, HEALTHCARE_KINDS } from '../discovery/specialties';
@@ -452,7 +453,7 @@ export class PortalService {
         const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { ...PROVIDER_SELECT, whatsappPhoneNumberId: true } });
         const conv = waId && proven ? await tx.conversation.findUnique({ where: { clinicId_waId: { clinicId, waId } }, select: { id: true } }) : null;
         const messages = conv ? await tx.message.findMany({
-          where: { conversationId: conv.id, createdAt: { gte: user.createdAt } },
+          where: { conversationId: conv.id, createdAt: { gte: user.createdAt }, ...REACHED_PHONE },
           orderBy: { createdAt: 'desc' },
           take: 50,
           select: { id: true, direction: true, author: true, kind: true, content: true, status: true, createdAt: true },

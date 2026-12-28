@@ -456,6 +456,9 @@ describe('register and log in with only an email', () => {
     expect([first.status, second.status]).toEqual([201, 201]);
     expect(await silent(first.body.patientId)).toBe(true);
     expect(await silent(second.body.patientId)).toBe(false);
+    // And when the desk corrects a patient's number to one that replied STOP.
+    await http(app, desk).patch(`/patients/${second.body.patientId}`).send({ mobile: '9340055556' }).expect(200);
+    expect(await silent(second.body.patientId)).toBe(true);
   });
 
   it('an email code does not open an organisation where staff sign in by SMS', async () => {

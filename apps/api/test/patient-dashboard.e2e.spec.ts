@@ -54,7 +54,7 @@ describe('patient and client dashboard', () => {
   beforeEach(() => resetRateLimits());
 
   it('the public profile lists branches and which branch each open time is at', async () => {
-    const p = (await withMondayInView(async () => http(app).get(`/directory/providers/${dental.clinic.id}`).expect(200))).body;
+    const p = (await withMondayInView(monday, async () => http(app).get(`/directory/providers/${dental.clinic.id}`).expect(200))).body;
     expect(p.branches.map((x: any) => x.name)).toEqual(['Alkapuri', 'Manjalpur']);
     const day = p.slots[dental.doctor.id].find((d: any) => d.date === monday);
     expect(day.slots.find((s: any) => s.time === '10:30').branchId).toBe(branchA);
@@ -124,6 +124,8 @@ describe('patient and client dashboard', () => {
       { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'IN', author: 'PATIENT', content: 'Message from the old owner of this number', createdAt: new Date(user.createdAt.getTime() - 86_400_000) },
       { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'IN', author: 'PATIENT', content: 'Can I move my appointment?', createdAt: new Date(user.createdAt.getTime() + 1) },
       { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'OUT', author: 'AI', content: 'Sure, which day suits you?', status: 'delivered', createdAt: new Date(user.createdAt.getTime() + 2) },
+      // Held back because its patient left the number: never reached this phone, so not shown here either.
+      { clinicId: dental.clinic.id, conversationId: conv.id, direction: 'OUT', author: 'SYSTEM', content: 'Held back', status: 'failed', createdAt: new Date(user.createdAt.getTime() + 3) },
     ] });
     const w = (await http(app, token).get('/portal/whatsapp').expect(200)).body;
     expect(w.conversations).toHaveLength(1);

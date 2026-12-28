@@ -130,7 +130,7 @@ describe('healthcare and services directory', () => {
   });
 
   it('gives call, WhatsApp and directions details from the verified record', async () => {
-    const p = (await withMondayInView(async () => pub().get(`/directory/providers/${dental.clinic.id}`).expect(200))).body;
+    const p = (await withMondayInView(monday, async () => pub().get(`/directory/providers/${dental.clinic.id}`).expect(200))).body;
     expect(p.whatsapp).toBe('919876500001');
     expect(p.directionsUrl).toBe('https://www.google.com/maps/dir/?api=1&destination=22.31,73.17');
     expect(p.slots[dental.doctor.id].some((d: any) => d.date === monday)).toBe(true);
@@ -236,7 +236,7 @@ describe('healthcare and services directory', () => {
       expect(r.body.results.results[0].directionsUrl).toContain('google.com/maps/dir');
     });
     it('14. helps book an appointment', async () => {
-      const r = await ask('book an appointment with a dentist in Vadodara');
+      const r = await withMondayInView(monday, async () => ask('book an appointment with a dentist in Vadodara'));
       expect(r.body.action).toBe('book');
       expect(r.body.results.doctors[0].nextAvailable).toBeTruthy();
     });
