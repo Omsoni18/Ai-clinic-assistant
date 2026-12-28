@@ -249,14 +249,20 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
     );
     if (!offer || offer.entry.patient.mobile !== waId) return null;
     const l = lang(offer.entry.patient.language);
+    // Held until the change is saved, so the clinic cannot move the patient off this number meanwhile.
+    const stillTheirs = async (tx: Tx) =>
+      (await tx.$queryRaw<unknown[]>`SELECT 1 FROM patients WHERE id = ${offer.entry.patientId}::uuid AND mobile = ${waId} FOR SHARE`).length > 0;
     const entryWaiting = offer.entry.status === WaitlistStatus.WAITING;
 
     if (action === 'leave') {
       if (!entryWaiting) return REPLY.waitlistClosed[l];
-      await this.db.tenant(clinicId, async (tx) => {
+      const left = await this.db.tenant(clinicId, async (tx) => {
+        if (!(await stillTheirs(tx))) return false;
         await tx.waitlistOffer.updateMany({ where: { id: offerId, status: WaitlistOfferStatus.OPEN }, data: { status: WaitlistOfferStatus.DECLINED, answeredAt: now } });
         await this.remove(tx, clinicId, offer.entryId, 'Patient left on WhatsApp');
+        return true;
       });
+      if (!left) return null;
       this.kick();
       return REPLY.waitlistLeft[l];
     }
@@ -265,18 +271,19 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
     if (!entryWaiting || !answerable) return REPLY.waitlistClosed[l];
 
     if (action === 'skip') {
-      await this.db.tenant(clinicId, (tx) =>
-        tx.waitlistOffer.update({ where: { id: offerId }, data: { status: WaitlistOfferStatus.DECLINED, answeredAt: now } }),
-      );
+      const skipped = await this.db.tenant(clinicId, async (tx) => {
+        if (!(await stillTheirs(tx))) return false;
+        await tx.waitlistOffer.update({ where: { id: offerId }, data: { status: WaitlistOfferStatus.DECLINED, answeredAt: now } });
+        return true;
+      });
+      if (!skipped) return null;
       this.kick();
       return REPLY.waitlistSkipped[l];
     }
 
     try {
       const appt = await this.db.tenant(clinicId, async (tx) => {
-        // Held until the booking is saved, so the clinic cannot move the patient off this number meanwhile.
-        const theirs = await tx.$queryRaw<unknown[]>`SELECT 1 FROM patients WHERE id = ${offer.entry.patientId}::uuid AND mobile = ${waId} FOR SHARE`;
-        if (!theirs.length) throw new ConflictException('The number changed');
+        if (!(await stillTheirs(tx))) return null;
         const other = await tx.waitlistOffer.findFirst({
           where: { doctorId: offer.doctorId, startsAt: offer.startsAt, status: WaitlistOfferStatus.OPEN, id: { not: offerId } },
         });
@@ -291,6 +298,8 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
         await tx.waitlistOffer.update({ where: { id: offerId }, data: { status: WaitlistOfferStatus.TAKEN, answeredAt: now } });
         return a;
       });
+      // The offer stays as it is for the patient on their new number.
+      if (!appt) return null;
       return REPLY.waitlistBooked[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l), appt.token);
     } catch (e) {
       if (!(e instanceof HttpException)) throw e;

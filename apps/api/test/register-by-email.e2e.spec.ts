@@ -211,9 +211,25 @@ describe('register and log in with only an email', () => {
       // The assistant gives no link either when the clinic moves the patient off this number while it is being made.
       const other = '919340077777';
       const setMobile = (mobile: string) => owner.patient.update({ where: { id: r.body.patientId }, data: { mobile } });
-      const bill = () => (app.get(BotService) as any).runTool({ clinicId: c.clinic.id, waId: other }, '', 'get_bill', {}, {});
+      const bill = () => (app.get(BotService) as any).runTool({ clinicId: c.clinic.id, waId: other }, '', 'get_bill', {}, { patients: new Set() });
       await setMobile(other);
       expect((await bill()).unpaid).toHaveLength(1);
+      // Nor does its reply go out when that happens while it is writing.
+      const said = () => owner.message.findMany({ where: { conversation: { waId: other }, direction: 'OUT' }, select: { content: true } });
+      gemini.queue.push(toolUse('get_bill', {}), say('Your bill is Rs 500, pay at https://rzp.io/x'));
+      const real = gemini.generate.bind(gemini);
+      let round = 0;
+      const writing = vi.spyOn(gemini, 'generate').mockImplementation((async (...a: Parameters<typeof real>) => {
+        const out = await real(...a);
+        if (++round === 2) await setMobile(`91${TYPED}`);
+        return out;
+      }) as never);
+      await http(app, desk).post('/whatsapp/simulator').send({ from: other.slice(2), text: 'What is my bill?' }).expect(201);
+      writing.mockRestore();
+      expect(round).toBe(2);
+      expect(JSON.stringify(await said())).not.toContain('rzp.io');
+      expect(await said()).toHaveLength(1);
+      await setMobile(other);
       spies.push(vi.spyOn(app.get(BillingService), 'paymentLink').mockImplementation(async () => { await setMobile(`91${TYPED}`); return { url: 'https://rzp.io/x', amountPaise: 50000 } as never; }));
       expect(await bill()).toEqual({ unpaid: [] });
     } finally { spies.forEach((s) => s.mockRestore()); }
@@ -233,11 +249,12 @@ describe('register and log in with only an email', () => {
     expect(await only()).toBe(1);
     await owner.patientLink.update({ where: { id: link.id }, data: { userId: link.userId } });
     await owner.user.delete({ where: { id: typist.id } });
-    // Clearing all logins would forget that the number was only typed, so the script refuses.
+    // Clearing all logins would forget that the number was only typed, so the script refuses, even
+    // when the account has proved it since: that proof would be deleted with the account.
     const db = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
     await db.connect();
     try {
-      await expect(db.query(readFileSync('prisma/maintenance/2-clear-logins.sql', 'utf8'))).rejects.toThrow(/never proved/);
+      await expect(db.query(readFileSync('prisma/maintenance/2-clear-logins.sql', 'utf8'))).rejects.toThrow(/not proved at the time/);
     } finally { await db.end(); }
     // The portal, with the number proved by SMS.
     const holder = (await login(app, TYPED, 'patient')).token;
@@ -368,6 +385,23 @@ describe('register and log in with only an email', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it('opening their booking with a date of birth proves no number, and keeps it on their list', async () => {
+    // An account whose own number was never proved by SMS.
+    const mobile = '919340012121';
+    const { token } = await signIn('unproved.number@example.com');
+    const user = await owner.user.update({ where: { email: 'unproved.number@example.com' }, data: { mobile } });
+    const { patientId } = (await book(token, { startsAt: at('11:00'), name: 'Dina Shah' }).expect(201)).body;
+    const only = () => app.get(PrismaService).system(async (tx) => (await contactOnly(tx, [{ id: patientId, mobile }])).size);
+    expect(await only()).toBe(1);
+    // Listed as linked although the clinic has no date of birth yet.
+    expect((await http(app, token).get('/portal/links').expect(200)).body.linked).toMatchObject([{ patients: [{ id: patientId }] }]);
+    await owner.patient.update({ where: { id: patientId }, data: { dob: new Date('1990-05-06') } });
+    await http(app, token).post(`/portal/links/${c.clinic.id}`).send({ consent: true, dob: '1990-05-06' }).expect(200);
+    expect(await only()).toBe(1);
+    await owner.user.update({ where: { id: user.id }, data: { mobileVerifiedAt: new Date() } });
+    expect(await only()).toBe(0);
+  });
+
   it('an email an owner added for a staff member opens nothing where codes go by SMS', async () => {
     await owner.user.create({ data: { mobile: '919340099991', email: 'added.by.owner@example.com' } });
     const auth = app.get(AuthService);
@@ -411,8 +445,17 @@ describe('register and log in with only an email', () => {
     const inside = (await http(app, early).post('/auth/portal').send({ portal: 'clinic', accessCode: accessCodeFor(c.clinic.id) }).expect(200)).body.token;
     const reopen = (t: string) => http(app, t).post('/auth/switch').send({ clinicId: c.clinic.id });
     const pick = () => http(app, token).post('/auth/workspace').send({ kind: 'CLINIC', clinicId: c.clinic.id, accessCode: accessCodeFor(c.clinic.id) });
+    // The same for a login with the number itself whose code went by email.
+    const mail = auth.emailSender;
+    let mailed: string;
+    try {
+      auth.emailSender = { configured: true, send: async () => {} } as unknown as typeof auth.emailSender;
+      const code = (await http(app).post('/auth/otp/request').send({ mobile: staff.mobile }).expect(200)).body.devCode;
+      mailed = (await http(app).post('/auth/otp/verify').send({ mobile: staff.mobile, code, tokenMode: 'bearer', portal: 'clinic' }).expect(200)).body.token;
+    } finally { auth.emailSender = mail; }
     try {
       auth.sender = { configured: true, send: async () => {} } as unknown as typeof auth.sender;
+      expect((await http(app, mailed).post('/auth/portal').send({ portal: 'clinic', accessCode: accessCodeFor(c.clinic.id) }).expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
       expect((await open().expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
       expect((await pick().expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
       expect((await http(app, token).post('/auth/clinics').send({ clinicName: 'By Email', ownerName: 'Asha', portal: 'clinic' }).expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');

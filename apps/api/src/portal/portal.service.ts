@@ -97,6 +97,7 @@ export class PortalService {
   async links(u: PortalUser) {
     const { mobile, patients: linked } = await this.linked(u.userId);
     const verified = await this.mobileVerified(u.userId);
+    const linkedIds = new Set(linked.map((p) => p.id));
     // An email proves no number, so an email-only account is offered nothing beyond what it already has.
     const onNumber: { id: string; clinicId: string; dob: Date | null }[] = mobile
       ? await this.db.system((tx) => tx.patient.findMany({ where: { mobile, erasedAt: null }, select: { id: true, clinicId: true, dob: true, mobile: true } }))
@@ -104,13 +105,12 @@ export class PortalService {
     // Someone else's booking that only gave this number as a contact is not offered without a date of birth to check.
     const typed = mobile ? await this.db.system((tx) => contactOnly(tx, onNumber.map((p) => ({ id: p.id, mobile })))) : new Set<string>();
     const all = onNumber
-      .filter((p) => !typed.has(p.id) || !!p.dob)
+      .filter((p) => !typed.has(p.id) || !!p.dob || linkedIds.has(p.id))
       // Without a proven mobile, only clinics that can check a date of birth are offered.
-      .filter((p) => verified || !!p.dob || linked.some((l) => l.id === p.id));
+      .filter((p) => verified || !!p.dob || linkedIds.has(p.id));
     const own = verified ? [] : await this.unlinkedOwn(u.userId, mobile);
     const clinicIds = [...new Set([...all, ...own].map((p) => p.clinicId))];
     const clinics = await this.db.system((tx) => tx.clinic.findMany({ where: { id: { in: clinicIds } }, select: { id: true, name: true, city: true } }));
-    const linkedIds = new Set(linked.map((p) => p.id));
     return {
       linked: clinics
         .filter((c) => linked.some((p) => p.clinicId === c.id))
@@ -171,13 +171,16 @@ export class PortalService {
     const method = verified ? (needsDob ? 'otp+dob' : 'otp') : 'email+dob';
     await this.db.tenant(clinicId, async (tx) => {
       for (const p of toLink) {
+        // A date of birth opens the records here but proves no number: a link that says this one was
+        // only typed when booking keeps saying so, or the bills would start going to it on WhatsApp.
+        const booked = await tx.patientLink.count({ where: { userId: u.userId, patientId: p.id, method: 'booking', mobile } });
         const consent = await tx.consent.create({
           data: { clinicId, patientId: p.id, purpose: 'portal_access', scope: `Patient linked these records to their verified mobile (${method}) to view them online` },
         });
         await tx.patientLink.upsert({
           where: { userId_patientId: { userId: u.userId, patientId: p.id } },
           create: { clinicId, userId: u.userId, patientId: p.id, mobile, method, consentId: consent.id },
-          update: { mobile, method, consentId: consent.id, revokedAt: null },
+          update: { mobile, method: booked ? 'booking' : method, consentId: consent.id, revokedAt: null },
         });
         await this.audit.log(tx, { clinicId, userId: u.userId, ip: u.ip }, 'link', 'patient', p.id, { via: 'portal', method });
       }

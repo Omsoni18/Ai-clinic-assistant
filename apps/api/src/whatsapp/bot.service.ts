@@ -162,6 +162,8 @@ interface TurnState {
   handedOff?: string;
   booked?: boolean;
   documentSent?: boolean;
+  /** Everyone on this number whose details the assistant was given: the reply may tell of them. */
+  patients: Set<string>;
 }
 
 @Injectable()
@@ -357,13 +359,14 @@ export class BotService implements OnModuleInit {
   }
 
   private async runAgent(m: Inbound, conversationId: string) {
-    const { system, history } = await this.db.tenant(m.clinicId, async (tx) => ({
+    const { system, history, onNumber } = await this.db.tenant(m.clinicId, async (tx) => ({
       system: await this.context(tx, m),
       history: await this.history(tx, conversationId),
+      onNumber: await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId }, select: { id: true } }),
     }));
 
     const contents: Content[] = history;
-    const state: TurnState = {};
+    const state: TurnState = { patients: new Set(onNumber.map((p) => p.id)) };
     let reply = '';
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -411,11 +414,14 @@ export class BotService implements OnModuleInit {
       if (state.handedOff) await this.handoff(m.clinicId, conversationId, state.handedOff);
       return;
     }
+    // The clinic may have moved a patient off this number while the assistant was writing: then nothing
+    // it wrote is sent, and staff take over.
+    const about = [...state.patients];
     if (state.choices) {
-      await this.messaging.send(m.clinicId, m.waId, { kind: 'interactive', ...state.choices, listButton: 'Choose' });
+      await this.messaging.send(m.clinicId, m.waId, { kind: 'interactive', ...state.choices, listButton: 'Choose' }, MessageAuthor.AI, undefined, about);
     } else if (reply) {
       // WhatsApp bold is *one star*; models often write **two**.
-      await this.messaging.sendText(m.clinicId, m.waId, reply.replace(/\*\*(.+?)\*\*/g, '*$1*'));
+      await this.messaging.send(m.clinicId, m.waId, { kind: 'text', text: reply.replace(/\*\*(.+?)\*\*/g, '*$1*') }, MessageAuthor.AI, undefined, about);
     }
     if (state.handedOff) await this.handoff(m.clinicId, conversationId, state.handedOff);
     if (state.booked) {
@@ -449,6 +455,7 @@ export class BotService implements OnModuleInit {
       case 'get_bill': {
         const find = () => this.db.tenant(clinicId, async (tx) => {
           const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true, mobile: true } });
+          for (const p of mine) state.patients.add(p.id);
           const typed = await contactOnly(tx, mine);
           return this.billing.unpaidFor(tx, clinicId, mine.filter((p) => !typed.has(p.id)).map((p) => p.id));
         });
@@ -469,6 +476,7 @@ export class BotService implements OnModuleInit {
 
     return this.db.tenant(clinicId, async (tx) => {
       const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true, name: true } });
+      for (const p of mine) state.patients.add(p.id);
       const minePatient = (id: string) => {
         const p = mine.find((x) => x.id === id);
         if (!p) throw new Error('That patient is not registered on this WhatsApp number');
@@ -508,6 +516,7 @@ export class BotService implements OnModuleInit {
           });
           await tx.consent.create({ data: { clinicId, patientId: p.id, purpose: 'whatsapp_service', scope: 'Appointment and prescription messages' } });
           await tx.conversation.update({ where: { id: conversationId }, data: { patientId: p.id } });
+          state.patients.add(p.id);
           return { patient_id: p.id, name: p.name };
         }
         case 'book_appointment': {

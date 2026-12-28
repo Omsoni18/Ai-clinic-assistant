@@ -358,7 +358,7 @@ export class AuthService {
       known = await exists();
       if (!known && !register) throw isEmail(mobile) ? notRegistered('This email is not registered yet. Register first, then log in.') : notRegistered();
     });
-    const out = await this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, isEmail(mobile) ? 'email' : 'otp');
+    const out = await this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, otp.channel === 'email' ? 'email' : 'otp');
     return { ...out, registered: !known };
   }
 
@@ -581,8 +581,8 @@ export class AuthService {
   }
 
   /**
-   * The mobile number this person uses with organisations, or a refusal. Signing in with an email
-   * is for patients and customers: where codes go by SMS, staff still prove their number (or use
+   * The mobile number this person uses with organisations, or a refusal. Signing in with an email,
+   * or with a code sent to one, is for patients and customers: where codes go by SMS, staff still prove their number (or use
    * Google) before an organisation opens, so an email code cannot stand in for the SMS one.
    */
   private async organisationMobile(tx: Tx, userId: string, sessionId: string): Promise<string> {
