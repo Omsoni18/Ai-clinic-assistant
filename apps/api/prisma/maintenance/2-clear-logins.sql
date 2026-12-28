@@ -23,17 +23,21 @@ DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'login_backup_20261216') THEN
     RAISE EXCEPTION 'Schema login_backup_20261216 already exists: this script has already been run.';
   END IF;
-  -- Those links are the only sign that a patient's number was just typed by someone who signed in by
-  -- email. Without them, whoever holds that number could get the patient's bills on WhatsApp.
-  IF EXISTS (SELECT 1 FROM patient_links l JOIN users u ON u.id = l.user_id WHERE l.method = 'booking' AND u.mobile IS NULL AND NOT u.platform_admin) THEN
-    RAISE EXCEPTION 'Patients have booked with email-only accounts: refusing to delete the links that keep their bills private.';
-  END IF;
 END $$;
 
 -- Hold off sign-ins until COMMIT, so nothing is written between a backup copy and its delete
 -- (reads still work).
 LOCK TABLE users, memberships, sessions, mfa_recovery_codes, patient_links, access_grants, otp_codes,
   rate_limits, access_codes, access_code_events, security_events, doctors IN SHARE ROW EXCLUSIVE MODE;
+
+-- Booking links are the only sign that a patient's number was just typed by someone who signed in by
+-- email. Without them, whoever holds that number could get the patient's bills on WhatsApp.
+-- Checked under the lock, so no booking can slip in between.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM patient_links l JOIN users u ON u.id = l.user_id WHERE l.method = 'booking' AND u.mobile IS NULL AND NOT u.platform_admin) THEN
+    RAISE EXCEPTION 'Patients have booked with email-only accounts: refusing to delete the links that keep their bills private.';
+  END IF;
+END $$;
 
 CREATE SCHEMA login_backup_20261216;
 REVOKE ALL ON SCHEMA login_backup_20261216 FROM PUBLIC;
