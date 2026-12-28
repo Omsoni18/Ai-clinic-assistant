@@ -239,9 +239,15 @@ describe('register and log in with only an email', () => {
         await setMobile(`91${TYPED}`);
         return out;
       });
+      // A message held back earlier because the number changed is not in what the assistant is told.
+      const chat = await owner.conversation.findFirstOrThrow({ where: { waId: other } });
+      await owner.message.create({ data: { clinicId: c.clinic.id, conversationId: chat.id, direction: 'OUT', author: 'SYSTEM', content: 'HELD-BACK reminder', status: 'failed' } });
+      gemini.calls = [];
       gemini.queue.push(say('Leela Iyer has token 1'));
       await http(app, desk).post('/whatsapp/simulator').send({ from: other.slice(2), text: 'When is my visit?' }).expect(201);
       expect(telling).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(gemini.calls)).toContain('When is my visit?');
+      expect(JSON.stringify(gemini.calls)).not.toContain('HELD-BACK');
       telling.mockRestore();
       expect(JSON.stringify(await said())).not.toContain('Leela');
       await setMobile(other);
@@ -482,6 +488,13 @@ describe('register and log in with only an email', () => {
       // The number itself still opens it.
       const byPhone = (await http(app).post('/auth/otp/request').send({ mobile: staff.mobile }).expect(200)).body.devCode;
       const s = (await http(app).post('/auth/otp/verify').send({ mobile: staff.mobile, code: byPhone, tokenMode: 'bearer', portal: 'clinic' }).expect(200)).body;
+      // A session from before the way its code went was noted has to log in again.
+      const mine = await owner.session.findFirstOrThrow({ where: { userId: staff.id }, orderBy: { createdAt: 'desc' } });
+      for (const via of ['otp', null]) {
+        await owner.session.update({ where: { id: mine.id }, data: { via } });
+        expect((await http(app, s.token).post('/auth/portal').send({ portal: 'clinic', accessCode: accessCodeFor(c.clinic.id) }).expect(403)).body.code).toBe('MOBILE_LOGIN_NEEDED');
+      }
+      await owner.session.update({ where: { id: mine.id }, data: { via: 'sms' } });
       const opened = (await http(app, s.token).post('/auth/portal').send({ portal: 'clinic', accessCode: accessCodeFor(c.clinic.id) }).expect(200)).body.token;
       await reopen(opened).expect(200);
     } finally { auth.sender = saved; }

@@ -143,8 +143,14 @@ describe('reminders and follow-ups', () => {
     let tap!: Promise<unknown>;
     await asOwner(async (tx) => {
       await tx.patient.update({ where: { id: c.patients[0].id }, data: { mobile: '919400088888' } });
-      tap = sim(old, { choice: { id: `rem:cancel:${a1.id}`, title: 'रद्द करें' } });
-      await new Promise((r) => setTimeout(r, 400));
+      tap = sim(old, { choice: { id: `rem:cancel:${a1.id}`, title: 'रद्द करें' } }).then((r: unknown) => r);
+      // Commits only once the tap is waiting for this patient's row.
+      for (let i = 0; ; i++) {
+        const [{ n }] = await tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()`;
+        if (n > 0n) break;
+        if (i > 100) throw new Error('The tap never waited for the correction');
+        await new Promise((r) => setTimeout(r, 20));
+      }
     });
     await tap;
     await asOwner((tx) => tx.patient.update({ where: { id: c.patients[0].id }, data: { mobile: old } }));

@@ -497,7 +497,9 @@ export class PortalService {
    * leak nothing). Knowing an appointment or prescription id is never enough on its own.
    */
   private async owned<T extends { clinicId: string; patientId: string; patient: { erasedAt: Date | null } }>(userId: string, find: () => Promise<T | null>): Promise<T> {
-    const [{ patients }, row] = await Promise.all([this.linked(userId), find()]);
+    const row = await find();
+    // Read last: a link must still hold after the row was read, or a number corrected in between would let it through.
+    const { patients } = await this.linked(userId);
     if (!row || row.patient.erasedAt || !patients.some((p) => p.id === row.patientId && p.clinicId === row.clinicId)) {
       throw new NotFoundException('Not found');
     }

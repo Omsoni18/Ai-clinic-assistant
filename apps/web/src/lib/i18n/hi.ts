@@ -154,7 +154,7 @@ export const hi: Record<string, string> = {
   'Signed': 'हस्ताक्षरित',
   'Not sent: this number was only typed in an online booking. Show the QR or share the link yourself: {url}': 'नहीं भेजा गया: यह नंबर सिर्फ़ ऑनलाइन बुकिंग में लिखा गया था। QR दिखाएँ या लिंक खुद भेजें: {url}',
   'Not sent on WhatsApp: the number was only typed in an online booking. The patient can open it in their account.': 'WhatsApp पर नहीं भेजा गया: यह नंबर सिर्फ़ ऑनलाइन बुकिंग में लिखा गया था। मरीज़ इसे अपने अकाउंट में खोल सकते हैं।',
-  'Sent to the patient on WhatsApp.': 'मरीज़ को WhatsApp पर भेज दिया।',
+  'Being sent to the patient on WhatsApp.': 'मरीज़ को WhatsApp पर भेजा जा रहा है।',
   'Open PDF': 'PDF खोलें',
   'Dictate': 'बोलकर लिखवाएँ',
   'Stop': 'रोकें',

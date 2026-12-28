@@ -174,7 +174,7 @@ function Prescription({ visitId, initial, onError }: { visitId: string; initial:
         <div className="flex items-center justify-between">
           <h2 className="h2">{t('Prescription')}</h2><span className="badge bg-emerald-50 text-emerald-700">{t('Signed')}</span>
         </div>
-        {rx.onWhatsapp !== undefined && <p className="text-sm text-slate-600">{rx.onWhatsapp ? t('Sent to the patient on WhatsApp.') : t('Not sent on WhatsApp: the number was only typed in an online booking. The patient can open it in their account.')}</p>}
+        {rx.onWhatsapp !== undefined && <p className="text-sm text-slate-600">{rx.onWhatsapp ? t('Being sent to the patient on WhatsApp.') : t('Not sent on WhatsApp: the number was only typed in an online booking. The patient can open it in their account.')}</p>}
         <button className="btn-primary" onClick={() => openPdf(`/prescriptions/${rx.id}/pdf`).catch((e) => onError(e.message))}>{t('Open PDF')}</button>
       </section>
     );

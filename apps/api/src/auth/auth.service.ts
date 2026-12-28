@@ -358,7 +358,7 @@ export class AuthService {
       known = await exists();
       if (!known && !register) throw isEmail(mobile) ? notRegistered('This email is not registered yet. Register first, then log in.') : notRegistered();
     });
-    const out = await this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, otp.channel === 'email' ? 'email' : 'otp');
+    const out = await this.openSignIn((tx) => this.signInUser(tx, mobile, otp), meta, intent, otp.channel === 'email' ? 'email' : 'sms');
     return { ...out, registered: !known };
   }
 
@@ -582,14 +582,15 @@ export class AuthService {
 
   /**
    * The mobile number this person uses with organisations, or a refusal. Signing in with an email,
-   * or with a code sent to one, is for patients and customers: where codes go by SMS, staff still prove their number (or use
-   * Google) before an organisation opens, so an email code cannot stand in for the SMS one.
+   * or with a code sent to one, is for patients and customers: where codes go by SMS, staff still
+   * prove their number (or use Google) before an organisation opens, so an email code cannot stand in
+   * for the SMS one. Older sessions do not say where their code went, so those log in again.
    */
   private async organisationMobile(tx: Tx, userId: string, sessionId: string): Promise<string> {
     const { mobile } = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { mobile: true } });
     if (!mobile) throw mobileNeeded();
     const { via } = await tx.session.findUniqueOrThrow({ where: { id: sessionId }, select: { via: true } });
-    if (via === 'email' && this.sender.configured) {
+    if (this.sender.configured && via !== 'sms' && via !== 'google' && via !== 'admin_passcode') {
       throw new ForbiddenException({ message: 'Log in with your mobile number to open an organisation.', code: 'MOBILE_LOGIN_NEEDED' });
     }
     return mobile;

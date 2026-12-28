@@ -154,7 +154,7 @@ export const gu: Record<string, string> = {
   'Signed': 'સહી થયેલ',
   'Not sent: this number was only typed in an online booking. Show the QR or share the link yourself: {url}': 'મોકલ્યું નથી: આ નંબર ફક્ત ઓનલાઇન બુકિંગમાં લખ્યો હતો. QR બતાવો અથવા લિંક જાતે મોકલો: {url}',
   'Not sent on WhatsApp: the number was only typed in an online booking. The patient can open it in their account.': 'WhatsApp પર મોકલ્યું નથી: આ નંબર ફક્ત ઓનલાઇન બુકિંગમાં લખ્યો હતો. દર્દી તેને પોતાના એકાઉન્ટમાં ખોલી શકે છે.',
-  'Sent to the patient on WhatsApp.': 'દર્દીને WhatsApp પર મોકલી દીધું.',
+  'Being sent to the patient on WhatsApp.': 'દર્દીને WhatsApp પર મોકલાઈ રહ્યું છે.',
   'Open PDF': 'PDF ખોલો',
   'Dictate': 'બોલીને લખાવો',
   'Stop': 'રોકો',

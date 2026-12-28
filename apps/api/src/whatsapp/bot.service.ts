@@ -642,9 +642,14 @@ export class BotService implements OnModuleInit {
     return { text, patientIds: patients.map((p) => p.id) };
   }
 
-  /** Recent chat as alternating turns. Staff and system replies count as the clinic's side. */
+  /**
+   * Recent chat as alternating turns. Staff and system replies count as the clinic's side. Only what
+   * reached this phone: a message held back because the patient left the number must not be told now.
+   */
   private async history(tx: Tx, conversationId: string): Promise<Content[]> {
-    const rows = (await tx.message.findMany({ where: { conversationId }, orderBy: { createdAt: 'desc' }, take: HISTORY })).reverse();
+    const rows = (await tx.message.findMany({
+      where: { conversationId, OR: [{ direction: MessageDirection.IN }, { status: { notIn: ['queued', 'failed'] } }] }, orderBy: { createdAt: 'desc' }, take: HISTORY,
+    })).reverse();
     const turns: Content[] = [];
     for (const r of rows) {
       const role = r.direction === MessageDirection.IN ? 'user' : 'model';

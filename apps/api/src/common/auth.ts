@@ -110,7 +110,8 @@ export function deviceHashFor(req: Request, res: Response): string {
 }
 
 /** How this device signed in. 'email': the code went to an email the person signed in with, so it proves no number. */
-export type SignInMethod = 'otp' | 'email' | 'admin_passcode' | 'google';
+/** `sms` and `email` say where the code went. Sessions from before that was noted have `otp`. */
+export type SignInMethod = 'sms' | 'otp' | 'email' | 'admin_passcode' | 'google';
 
 export interface StartOptions {
   workspace?: Workspace | null; mfaAt?: Date | null; via?: SignInMethod;

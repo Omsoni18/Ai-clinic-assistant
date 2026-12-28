@@ -227,9 +227,11 @@ export class ConsultationsService {
       await this.audit.log(tx, auth, 'sign', 'prescription', rxId);
       // Saved with the signature and sent by the job queue, which tries again if WhatsApp is down.
       // Not to a number someone only typed while booking by email: they open it in their account.
-      const onWhatsapp = !(await contactOnly(tx, [patient])).size;
-      if (onWhatsapp) {
-        await this.messaging.queue(tx, auth.clinicId, patient.mobile, this.prescriptionMessage(signed, patient, doctor), { patientId: patient.id });
+      let onWhatsapp: boolean | undefined = false;
+      if (!(await contactOnly(tx, [patient])).size) {
+        const queued = await this.messaging.queue(tx, auth.clinicId, patient.mobile, this.prescriptionMessage(signed, patient, doctor), { patientId: patient.id });
+        // Nothing goes out for a paused clinic, and the number is not why: say neither.
+        onWhatsapp = queued || undefined;
       }
       return { ...signed, onWhatsapp };
     });
