@@ -56,7 +56,8 @@ export default function InvoicePage() {
 
   const act = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true); setError(null); setNote(null);
-    try { await fn(); await load(); if (done) setNote(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    // Reloads after a failure too: a payment link can be ready although WhatsApp did not get it.
+    try { await fn(); await load(); if (done) setNote(done); } catch (e) { await load(); setError((e as Error).message); } finally { setBusy(false); }
   };
 
   if (!inv) return <Shell><ErrorNote error={error} />{!error && <CardsSkeleton box="h-80" />}</Shell>;
@@ -189,6 +190,7 @@ function TakePayment({ inv, busy, act }: { inv: Invoice; busy: boolean; act: Act
       <div className="border-t border-slate-100 pt-3">
         <button className="btn-secondary w-full" disabled={busy} onClick={() => act(async () => {
           const r = await api(`/billing/invoices/${inv.id}/payment-link`, { method: 'POST', json: { send: true } });
+          if (r.numberTyped) throw new Error(t('Not sent: this number was only typed in an online booking. Show the QR or share the link yourself: {url}', { url: r.url }));
           if (!r.sent) throw new Error(t('Link ready, but WhatsApp could not deliver it. Show the QR or share: {url}', { url: r.url }));
         }, t('Payment link sent on WhatsApp. It will show as paid once Razorpay confirms.'))}>
           {pending ? t('Send the payment link again') : t('Send payment link on WhatsApp')}

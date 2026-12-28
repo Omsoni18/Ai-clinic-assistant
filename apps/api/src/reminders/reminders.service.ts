@@ -9,19 +9,7 @@ import { AppointmentSource, AppointmentStatus, PrescriptionStatus, ReminderKind 
 import {
   appointmentButtons, dayLabel, followUpButtons, lang, templateMessage, type TemplateName, timeLabel,
 } from './reminder-texts';
-
-export interface ReminderSettings {
-  appointment24h: boolean;
-  appointment2h: boolean;
-  followUp: boolean;
-  followUpMissed: boolean;
-}
-
-export const DEFAULT_SETTINGS: ReminderSettings = { appointment24h: true, appointment2h: true, followUp: true, followUpMissed: true };
-
-export function settingsOf(raw: unknown): ReminderSettings {
-  return { ...DEFAULT_SETTINGS, ...((raw && typeof raw === 'object' ? raw : {}) as Partial<ReminderSettings>) };
-}
+import { settingsOf } from './settings';
 
 const HOUR = 3600_000;
 const MINUTE = 60_000;

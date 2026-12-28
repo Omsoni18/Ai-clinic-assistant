@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query
 import type { Request } from 'express';
 import { z } from 'zod';
 import { Auth, PlatformAdmin, Public, Roles, UserOnly, type AuthContext, type UserOnlyContext } from '../common/auth';
-import { parse } from '../common/validate';
+import { mobileSchema, parse } from '../common/validate';
 import { rateLimit } from '../common/rate-limit';
 import { visitorKey } from '../ai/policy-log.service';
 import { AssistantService } from './assistant.service';
@@ -47,7 +47,7 @@ const ip = (req: Request) => req.ip ?? 'unknown';
 
 /**
  * Public healthcare and services directory. Read endpoints need no sign-in and return only
- * verified listing fields; booking needs a signed-in mobile number.
+ * verified listing fields; booking needs a signed-in person (by mobile number or email).
  */
 @Controller('directory')
 export class DiscoveryController {
@@ -107,6 +107,8 @@ export class DiscoveryController {
       patientId: z.string().uuid().optional(),
       name: z.string().trim().min(2).max(80).optional(),
       ageYears: z.number().int().min(0).max(120).optional(),
+      /** Contact number, for an account that has none (registered by email). Ignored otherwise. */
+      mobile: mobileSchema.optional(),
     }), body);
     return this.svc.book(req.auth.userId, req.auth.ip, input);
   }

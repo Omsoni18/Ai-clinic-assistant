@@ -10,18 +10,20 @@ import { Empty, Skeleton } from '@/components/public/Cards';
 import { Icon } from '@/components/public/Icons';
 import { PublicShell } from '@/components/public/PublicShell';
 import { useWhatsAppTarget } from '@/components/FloatingWhatsApp';
+import { isMobile } from '@/lib/mobile';
 import { safeHref } from '@/lib/safe-url';
 
-interface Booked { appointmentId: string; token: number; startsAt: string; patientName: string; doctorName: string; clinicName: string; address: string | null; directionsUrl: string | null }
+interface Booked { appointmentId: string; token: number; startsAt: string; patientName: string; doctorName: string; clinicName: string; address: string | null; directionsUrl: string | null; mobile: string }
 
 export default function AppointmentPage() {
   return <PublicShell><Suspense fallback={<div className="mx-auto max-w-3xl px-4 py-10"><Skeleton n={1} /></div>}><Booking /></Suspense></PublicShell>;
 }
 
 /**
- * Public booking: choose who, when and how without an account, then prove the mobile number with
- * a one-time code only at the last step. The server books only for patients on that number and
- * refuses a slot someone else just took.
+ * Public booking: choose who, when and how without an account, then prove the mobile number or an
+ * email with a one-time code only at the last step. With an email, the number is only how the
+ * provider reaches them. The server books only for that person's own records and refuses a slot
+ * someone else just took.
  */
 function Booking() {
   const { providerId } = useParams<{ providerId: string }>();
@@ -35,14 +37,20 @@ function Booking() {
   const [name, setName] = useState('');
   const [age, setAge] = useState('');
   const [mobile, setMobile] = useState('');
+  const [email, setEmail] = useState('');
+  const [options, setOptions] = useState<{ codes: 'sms' | 'email' | 'dev' | 'none'; email?: boolean } | null>(null);
+  const [emailChosen, setEmailChosen] = useState(false);
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
+  /** Exactly where the code went, so it is checked against the same number or email. */
+  const [sentTo, setSentTo] = useState<{ email?: string; mobile?: string } | null>(null);
   const [devCode, setDevCode] = useState<string | null>(null);
   const [family, setFamily] = useState<{ id: string; name: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Booked | null>(null);
   const [branchId, setBranchId] = useState('');
   useWhatsAppTarget(p?.whatsapp, p?.name);
+  useEffect(() => { api('/auth/options').then(setOptions).catch(() => setOptions(null)); }, []);
 
   useEffect(() => { pub<ProviderPage>(`/directory/providers/${providerId}`).then((x) => {
     setP(x);
@@ -61,12 +69,17 @@ function Booking() {
   const slots = days.find((d) => d.date === date)?.slots ?? [];
   const doctor = p.doctors.find((d) => d.id === doctorId);
   const signedIn = !!session;
+  // Codes to a phone need SMS; until it is set up they go by email, so an email is asked for.
+  const byEmail = !!options?.email && (options.codes === 'email' || emailChosen);
+  const phoneOk = isMobile(mobile);
+  const askPhone = signedIn && !session.user.mobile;
+  const contact = byEmail ? { email: email.trim() } : { mobile };
 
   const book = async (patientId?: string) => {
     setBusy(true);
     setError(null);
     try {
-      const r = await api<Booked>('/directory/book', { method: 'POST', json: { clinicId: p.id, doctorId, startsAt, ...(branchId ? { branchId } : {}), ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}) } });
+      const r = await api<Booked>('/directory/book', { method: 'POST', json: { clinicId: p.id, doctorId, startsAt, ...(branchId ? { branchId } : {}), ...(patientId ? { patientId } : name.trim() ? { name: name.trim() } : {}), ...(age ? { ageYears: Number(age) } : {}), ...(mobile ? { mobile } : {}) } });
       setDone(r);
     } catch (e) {
       const body = (e as ApiError).body as { patients?: { id: string; name: string }[] } | undefined;
@@ -76,15 +89,15 @@ function Booking() {
   };
   const sendCode = async () => {
     setBusy(true); setError(null);
-    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { mobile, portal: 'patient', register: true } }); setCodeSent(true); setDevCode(r.devCode ?? null); }
+    try { const r = await api<{ devCode?: string }>('/auth/otp/request', { method: 'POST', json: { ...contact, portal: 'patient', register: true } }); setSentTo(contact); setCodeSent(true); setDevCode(r.devCode ?? null); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const verifyAndBook = async () => {
     setBusy(true); setError(null);
     try {
-      // A first booking also registers the person; after that they log in with the same number.
+      // A first booking also registers the person; after that they log in with the same number or email.
       // Signs in with the browser cookie; the patient workspace only lets this person book for themselves.
-      await api('/auth/otp/verify', { method: 'POST', json: { mobile, code, portal: 'patient', register: true } });
+      await api('/auth/otp/verify', { method: 'POST', json: { ...sentTo, code, portal: 'patient', register: true } });
       await refresh();
       await book();
     } catch (e) { setError((e as Error).message); setBusy(false); }
@@ -98,6 +111,7 @@ function Booking() {
           <h1 className="mt-4 text-3xl font-black tracking-tight">Appointment booked</h1>
           <p className="mt-2 text-slate-600">{done.patientName} with {done.doctorName} at {done.clinicName}</p>
           <p className="mt-1 text-lg font-bold">{new Intl.DateTimeFormat('en-IN', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(done.startsAt))}</p>
+          <p className="mt-1 text-sm text-slate-600">{done.clinicName} can reach you on {done.mobile.replace(/^91/, '')}.</p>
           <dl className="mx-auto mt-5 grid max-w-sm grid-cols-2 gap-3 text-left text-sm">
             <div className="rounded-xl bg-mint p-3"><dt className="text-xs text-slate-500">Token</dt><dd className="text-xl font-black">{done.token}</dd></div>
             <div className="rounded-xl bg-mint p-3"><dt className="text-xs text-slate-500">Reference</dt><dd className="font-mono text-sm font-bold">{done.appointmentId.slice(0, 8).toUpperCase()}</dd></div>
@@ -176,11 +190,16 @@ function Booking() {
             </div>
             {!signedIn && (
               <div className="mt-4 rounded-xl border border-teal/20 bg-mint/50 p-4">
-                <p className="text-sm">To confirm, we send a one-time code to your mobile. Your number is shared only with {p.name} for this booking.</p>
+                <p className="text-sm">To confirm, we send a one-time code to your {byEmail ? 'email' : 'mobile'}. {byEmail ? <>Your number goes to {p.name}.</> : <>Your number is shared only with {p.name} for this booking.</>}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <label className="flex-1"><span className="sr-only">Mobile number</span><input className="pub-input" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} disabled={codeSent} autoComplete="tel" /></label>
-                  {!codeSent && <button className="pub-btn-primary" disabled={busy || mobile.replace(/\D/g, '').length < 10 || !name.trim()} onClick={sendCode}>Send code</button>}
+                  <label className="flex-1"><span className="sr-only">Mobile number</span><input className="pub-input" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} disabled={busy || codeSent} autoComplete="tel" /></label>
+                  {byEmail && <label className="flex-1"><span className="sr-only">Email address</span><input className="pub-input" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} disabled={busy || codeSent} autoComplete="email" /></label>}
+                  {!codeSent && <button className="pub-btn-primary" disabled={busy || !phoneOk || (byEmail && !/^\S+@\S+\.\S+$/.test(email.trim())) || !name.trim()} onClick={sendCode}>Send code</button>}
                 </div>
+                {byEmail && <p className="mt-2 text-xs text-slate-500">Use your own number: whoever has it on WhatsApp may get reminders about this visit and any follow-up, and can book, confirm, move or cancel appointments for you here.</p>}
+                {!codeSent && options?.email && options.codes !== 'email' && (
+                  <button type="button" className="mt-2 text-xs font-semibold text-teal hover:underline" disabled={busy} onClick={() => setEmailChosen(!emailChosen)}>{byEmail ? 'Send the code to my mobile instead' : 'Send the code to my email instead'}</button>
+                )}
                 {codeSent && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <label className="flex-1"><span className="sr-only">Code</span><input className="pub-input" inputMode="numeric" autoComplete="one-time-code" placeholder="6-digit code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} /></label>
@@ -190,7 +209,12 @@ function Booking() {
                 {devCode && <p className="mt-2 text-xs text-slate-500">Demo mode code: {devCode}</p>}
               </div>
             )}
-            {signedIn && <button className="pub-btn-primary mt-4" disabled={busy} onClick={() => book()}>{busy ? 'Booking…' : 'Confirm booking'}</button>}
+            {askPhone && (
+              <label className="mt-3 block text-sm"><span className="text-xs font-semibold text-slate-500">Mobile number, so {p.name} can reach you</span>
+                <input className="pub-input mt-1" inputMode="tel" placeholder="10-digit mobile" value={mobile} onChange={(e) => setMobile(e.target.value)} autoComplete="tel" />
+                <span className="mt-1 block text-xs text-slate-500">Use your own number: whoever has it on WhatsApp may get reminders about this visit and any follow-up, and can book, confirm, move or cancel appointments for you here.</span></label>
+            )}
+            {signedIn && <button className="pub-btn-primary mt-4" disabled={busy || (askPhone && !phoneOk)} onClick={() => book()}>{busy ? 'Booking…' : 'Confirm booking'}</button>}
             {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
           </Step>
         )}

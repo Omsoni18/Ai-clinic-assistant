@@ -128,6 +128,16 @@ export function nextMonday(): string {
 }
 
 /**
+ * Runs `fn` on a day when `monday` (from `nextMonday()`) is within the 7 days a public profile shows.
+ * When the tests run on a Monday it is a full week away, so the clock is moved one day on for the call.
+ */
+export async function withMondayInView<T>(monday: string, fn: () => Promise<T>): Promise<T> {
+  if (monday < addDays(istDate(), 7)) return fn();
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 24 * 3600_000 });
+  try { return await fn(); } finally { vi.useRealTimers(); }
+}
+
+/**
  * Creates a clinic with owner, doctor (a user), receptionist, nurse and accountant,
  * Monday 10:00–12:00 timings, and two patients.
  */

@@ -11,7 +11,8 @@
 -- Safety: everything removed is first copied into schema login_backup_20261216 (see 3-undo-clear-logins.sql).
 -- In the Supabase SQL Editor, if it still asks about RLS, pick "Run without RLS" (never
 -- "Run and enable RLS", which appends statements of its own).
--- All in one transaction: if anything fails, nothing changes. It refuses to run if no admin exists.
+-- All in one transaction: if anything fails, nothing changes. It refuses to run if no admin exists,
+-- or once a patient has booked online with a number not proved by SMS at that time.
 BEGIN;
 SET LOCAL app.bypass_rls = 'on';
 
@@ -28,6 +29,16 @@ END $$;
 -- (reads still work).
 LOCK TABLE users, memberships, sessions, mfa_recovery_codes, patient_links, access_grants, otp_codes,
   rate_limits, access_codes, access_code_events, security_events, doctors IN SHARE ROW EXCLUSIVE MODE;
+
+-- Booking links are the only sign that a patient's number was just typed, not proved by an SMS
+-- code. Without them, whoever holds that number could get the patient's bills on WhatsApp. An
+-- account that proved the number since does not help: this script deletes that proof too.
+-- Checked under the lock, so no booking can slip in between.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM patient_links l LEFT JOIN users u ON u.id = l.user_id WHERE l.method = 'booking' AND u.platform_admin IS NOT TRUE) THEN
+    RAISE EXCEPTION 'Patients have booked online with a number not proved at the time: refusing to delete the links that keep their bills private.';
+  END IF;
+END $$;
 
 CREATE SCHEMA login_backup_20261216;
 REVOKE ALL ON SCHEMA login_backup_20261216 FROM PUBLIC;

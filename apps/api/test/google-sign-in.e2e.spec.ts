@@ -101,6 +101,13 @@ describe('sign in with Google', () => {
     expect(again.res.body.user.id).toBe(u.id);
   });
 
+  it('a patient or customer registers with Google alone, with no mobile number', async () => {
+    const { res } = await signIn('only.google@gmail.com', { portal: 'patient' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ registered: true, workspace: 'PATIENT' });
+    expect(await owner.user.findUniqueOrThrow({ where: { email: 'only.google@gmail.com' } })).toMatchObject({ mobile: null });
+  });
+
   it('Log in never makes an account: an unknown Google email is told to register', async () => {
     const { res } = await signIn('stranger@gmail.com', { login: true });
     expect(res.status).toBe(403);

@@ -1,7 +1,7 @@
 import { Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
 import { Auth, type AuthContext, refuseInPatientPortal, Roles, UserOnly, type UserOnlyContext } from '../common/auth';
 import { PrismaService } from '../db/prisma.service';
-import { maskMobile } from './security-events.service';
+import { maskContact } from './security-events.service';
 
 type Req_ = { auth: UserOnlyContext };
 
@@ -40,7 +40,7 @@ export class SecurityController {
       const clinics = await tx.clinic.findMany({ where: { id: { in: sessions.flatMap((s) => (s.clinicId ? [s.clinicId] : [])) } }, select: { id: true, name: true } });
       return {
         account: {
-          mobile: maskMobile(user.mobile),
+          mobile: maskContact(user),
           mfaEnabled: !!user.mfaEnabledAt,
           mfaEnabledAt: user.mfaEnabledAt,
           recoveryCodesLeft: user.mfaEnabledAt ? recoveryLeft : null,

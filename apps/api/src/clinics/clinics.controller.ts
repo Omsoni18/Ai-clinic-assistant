@@ -5,7 +5,7 @@ import { AnyStaff, Auth, type AuthContext, Roles } from '../common/auth';
 import { dateSchema, emailSchema, mobileSchema, parse, timeSchema } from '../common/validate';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { settingsOf } from '../reminders/reminders.service';
+import { settingsOf } from '../reminders/settings';
 import { Role } from '../../generated/prisma/enums';
 import { dbDate, minutes } from '../common/time';
 import { SubscriptionsService } from '../plans/subscriptions.service';

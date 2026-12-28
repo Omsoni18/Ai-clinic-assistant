@@ -241,39 +241,50 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * A tap on an offer's buttons. Only the patient's own number can act on it. Returns the reply
-   * to send, or null when the tap is not theirs.
+   * to send and the patient it tells of, or null when the tap is not theirs.
    */
-  async handleTap(clinicId: string, waId: string, action: 'take' | 'skip' | 'leave', offerId: string, now = new Date()): Promise<string | null> {
+  async handleTap(clinicId: string, waId: string, action: 'take' | 'skip' | 'leave', offerId: string, now = new Date()): Promise<{ text: string; patientId: string } | null> {
     const offer = await this.db.tenant(clinicId, (tx) =>
       tx.waitlistOffer.findFirst({ where: { id: offerId, clinicId }, include: { entry: { include: { patient: true } } } }),
     );
     if (!offer || offer.entry.patient.mobile !== waId) return null;
     const l = lang(offer.entry.patient.language);
+    const about = (text: string) => ({ text, patientId: offer.entry.patientId });
+    // Held until the change is saved, so the clinic cannot move the patient off this number meanwhile.
+    const stillTheirs = async (tx: Tx) =>
+      (await tx.$queryRaw<unknown[]>`SELECT 1 FROM patients WHERE id = ${offer.entry.patientId}::uuid AND mobile = ${waId} FOR SHARE`).length > 0;
     const entryWaiting = offer.entry.status === WaitlistStatus.WAITING;
 
     if (action === 'leave') {
-      if (!entryWaiting) return REPLY.waitlistClosed[l];
-      await this.db.tenant(clinicId, async (tx) => {
+      if (!entryWaiting) return about(REPLY.waitlistClosed[l]);
+      const left = await this.db.tenant(clinicId, async (tx) => {
+        if (!(await stillTheirs(tx))) return false;
         await tx.waitlistOffer.updateMany({ where: { id: offerId, status: WaitlistOfferStatus.OPEN }, data: { status: WaitlistOfferStatus.DECLINED, answeredAt: now } });
         await this.remove(tx, clinicId, offer.entryId, 'Patient left on WhatsApp');
+        return true;
       });
+      if (!left) return null;
       this.kick();
-      return REPLY.waitlistLeft[l];
+      return about(REPLY.waitlistLeft[l]);
     }
     // A late "Book it" still works if the slot is free and not offered to someone else meanwhile.
     const answerable = offer.status === WaitlistOfferStatus.OPEN || (action === 'take' && offer.status === WaitlistOfferStatus.EXPIRED);
-    if (!entryWaiting || !answerable) return REPLY.waitlistClosed[l];
+    if (!entryWaiting || !answerable) return about(REPLY.waitlistClosed[l]);
 
     if (action === 'skip') {
-      await this.db.tenant(clinicId, (tx) =>
-        tx.waitlistOffer.update({ where: { id: offerId }, data: { status: WaitlistOfferStatus.DECLINED, answeredAt: now } }),
-      );
+      const skipped = await this.db.tenant(clinicId, async (tx) => {
+        if (!(await stillTheirs(tx))) return false;
+        await tx.waitlistOffer.update({ where: { id: offerId }, data: { status: WaitlistOfferStatus.DECLINED, answeredAt: now } });
+        return true;
+      });
+      if (!skipped) return null;
       this.kick();
-      return REPLY.waitlistSkipped[l];
+      return about(REPLY.waitlistSkipped[l]);
     }
 
     try {
       const appt = await this.db.tenant(clinicId, async (tx) => {
+        if (!(await stillTheirs(tx))) return null;
         const other = await tx.waitlistOffer.findFirst({
           where: { doctorId: offer.doctorId, startsAt: offer.startsAt, status: WaitlistOfferStatus.OPEN, id: { not: offerId } },
         });
@@ -288,14 +299,16 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
         await tx.waitlistOffer.update({ where: { id: offerId }, data: { status: WaitlistOfferStatus.TAKEN, answeredAt: now } });
         return a;
       });
-      return REPLY.waitlistBooked[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l), appt.token);
+      // The offer stays as it is for the patient on their new number.
+      if (!appt) return null;
+      return about(REPLY.waitlistBooked[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l), appt.token));
     } catch (e) {
       if (!(e instanceof HttpException)) throw e;
       await this.db.tenant(clinicId, (tx) =>
         tx.waitlistOffer.updateMany({ where: { id: offerId, status: { in: [WaitlistOfferStatus.OPEN, WaitlistOfferStatus.EXPIRED] } }, data: { status: WaitlistOfferStatus.GONE, answeredAt: now } }),
       );
       this.kick();
-      return REPLY.waitlistGone[l];
+      return about(REPLY.waitlistGone[l]);
     }
   }
 }

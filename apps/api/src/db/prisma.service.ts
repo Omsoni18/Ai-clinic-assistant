@@ -38,6 +38,18 @@ export class PrismaService implements OnApplicationShutdown {
     }));
   }
 
+  /**
+   * Looks across clinics for one step inside a `tenant()` transaction, for a check that must see the
+   * same moment as the write that follows it. Row-level security is back on when it returns; if fn
+   * throws, the caller must let the whole transaction fail.
+   */
+  async acrossClinics<T>(tx: Tx, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+    const out = await fn(tx);
+    await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'off', true)`;
+    return out;
+  }
+
   async system<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     return inSpan('db.transaction', { 'app.db.scope': 'system' }, () => this.client.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true), set_config('statement_timeout', ${STATEMENT_TIMEOUT}, true)`;

@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import type { AuthContext } from '../common/auth';
 import { fromDbDate } from '../common/time';
 import { zip } from '../common/zip';
+import { REACHED_PHONE } from '../whatsapp/reached';
 import { PrismaService } from '../db/prisma.service';
 import { withPreviews } from '../files/preview';
 import { type JobRun, JobsService } from '../jobs/jobs.service';
@@ -71,7 +72,7 @@ export class PrivacyService implements OnModuleInit {
       const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: auth.clinicId }, select: { name: true, address: true, phone: true, gstin: true } });
       const conversations = await tx.conversation.findMany({
         where: { clinicId: auth.clinicId, OR: [{ patientId }, ...(p.erasedAt ? [] : [{ waId: p.mobile }])] },
-        include: { messages: { orderBy: { createdAt: 'asc' } } },
+        include: { messages: { where: REACHED_PHONE, orderBy: { createdAt: 'asc' } } },
       });
       await this.audit.log(tx, auth, 'export', 'patient', patientId, { files: p.files.length });
 

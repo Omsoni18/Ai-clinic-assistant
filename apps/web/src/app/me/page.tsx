@@ -64,7 +64,7 @@ function Body() {
           <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">{greeting}</div>
           <h1 className="font-heavy text-[clamp(2.6rem,10vw,5.5rem)] leading-[0.85] tracking-tight">{profile?.name ?? t('Welcome')}</h1>
           <p className="text-sm text-slate-600">
-            +91 {profile?.mobile.replace(/^91/, '') ?? ''}
+            {profile ? (profile.mobile ? `+91 ${profile.mobile.replace(/^91/, '')}` : profile.email) : ''}
             {profile && profile.people.length > 0 && <> · {t('Records for')}: {[...new Set(profile.people.map((p) => p.name))].join(', ')}</>}
             {' · '}<Link href="/me/profile" className="underline">{t('My Profile')}</Link>
           </p>

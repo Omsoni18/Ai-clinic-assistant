@@ -26,6 +26,10 @@ const intentSchema = portalSchema.optional();
 /** True on the Register page. Only then may a new account be made; Log in never makes one. */
 const registerSchema = z.boolean().optional();
 const accessCodeSchema = z.string().trim().min(1).max(64);
+/** A mobile number or an email address (or both, see otp/request). */
+const contactInput = <S extends z.ZodRawShape>(shape: S) =>
+  z.object({ mobile: mobileSchema.optional(), email: emailSchema.optional(), ...shape })
+    .refine((x) => !!(x as { mobile?: string }).mobile || !!(x as { email?: string }).email, { message: 'Enter your mobile number or email address', path: ['mobile'] });
 const codeSchema = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code');
 
 /**
@@ -48,7 +52,8 @@ export class AuthController {
   options() {
     const channel = this.auth.codeChannel();
     const codes = channel === 'sms' ? (this.auth.sender.configured ? 'sms' : 'none') : 'email';
-    return { google: this.google.enabled, codes: env.otpDevMode ? 'dev' : codes };
+    // email: someone can sign in or register with only an email address, whichever way codes go to numbers.
+    return { google: this.google.enabled, codes: env.otpDevMode ? 'dev' : codes, email: env.otpDevMode || this.auth.emailSender.configured };
   }
 
   /** Starts "Sign in with Google": a signed cookie holds the state, nonce and PKCE verifier for 10 minutes. */
@@ -104,20 +109,21 @@ export class AuthController {
 
   @Public() @Post('otp/request') @HttpCode(200)
   request(@Req() req: Request, @Body() body: unknown) {
-    const { mobile, email, register } = parse(z.object({ mobile: mobileSchema, portal: intentSchema, email: emailSchema.optional(), register: registerSchema }), body);
-    // email: only used while codes go by email, and only to open a brand-new account.
-    return this.auth.requestOtp(mobile, meta(req), 'login', email, register);
+    const { mobile, email, register } = parse(contactInput({ portal: intentSchema, register: registerSchema }), body);
+    // Only an email: the person signs in with it. With a number, the email is used only while codes
+    // go by email, and only to open a brand-new account.
+    return this.auth.requestOtp(mobile ?? email!, meta(req), 'login', mobile ? email : undefined, register);
   }
 
   /** The portal picked on the login page is only a hint for which workspace to open; it grants nothing. */
   @Public() @Post('otp/verify') @HttpCode(200)
   async verify(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
-    const { mobile, code, portal, register, tokenMode } = parse(
-      z.object({ mobile: mobileSchema, code: codeSchema, portal: intentSchema, register: registerSchema, tokenMode: z.enum(['cookie', 'bearer']).optional() }),
+    const { mobile, email, code, portal, register, tokenMode } = parse(
+      contactInput({ code: codeSchema, portal: intentSchema, register: registerSchema, tokenMode: z.enum(['cookie', 'bearer']).optional() }),
       body,
     );
     const m = { ...meta(req), deviceHash: deviceHashFor(req, res) };
-    const out = await this.auth.verifyOtp(mobile, code, m, portal, register);
+    const out = await this.auth.verifyOtp(mobile ?? email!, code, m, portal, register);
     return deliver(res, out, tokenMode === 'bearer');
   }
 

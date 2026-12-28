@@ -83,7 +83,8 @@ Three things stand between a mistake and your users:
 2. **Health check.** Render sends visitors to a new release only after `/api/health` answers, which needs
    the web app, the API and the database. Until then the old release keeps serving.
 3. **Release watch.** Every 10 minutes GitHub checks the live site. If a release less than six hours old
-   has left it down, it puts the release before it back and emails you. GitHub can run this late when
+   has left it down, it puts the release before it back and emails you
+   (except past email-only accounts, below). GitHub can run this late when
    it is busy.
 
 To turn on the third, in GitHub open **Settings → Secrets and variables → Actions**:
@@ -105,6 +106,21 @@ signs in once: `UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL;
 
 That older release also cannot read an Argon2id `ADMIN_PASSCODE_HASH`. When you replace the hash, keep
 the old value somewhere safe for a week or so, and put it back if you go back to that release.
+
+### Going back past email-only accounts
+
+The release that lets people register with only an email makes `users.mobile` optional
+(`20261228090000_email_only_accounts`). **Do not go back to a release from before it.** Older releases
+treat every number typed in a booking or at sign-up as proven, so whoever holds that number could get
+someone else's bills and prescriptions on WhatsApp, or see their name and records online.
+
+Fix the problem and release forward. If the site must not stay up meanwhile, suspend the service in
+Render. Release watch follows this too: it never puts back a release from before this one, and only
+emails you that the site is down. If a newer commit may still be going live, that email waits until the
+commit is 45 minutes old, because a failed check would stop Render from deploying it.
+
+Do not delete those accounts, make `users.mobile` required again, or restore an older backup to go
+back: that would lose real bookings.
 
 ## Sign-in codes
 
@@ -182,8 +198,9 @@ ten minutes in the free Google Cloud console. Anyone setting up their own copy d
 8. Open `/login`: click **Continue with Google**, pick an account, and you are back on the site.
 
 How it matches people: Google gives the site only a verified email address. If an account already
-has that email (set in **Account**, **Settings → Staff**, or by the admin), that account opens. A new
-Google email is asked for its mobile number once, which then belongs to that email. A number that
+has that email (set in **Account**, **Settings → Staff**, or by the admin), that account opens. A patient
+or customer registers with a new Google email alone. Someone registering for an organisation is also
+asked for a mobile number once, which then belongs to that email. A number that
 already has an account cannot be claimed this way: add the Gmail address to that account first.
 Access codes, roles and the admin passcode work exactly as before; Google only replaces the code.
 Keep email or SMS codes set up too, because actions that need a fresh check (like changing your

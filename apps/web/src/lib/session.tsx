@@ -22,7 +22,8 @@ export type PlatformRole = 'SUPPORT' | 'BILLING' | 'SECURITY' | 'SUPER';
 export type Portal = 'patient' | 'client' | 'hospital' | 'clinic' | 'admin';
 
 export interface Session {
-  user: { id: string; mobile: string; name: string | null; email?: string | null };
+  /** mobile is null for someone who registered with only an email. */
+  user: { id: string; mobile: string | null; name: string | null; email?: string | null };
   /** How sign-in codes are sent right now: sms, or email until SMS is set up. */
   codeChannel?: 'sms' | 'email';
   workspaces: WorkspaceOption[];
