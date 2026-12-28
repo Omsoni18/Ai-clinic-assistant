@@ -230,6 +230,21 @@ describe('register and log in with only an email', () => {
       expect(JSON.stringify(await said())).not.toContain('rzp.io');
       expect(await said()).toHaveLength(1);
       await setMobile(other);
+      // Nor when it happens right after the assistant was told who is on the number.
+      await owner.conversation.updateMany({ where: { waId: other }, data: { mode: 'BOT' } });
+      const bot = app.get(BotService) as any;
+      const told = bot.context.bind(bot);
+      const telling = vi.spyOn(bot, 'context').mockImplementation(async (...a: unknown[]) => {
+        const out = await told(...a);
+        await setMobile(`91${TYPED}`);
+        return out;
+      });
+      gemini.queue.push(say('Leela Iyer has token 1'));
+      await http(app, desk).post('/whatsapp/simulator').send({ from: other.slice(2), text: 'When is my visit?' }).expect(201);
+      expect(telling).toHaveBeenCalledTimes(1);
+      telling.mockRestore();
+      expect(JSON.stringify(await said())).not.toContain('Leela');
+      await setMobile(other);
       spies.push(vi.spyOn(app.get(BillingService), 'paymentLink').mockImplementation(async () => { await setMobile(`91${TYPED}`); return { url: 'https://rzp.io/x', amountPaise: 50000 } as never; }));
       expect(await bill()).toEqual({ unpaid: [] });
     } finally { spies.forEach((s) => s.mockRestore()); }
@@ -398,6 +413,10 @@ describe('register and log in with only an email', () => {
     await owner.patient.update({ where: { id: patientId }, data: { dob: new Date('1990-05-06') } });
     await http(app, token).post(`/portal/links/${c.clinic.id}`).send({ consent: true, dob: '1990-05-06' }).expect(200);
     expect(await only()).toBe(1);
+    // Once the clinic moves the record to another number, a new booking does not tell of its appointments.
+    await owner.patient.update({ where: { id: patientId }, data: { mobile: '919340012122' } });
+    expect((await book(token, { startsAt: at('11:00'), name: 'Dina Shah' })).body.code).not.toBe('PATIENT_CLASH');
+    await owner.patient.update({ where: { id: patientId }, data: { mobile } });
     await owner.user.update({ where: { id: user.id }, data: { mobileVerifiedAt: new Date() } });
     expect(await only()).toBe(0);
   });

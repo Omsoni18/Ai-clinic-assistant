@@ -138,6 +138,18 @@ describe('reminders and follow-ups', () => {
     let a = await asOwner((tx) => tx.appointment.findUniqueOrThrow({ where: { id: a1.id } }));
     expect(a.confirmedAt).toBeNull();
 
+    // Nor from the old number when the clinic's correction is being saved at that moment.
+    const old = c.patients[0].mobile;
+    let tap!: Promise<unknown>;
+    await asOwner(async (tx) => {
+      await tx.patient.update({ where: { id: c.patients[0].id }, data: { mobile: '919400088888' } });
+      tap = sim(old, { choice: { id: `rem:cancel:${a1.id}`, title: 'रद्द करें' } });
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    await tap;
+    await asOwner((tx) => tx.patient.update({ where: { id: c.patients[0].id }, data: { mobile: old } }));
+    expect((await asOwner((tx) => tx.appointment.findUniqueOrThrow({ where: { id: a1.id } }))).status).toBe('BOOKED');
+
     await sim(c.patients[0].mobile, { choice: { id: `rem:confirm:${a1.id}`, title: 'पक्का करें' } });
     a = await asOwner((tx) => tx.appointment.findUniqueOrThrow({ where: { id: a1.id } }));
     expect(a.confirmedAt).not.toBeNull();

@@ -512,7 +512,9 @@ export class DiscoveryService {
       // Chosen from the list, or the only one here: their saved name says who it is.
       const chosen = input.patientId ? mine.filter((p) => p.id === input.patientId) : input.name ? [] : mine;
       const who = chosen.length === 1 ? chosen[0].name : input.patientId ? undefined : input.name;
-      const samePerson = own && who ? { id: { in: own.map((l) => l.patientId) }, erasedAt: null } : reachable;
+      // An account with a number reaches only its records still on that number, here too: a record the
+      // clinic moved to another one must not tell when that patient has an appointment.
+      const samePerson = own && who && !user.mobile ? { id: { in: own.map((l) => l.patientId) }, erasedAt: null } : reachable;
       const clash = await this.db.acrossClinics(tx, (all) => all.appointment.count({
         where: {
           patient: { ...samePerson, ...(who ? { name: { equals: who.trim(), mode: 'insensitive' as const } } : {}) },

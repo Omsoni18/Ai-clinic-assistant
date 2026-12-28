@@ -197,8 +197,9 @@ ten minutes in the free Google Cloud console. Anyone setting up their own copy d
 8. Open `/login`: click **Continue with Google**, pick an account, and you are back on the site.
 
 How it matches people: Google gives the site only a verified email address. If an account already
-has that email (set in **Account**, **Settings → Staff**, or by the admin), that account opens. A new
-Google email is asked for its mobile number once, which then belongs to that email. A number that
+has that email (set in **Account**, **Settings → Staff**, or by the admin), that account opens. A patient
+or customer registers with a new Google email alone. Someone registering for an organisation is also
+asked for a mobile number once, which then belongs to that email. A number that
 already has an account cannot be claimed this way: add the Gmail address to that account first.
 Access codes, roles and the admin passcode work exactly as before; Google only replaces the code.
 Keep email or SMS codes set up too, because actions that need a fresh check (like changing your

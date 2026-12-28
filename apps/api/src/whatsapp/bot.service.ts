@@ -271,7 +271,7 @@ export class BotService implements OnModuleInit {
     const waitlistAction = m.choice?.id.match(/^wl:(take|skip|leave):([0-9a-f-]{36})$/);
     if (waitlistAction) {
       const reply = await this.waitlist.handleTap(m.clinicId, m.waId, waitlistAction[1] as 'take' | 'skip' | 'leave', waitlistAction[2]);
-      if (reply) await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
+      if (reply) await this.messaging.send(m.clinicId, m.waId, { kind: 'text', text: reply.text }, MessageAuthor.SYSTEM, undefined, [reply.patientId]);
       return;
     }
     if (conv.mode === ConversationMode.HUMAN) {
@@ -359,21 +359,20 @@ export class BotService implements OnModuleInit {
   }
 
   private async runAgent(m: Inbound, conversationId: string) {
-    const { system, history, onNumber } = await this.db.tenant(m.clinicId, async (tx) => ({
-      system: await this.context(tx, m),
+    const { context, history } = await this.db.tenant(m.clinicId, async (tx) => ({
+      context: await this.context(tx, m),
       history: await this.history(tx, conversationId),
-      onNumber: await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId }, select: { id: true } }),
     }));
 
     const contents: Content[] = history;
-    const state: TurnState = { patients: new Set(onNumber.map((p) => p.id)) };
+    const state: TurnState = { patients: new Set(context.patientIds) };
     let reply = '';
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const res = await this.gemini.generate({
         contents,
         config: {
-          systemInstruction: { parts: [{ text: RULES }, { text: system }] },
+          systemInstruction: { parts: [{ text: RULES }, { text: context.text }] },
           tools: [{ functionDeclarations: tools }],
           maxOutputTokens: 4000,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -475,7 +474,8 @@ export class BotService implements OnModuleInit {
     }
 
     return this.db.tenant(clinicId, async (tx) => {
-      const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true, name: true } });
+      // Held until the tool is done, so the clinic cannot move them off this number halfway.
+      const mine = await tx.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM patients WHERE clinic_id = ${clinicId}::uuid AND mobile = ${waId} ORDER BY id FOR SHARE`;
       for (const p of mine) state.patients.add(p.id);
       const minePatient = (id: string) => {
         const p = mine.find((x) => x.id === id);
@@ -595,7 +595,7 @@ export class BotService implements OnModuleInit {
   }
 
   /** Clinic facts, doctors, timings and who is writing. Changes per message, so it sits after the cached rules. */
-  private async context(tx: Tx, m: Inbound): Promise<string> {
+  private async context(tx: Tx, m: Inbound): Promise<{ text: string; patientIds: string[] }> {
     const now = new Date();
     const today = istDate(now);
     const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: m.clinicId } });
@@ -616,7 +616,7 @@ export class BotService implements OnModuleInit {
       return [...byDay.entries()].map(([w, t]) => `${WEEKDAYS[w].slice(0, 3)} ${t.join(', ')}`).join('; ') || 'no timings set';
     };
 
-    return [
+    const text = [
       `Now: ${WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()]} ${today}, ${istTime(now)} IST.`,
       `Clinic: ${clinic.name}${clinic.city ? `, ${clinic.city}` : ''} (${specialtyLabel(clinic.specialty)})`,
       businessNote(clinic.specialty),
@@ -638,6 +638,8 @@ export class BotService implements OnModuleInit {
         ? `On the waitlist (not booked): ${waiting.map((w) => `${w.patient.name} for ${w.doctor.name} on ${fromDbDate(w.date)} (waitlist_id ${w.id})`).join('; ')}`
         : null,
     ].filter(Boolean).join('\n');
+    // Exactly the people the text above tells of, not whoever is on the number a moment later.
+    return { text, patientIds: patients.map((p) => p.id) };
   }
 
   /** Recent chat as alternating turns. Staff and system replies count as the clinic's side. */
@@ -693,19 +695,22 @@ export class BotService implements OnModuleInit {
   private async handleReminderTap(m: Inbound, action: 'confirm' | 'cancel', appointmentId: string) {
     const reply = await this.db.tenant(m.clinicId, async (tx) => {
       const appt = await tx.appointment.findFirst({ where: { id: appointmentId, clinicId: m.clinicId }, include: { patient: true } });
-      // Only the patient's own number can act on an appointment.
-      if (!appt || appt.patient.mobile !== m.waId) return null;
+      // Only the patient's own number can act on an appointment. Held until the change is saved, so the
+      // clinic cannot move the patient off this number meanwhile.
+      const theirs = appt && (await tx.$queryRaw<unknown[]>`SELECT 1 FROM patients WHERE id = ${appt.patientId}::uuid AND mobile = ${m.waId} FOR SHARE`).length;
+      if (!theirs) return null;
+      const about = (text: string) => ({ text, patientId: appt.patientId });
       const l = lang(appt.patient.language);
-      if (appt.status !== AppointmentStatus.BOOKED || appt.startsAt < new Date()) return REPLY.notActive[l];
+      if (appt.status !== AppointmentStatus.BOOKED || appt.startsAt < new Date()) return about(REPLY.notActive[l]);
       if (action === 'confirm') {
         await tx.appointment.update({ where: { id: appt.id }, data: { confirmedAt: new Date() } });
-        return REPLY.confirmed[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l));
+        return about(REPLY.confirmed[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l)));
       }
       await this.appts.setStatus(tx, m.clinicId, appt.id, AppointmentStatus.CANCELLED);
       this.waitlist.kick();
-      return REPLY.cancelled[l];
+      return about(REPLY.cancelled[l]);
     });
-    if (reply) await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
+    if (reply) await this.messaging.send(m.clinicId, m.waId, { kind: 'text', text: reply.text }, MessageAuthor.SYSTEM, undefined, [reply.patientId]);
   }
 
   private async handoff(clinicId: string, conversationId: string, reason: string) {
