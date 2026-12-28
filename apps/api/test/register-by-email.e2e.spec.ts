@@ -1,5 +1,8 @@
 import type { INestApplication } from '@nestjs/common';
 import { AppointmentsService } from '../src/appointments/appointments.service';
+import { readFileSync } from 'node:fs';
+import { Client } from 'pg';
+import { BotService } from '../src/whatsapp/bot.service';
 import { DiscoveryService } from '../src/discovery/discovery.service';
 import { AuthService } from '../src/auth/auth.service';
 import { BillingService } from '../src/billing/billing.service';
@@ -195,15 +198,29 @@ describe('register and log in with only an email', () => {
     const rx = await owner.prescription.create({ data: { clinicId: c.clinic.id, visitId: visit.id, patientId: r.body.patientId, doctorId: c.doctor.id, advice: 'Rest' } });
     expect((await http(app, doctor).post(`/prescriptions/${rx.id}/sign`).expect(201)).body.onWhatsapp).toBe(false);
     expect((await http(app, desk).post(`/prescriptions/${rx.id}/resend`).expect(400)).body.code).toBe('NUMBER_NOT_PROVEN');
-    const spies = [
+    const spies: { mockRestore: () => void }[] = [
       vi.spyOn(app.get(BillingService) as any, 'creds').mockResolvedValue({}),
       vi.spyOn(app.get(RazorpayClient), 'createLink').mockResolvedValue({ id: 'plink_typed', shortUrl: 'https://rzp.io/x', status: 'created' } as never),
     ];
     try {
       const inv = (await http(app, desk).post('/billing/invoices').send({ patientId: r.body.patientId, items: [{ description: 'Consultation', qty: 1, unitPaise: 50000 }] }).expect(201)).body;
       expect((await http(app, desk).post(`/billing/invoices/${inv.id}/payment-link`).send({ send: true })).body).toMatchObject({ sent: false, numberTyped: true });
+      // The assistant gives no link either when the clinic moves the patient off this number while it is being made.
+      const other = '919340077777';
+      const setMobile = (mobile: string) => owner.patient.update({ where: { id: r.body.patientId }, data: { mobile } });
+      const bill = () => (app.get(BotService) as any).runTool({ clinicId: c.clinic.id, waId: other }, '', 'get_bill', {}, {});
+      await setMobile(other);
+      expect((await bill()).unpaid).toHaveLength(1);
+      spies.push(vi.spyOn(app.get(BillingService), 'paymentLink').mockImplementation(async () => { await setMobile(`91${TYPED}`); return { url: 'https://rzp.io/x', amountPaise: 50000 } as never; }));
+      expect(await bill()).toEqual({ unpaid: [] });
     } finally { spies.forEach((s) => s.mockRestore()); }
     expect(await owner.message.count({ where: { conversation: { waId: `91${TYPED}` }, direction: 'OUT' } })).toBe(before);
+    // Clearing all logins would forget that the number was only typed, so the script refuses.
+    const db = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
+    await db.connect();
+    try {
+      await expect(db.query(readFileSync('prisma/maintenance/2-clear-logins.sql', 'utf8'))).rejects.toThrow(/email-only accounts/);
+    } finally { await db.end(); }
     // The portal, with the number proved by SMS.
     const holder = (await login(app, TYPED, 'patient')).token;
     expect((await owner.user.findUniqueOrThrow({ where: { mobile: `91${TYPED}` } })).mobileVerifiedAt).not.toBeNull();

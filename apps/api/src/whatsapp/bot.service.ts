@@ -447,15 +447,18 @@ export class BotService implements OnModuleInit {
         return { handedOff: false, note: 'Ask the patient to say it another way.' };
       }
       case 'get_bill': {
-        const unpaid = await this.db.tenant(clinicId, async (tx) => {
+        const find = () => this.db.tenant(clinicId, async (tx) => {
           const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true, mobile: true } });
           const typed = await contactOnly(tx, mine);
           return this.billing.unpaidFor(tx, clinicId, mine.filter((p) => !typed.has(p.id)).map((p) => p.id));
         });
+        const unpaid = await find();
         if (!unpaid.length) return { unpaid: [] };
         const bills = unpaid.map((i) => ({ number: i.number, date: istDate(i.createdAt), due: rupees(i.totalPaise - i.receivedPaise) }));
         try {
           const link = await this.billing.paymentLink(clinicId, unpaid[0].id, { send: false });
+          // The clinic may have moved the patient off this number while Razorpay made the link.
+          if (!(await find()).some((i) => i.id === unpaid[0].id)) return { unpaid: [] };
           return { unpaid: bills, pay_link_for: unpaid[0].number, amount: rupees(link.amountPaise), link: link.url };
         } catch (e) {
           return { unpaid: bills, link: null, note: `Online payment is not available (${(e as Error).message}). The patient can pay at the clinic by cash, card or UPI.` };

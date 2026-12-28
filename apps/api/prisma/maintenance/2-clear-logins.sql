@@ -11,7 +11,8 @@
 -- Safety: everything removed is first copied into schema login_backup_20261216 (see 3-undo-clear-logins.sql).
 -- In the Supabase SQL Editor, if it still asks about RLS, pick "Run without RLS" (never
 -- "Run and enable RLS", which appends statements of its own).
--- All in one transaction: if anything fails, nothing changes. It refuses to run if no admin exists.
+-- All in one transaction: if anything fails, nothing changes. It refuses to run if no admin exists,
+-- or once a patient has booked with an email-only account.
 BEGIN;
 SET LOCAL app.bypass_rls = 'on';
 
@@ -21,6 +22,11 @@ DO $$ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'login_backup_20261216') THEN
     RAISE EXCEPTION 'Schema login_backup_20261216 already exists: this script has already been run.';
+  END IF;
+  -- Those links are the only sign that a patient's number was just typed by someone who signed in by
+  -- email. Without them, whoever holds that number could get the patient's bills on WhatsApp.
+  IF EXISTS (SELECT 1 FROM patient_links l JOIN users u ON u.id = l.user_id WHERE l.method = 'booking' AND u.mobile IS NULL AND NOT u.platform_admin) THEN
+    RAISE EXCEPTION 'Patients have booked with email-only accounts: refusing to delete the links that keep their bills private.';
   END IF;
 END $$;
 
