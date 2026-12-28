@@ -6,7 +6,7 @@ import { describeAiError } from '../ai/ai-error';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
 import { contactOnly } from '../portal/contact-only';
-import { lockNumber, optWord } from './opt-out';
+import { lockNumber, optWord, wantsSilence } from './opt-out';
 import { REACHED_PHONE } from './reached';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
@@ -475,6 +475,8 @@ export class BotService implements OnModuleInit {
     }
 
     return this.db.tenant(clinicId, async (tx) => {
+      // Before the patients, as a STOP does: the two never wait for each other.
+      if (name === 'register_patient') await lockNumber(tx, clinicId, waId);
       // Held until the tool is done, so the clinic cannot move them off this number halfway.
       const mine = await tx.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM patients WHERE clinic_id = ${clinicId}::uuid AND mobile = ${waId} ORDER BY id FOR SHARE`;
       for (const p of mine) state.patients.add(p.id);
@@ -513,6 +515,7 @@ export class BotService implements OnModuleInit {
               mobile: waId,
               ageYears: typeof input.age_years === 'number' ? input.age_years : null,
               gender: (input.gender as string | null) ?? null,
+              remindersOptOut: await wantsSilence(tx, clinicId, waId),
             },
           });
           await tx.consent.create({ data: { clinicId, patientId: p.id, purpose: 'whatsapp_service', scope: 'Appointment and prescription messages' } });
@@ -670,8 +673,9 @@ export class BotService implements OnModuleInit {
     const stop = word === 'stop';
     const l = await this.db.tenant(m.clinicId, async (tx) => {
       await lockNumber(tx, m.clinicId, m.waId);
-      // In the order the assistant's tools lock them, so the two never wait for each other.
-      const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId }, orderBy: { id: 'asc' } });
+      // In the order the assistant's tools lock them, so the two never wait for each other. Held, so a
+      // patient the clinic moves to another number meanwhile keeps what that number asked for.
+      const patients = await tx.$queryRaw<{ id: string; language: string }[]>`SELECT id, language FROM patients WHERE clinic_id = ${m.clinicId}::uuid AND mobile = ${m.waId} ORDER BY id FOR UPDATE`;
       // Trying this message again must not undo a later STOP or START, nor note the consent twice.
       const msg = await tx.message.findUniqueOrThrow({ where: { id: messageId } });
       const payload = (msg.payload ?? {}) as Record<string, unknown>;

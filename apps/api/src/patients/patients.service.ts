@@ -105,7 +105,9 @@ export class PatientsService {
 
   async createInTx(tx: Tx, clinicId: string, input: PatientInput) {
     const { dob, ...rest } = input;
-    return tx.patient.create({ data: { ...rest, dob: dob ? dbDate(dob) : undefined, clinicId } });
+    await lockNumber(tx, clinicId, rest.mobile);
+    const remindersOptOut = await wantsSilence(tx, clinicId, rest.mobile);
+    return tx.patient.create({ data: { ...rest, dob: dob ? dbDate(dob) : undefined, clinicId, remindersOptOut } });
   }
 
   update(auth: AuthContext, id: string, input: PatientPatch) {

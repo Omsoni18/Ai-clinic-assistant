@@ -1,7 +1,8 @@
 # Sign-in portals and access codes
 
 **Register first, then log in.** `/register` is for the first time only: it makes the account from a
-verified number, and a new client, hospital or clinic is set up there and shown its access code once.
+verified number or, for a patient or customer, a verified email. A new client, hospital or clinic
+(a verified number is needed) is set up there and shown its access code once.
 Someone invited to an existing organisation also starts at `/register` and picks "I have an invitation
 code". `/login` never makes an account: a number (or email) that never registered is refused by
 the API with `NOT_REGISTERED` and offered Register. A first public booking also registers the person.

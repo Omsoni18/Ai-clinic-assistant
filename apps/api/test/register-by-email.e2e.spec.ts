@@ -461,6 +461,38 @@ describe('register and log in with only an email', () => {
     expect(await silent(second.body.patientId)).toBe(true);
   });
 
+  it('a number that replied STOP stays silent for a patient the assistant or the desk adds', async () => {
+    const desk = (await login(app, c.users.receptionist.mobile)).token;
+    const say_ = (from: string, text: string) => http(app, desk).post('/whatsapp/simulator').send({ from, text }).expect(201);
+    const on = (mobile: string) => owner.patient.findFirstOrThrow({ where: { mobile } });
+    await say_('9340055561', 'STOP');
+    gemini.queue.push(toolUse('register_patient', { name: 'Told The Assistant', age_years: 30, gender: null }), say('Registered.'));
+    await say_('9340055561', 'Please register me');
+    expect((await on('919340055561')).remindersOptOut).toBe(true);
+    await say_('9340055562', 'STOP');
+    await http(app, desk).post('/patients').send({ name: 'At The Desk', mobile: '9340055562' }).expect(201);
+    expect((await on('919340055562')).remindersOptOut).toBe(true);
+    await http(app, desk).post('/patients').send({ name: 'Never Asked', mobile: '9340055563' }).expect(201);
+    expect((await on('919340055563')).remindersOptOut).toBe(false);
+  });
+
+  it('a START from the old number does not undo the STOP of the number a patient is moved to', async () => {
+    const desk = (await login(app, c.users.receptionist.mobile)).token;
+    const p = await owner.patient.create({ data: { clinicId: c.clinic.id, name: 'On The Move', mobile: '919340055571' } });
+    const db = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
+    await db.connect();
+    try {
+      // The desk's move, not yet saved when the START arrives.
+      await db.query('BEGIN');
+      await db.query(`UPDATE patients SET mobile = '919340055572', reminders_opt_out = true WHERE id = $1`, [p.id]);
+      const start = http(app, desk).post('/whatsapp/simulator').send({ from: '9340055571', text: 'START' }).then((r) => r);
+      await new Promise((ok) => setTimeout(ok, 700));
+      await db.query('COMMIT');
+      expect((await start).status).toBe(201);
+      expect(await owner.patient.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ mobile: '919340055572', remindersOptOut: true });
+    } finally { await db.end(); }
+  });
+
   it('an email code does not open an organisation where staff sign in by SMS', async () => {
     const staff = c.users.owner;
     await owner.user.update({ where: { id: staff.id }, data: { email: 'owner@example.com' } });

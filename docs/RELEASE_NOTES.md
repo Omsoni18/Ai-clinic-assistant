@@ -10,12 +10,12 @@
 - **Organisations.** Once codes go by SMS, a sign-in by email opens only the patient portal; staff use their mobile number (or Google) as before.
 - **A number typed as a contact opens nothing.** The same goes for an account's own number until an SMS code has proved it, so while codes are not sent by SMS this covers every online booking that adds a patient. Prescriptions, payment links and receipts are not sent to it on WhatsApp, even by staff; the patient opens them in their account. Whoever holds it cannot get them by asking the assistant either, nor link the record online without the date of birth the organisation has. Opening a record online with the date of birth does not change that. If the organisation moves a patient to another number while the assistant is writing, its reply is not sent and staff take over. When the organisation corrects the number, the person who booked keeps their online access.
 - A sign-in code sent to an email opens only the account it was asked for, even if the email moves to another account meanwhile (`otp_codes.user_id`). Where codes go by SMS, an email an owner added for a staff member opens nothing until that person has used it.
-- A number that replied STOP at an organisation stays silent for new bookings on it there, and when the desk moves a patient to it.
+- A number that replied STOP at an organisation stays silent there for every patient added on it later (online, by the desk or by the assistant), and when the desk moves a patient to it.
 - The booking pages say that whoever has the typed number on WhatsApp may get reminders (follow-ups too) and can book, confirm, move or cancel appointments there.
 - A reminder still waiting to go out is dropped if the organisation has turned that kind off by the time it is due to be sent.
 - Admin: **Sign a person out everywhere** also takes an email.
 - **Going back to the release before this one:** see "Going back past email-only accounts" in `docs/RENDER.md`.
-- Database: `users.mobile` may be empty when there is an email (`20261228090000_email_only_accounts`). No existing row changes. API: `email` instead of `mobile` on `/auth/otp/request` and `/auth/otp/verify`; `mobile` on `/directory/book`.
+- Database: `users.mobile` may be empty when there is an email (`20261228090000_email_only_accounts`), and sign-in codes get an empty `otp_codes.user_id` (`20261228100000_email_code_account`). No existing row changes. API: `email` instead of `mobile` on `/auth/otp/request` and `/auth/otp/verify`; `mobile` on `/directory/book`.
 - **Tests.** `apps/api/test/register-by-email.e2e.spec.ts`.
 
 ## Faster pages and lists (27 December 2026)
