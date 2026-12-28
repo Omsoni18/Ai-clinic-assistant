@@ -12,7 +12,8 @@ export async function contactOnly(tx: Tx, patients: { id: string; mobile: string
     where: { patientId: { in: patients.map((p) => p.id) }, method: 'booking' }, select: { patientId: true, userId: true, mobile: true },
   });
   if (!links.length) return new Set();
-  const emailOnly = new Set((await tx.user.findMany({ where: { id: { in: links.map((l) => l.userId) }, mobile: null }, select: { id: true } })).map((u) => u.id));
+  // An account that no longer exists proves nothing either.
+  const hasMobile = new Set((await tx.user.findMany({ where: { id: { in: links.map((l) => l.userId) }, mobile: { not: null } }, select: { id: true } })).map((u) => u.id));
   const numberOf = new Map(patients.map((p) => [p.id, p.mobile]));
-  return new Set(links.filter((l) => emailOnly.has(l.userId) && numberOf.get(l.patientId) === l.mobile).map((l) => l.patientId));
+  return new Set(links.filter((l) => !hasMobile.has(l.userId) && numberOf.get(l.patientId) === l.mobile).map((l) => l.patientId));
 }

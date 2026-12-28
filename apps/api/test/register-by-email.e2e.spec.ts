@@ -1,6 +1,9 @@
 import type { INestApplication } from '@nestjs/common';
 import { AppointmentsService } from '../src/appointments/appointments.service';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { PrismaService } from '../src/db/prisma.service';
+import { contactOnly } from '../src/portal/contact-only';
 import { Client } from 'pg';
 import { BotService } from '../src/whatsapp/bot.service';
 import { DiscoveryService } from '../src/discovery/discovery.service';
@@ -215,6 +218,12 @@ describe('register and log in with only an email', () => {
       expect(await bill()).toEqual({ unpaid: [] });
     } finally { spies.forEach((s) => s.mockRestore()); }
     expect(await owner.message.count({ where: { conversation: { waId: `91${TYPED}` }, direction: 'OUT' } })).toBe(before);
+    // Nor if the account that typed it is gone.
+    const link = await owner.patientLink.findFirstOrThrow({ where: { patientId: r.body.patientId, method: 'booking' } });
+    const only = () => app.get(PrismaService).system(async (tx) => (await contactOnly(tx, [{ id: r.body.patientId, mobile: `91${TYPED}` }])).size);
+    await owner.patientLink.update({ where: { id: link.id }, data: { userId: randomUUID() } });
+    expect(await only()).toBe(1);
+    await owner.patientLink.update({ where: { id: link.id }, data: { userId: link.userId } });
     // Clearing all logins would forget that the number was only typed, so the script refuses.
     const db = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
     await db.connect();

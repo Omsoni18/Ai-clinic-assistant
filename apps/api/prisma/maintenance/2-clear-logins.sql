@@ -34,7 +34,7 @@ LOCK TABLE users, memberships, sessions, mfa_recovery_codes, patient_links, acce
 -- email. Without them, whoever holds that number could get the patient's bills on WhatsApp.
 -- Checked under the lock, so no booking can slip in between.
 DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM patient_links l JOIN users u ON u.id = l.user_id WHERE l.method = 'booking' AND u.mobile IS NULL AND NOT u.platform_admin) THEN
+  IF EXISTS (SELECT 1 FROM patient_links l LEFT JOIN users u ON u.id = l.user_id WHERE l.method = 'booking' AND u.mobile IS NULL AND u.platform_admin IS NOT TRUE) THEN
     RAISE EXCEPTION 'Patients have booked with email-only accounts: refusing to delete the links that keep their bills private.';
   END IF;
 END $$;
