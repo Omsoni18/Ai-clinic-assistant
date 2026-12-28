@@ -223,12 +223,21 @@ describe('register and log in with only an email', () => {
     const only = () => app.get(PrismaService).system(async (tx) => (await contactOnly(tx, [{ id: r.body.patientId, mobile: `91${TYPED}` }])).size);
     await owner.patientLink.update({ where: { id: link.id }, data: { userId: randomUUID() } });
     expect(await only()).toBe(1);
+    // Nor for an account with this number until an SMS code proves it, or with another proven number.
+    const typist = await owner.user.create({ data: { mobile: `91${TYPED}` } });
+    await owner.patientLink.update({ where: { id: link.id }, data: { userId: typist.id } });
+    expect(await only()).toBe(1);
+    await owner.user.update({ where: { id: typist.id }, data: { mobileVerifiedAt: new Date() } });
+    expect(await only()).toBe(0);
+    await owner.user.update({ where: { id: typist.id }, data: { mobile: '919340055511' } });
+    expect(await only()).toBe(1);
     await owner.patientLink.update({ where: { id: link.id }, data: { userId: link.userId } });
+    await owner.user.delete({ where: { id: typist.id } });
     // Clearing all logins would forget that the number was only typed, so the script refuses.
     const db = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
     await db.connect();
     try {
-      await expect(db.query(readFileSync('prisma/maintenance/2-clear-logins.sql', 'utf8'))).rejects.toThrow(/email-only accounts/);
+      await expect(db.query(readFileSync('prisma/maintenance/2-clear-logins.sql', 'utf8'))).rejects.toThrow(/never proved/);
     } finally { await db.end(); }
     // The portal, with the number proved by SMS.
     const holder = (await login(app, TYPED, 'patient')).token;

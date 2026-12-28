@@ -274,6 +274,9 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const appt = await this.db.tenant(clinicId, async (tx) => {
+        // Held until the booking is saved, so the clinic cannot move the patient off this number meanwhile.
+        const theirs = await tx.$queryRaw<unknown[]>`SELECT 1 FROM patients WHERE id = ${offer.entry.patientId}::uuid AND mobile = ${waId} FOR SHARE`;
+        if (!theirs.length) throw new ConflictException('The number changed');
         const other = await tx.waitlistOffer.findFirst({
           where: { doctorId: offer.doctorId, startsAt: offer.startsAt, status: WaitlistOfferStatus.OPEN, id: { not: offerId } },
         });

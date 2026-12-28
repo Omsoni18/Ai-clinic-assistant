@@ -333,7 +333,7 @@ function SecurityTab() {
               <h2 className="h2">{t('Sign a person out everywhere')}</h2>
               <input className="input" placeholder={t('Mobile number or email')} aria-label={t('Mobile number or email')} value={revoke.mobile} onChange={(e) => setRevoke({ ...revoke, mobile: e.target.value })} />
               <input className="input" placeholder={t('Reason')} value={revoke.reason} onChange={(e) => setRevoke({ ...revoke, reason: e.target.value })} />
-              <button className="btn-danger btn-sm" disabled={(!/^\S+@\S+\.\S+$/.test(revoke.mobile.trim()) && !isMobile(revoke.mobile)) || revoke.reason.trim().length < 3}>{t('Sign out everywhere')}</button>
+              <button className="btn-danger btn-sm" disabled={(!/^\S+@\S+\.\S+$/.test(revoke.mobile.trim()) && !isMobile(revoke.mobile.replace(/^\s*0+/, ''))) || revoke.reason.trim().length < 3}>{t('Sign out everywhere')}</button>
               {msg && <p className="text-sm text-emerald-700">{msg}</p>}
             </form>
             <form className="card space-y-2" data-testid="admin-set-email" onSubmit={(e) => { e.preventDefault(); setError(null); setMsg(null);

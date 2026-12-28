@@ -140,6 +140,30 @@ describe('waitlist for full days', () => {
     expect((await last(c.patients[0].mobile)).content).toMatch(/खुला नहीं/);
   });
 
+  it('does not book from a number the clinic has just moved the patient off', async () => {
+    const ids = await fillDay();
+    await join(c.patients[0].id).expect(201);
+    await cancel(ids[2]);
+    await waitlist.runOnce();
+    const old = c.patients[0].mobile;
+    const offerId = (await last(old)).payload.choices[0].id.split(':')[2];
+    const db = (waitlist as any).db;
+    const real = db.tenant.bind(db);
+    let calls = 0;
+    // The correction lands after the tap was checked and before the booking.
+    const spy = vi.spyOn(db, 'tenant').mockImplementation((async (...a: unknown[]) => {
+      if (++calls === 2) await asOwner((tx) => tx.patient.update({ where: { id: c.patients[0].id }, data: { mobile: '919500077777' } }));
+      return real(...a);
+    }) as any);
+    try {
+      expect(await waitlist.handleTap(c.clinic.id, old, 'take', offerId)).not.toMatch(/टोकन/);
+    } finally {
+      spy.mockRestore();
+      await asOwner((tx) => tx.patient.update({ where: { id: c.patients[0].id }, data: { mobile: old } }));
+    }
+    expect(await asOwner((tx) => tx.appointment.count({ where: { patientId: c.patients[0].id, status: 'BOOKED' } }))).toBe(0);
+  });
+
   it('passes the slot to the next patient when the first says no or does not answer in time', async () => {
     const ids = await fillDay();
     await join(c.patients[0].id).expect(201);

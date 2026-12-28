@@ -454,14 +454,15 @@ export class BotService implements OnModuleInit {
         });
         const unpaid = await find();
         if (!unpaid.length) return { unpaid: [] };
-        const bills = unpaid.map((i) => ({ number: i.number, date: istDate(i.createdAt), due: rupees(i.totalPaise - i.receivedPaise) }));
+        const list = (all: typeof unpaid) => all.map((i) => ({ number: i.number, date: istDate(i.createdAt), due: rupees(i.totalPaise - i.receivedPaise) }));
         try {
           const link = await this.billing.paymentLink(clinicId, unpaid[0].id, { send: false });
           // The clinic may have moved the patient off this number while Razorpay made the link.
-          if (!(await find()).some((i) => i.id === unpaid[0].id)) return { unpaid: [] };
-          return { unpaid: bills, pay_link_for: unpaid[0].number, amount: rupees(link.amountPaise), link: link.url };
+          const now = await find();
+          if (!now.some((i) => i.id === unpaid[0].id)) return { unpaid: list(now) };
+          return { unpaid: list(now), pay_link_for: unpaid[0].number, amount: rupees(link.amountPaise), link: link.url };
         } catch (e) {
-          return { unpaid: bills, link: null, note: `Online payment is not available (${(e as Error).message}). The patient can pay at the clinic by cash, card or UPI.` };
+          return { unpaid: list(await find()), link: null, note: `Online payment is not available (${(e as Error).message}). The patient can pay at the clinic by cash, card or UPI.` };
         }
       }
     }
