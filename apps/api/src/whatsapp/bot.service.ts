@@ -5,6 +5,9 @@ import { blockReason, GeminiService, modelTurn, textOf } from '../ai/gemini.serv
 import { describeAiError } from '../ai/ai-error';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { addDays, fromDbDate, istDate, istTime } from '../common/time';
+import { contactOnly } from '../portal/contact-only';
+import { lockNumber, optWord, wantsSilence } from './opt-out';
+import { REACHED_PHONE } from './reached';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { AppointmentSource, AppointmentStatus, ConversationMode, MessageAuthor, MessageDirection, PrescriptionStatus } from '../../generated/prisma/enums';
 import type { Message } from '../../generated/prisma/client';
@@ -160,6 +163,8 @@ interface TurnState {
   handedOff?: string;
   booked?: boolean;
   documentSent?: boolean;
+  /** Everyone on this number whose details the assistant was given: the reply may tell of them. */
+  patients: Set<string>;
 }
 
 @Injectable()
@@ -267,7 +272,7 @@ export class BotService implements OnModuleInit {
     const waitlistAction = m.choice?.id.match(/^wl:(take|skip|leave):([0-9a-f-]{36})$/);
     if (waitlistAction) {
       const reply = await this.waitlist.handleTap(m.clinicId, m.waId, waitlistAction[1] as 'take' | 'skip' | 'leave', waitlistAction[2]);
-      if (reply) await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
+      if (reply) await this.messaging.send(m.clinicId, m.waId, { kind: 'text', text: reply.text }, MessageAuthor.SYSTEM, undefined, [reply.patientId]);
       return;
     }
     if (conv.mode === ConversationMode.HUMAN) {
@@ -355,20 +360,20 @@ export class BotService implements OnModuleInit {
   }
 
   private async runAgent(m: Inbound, conversationId: string) {
-    const { system, history } = await this.db.tenant(m.clinicId, async (tx) => ({
-      system: await this.context(tx, m),
+    const { context, history } = await this.db.tenant(m.clinicId, async (tx) => ({
+      context: await this.context(tx, m),
       history: await this.history(tx, conversationId),
     }));
 
     const contents: Content[] = history;
-    const state: TurnState = {};
+    const state: TurnState = { patients: new Set(context.patientIds) };
     let reply = '';
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const res = await this.gemini.generate({
         contents,
         config: {
-          systemInstruction: { parts: [{ text: RULES }, { text: system }] },
+          systemInstruction: { parts: [{ text: RULES }, { text: context.text }] },
           tools: [{ functionDeclarations: tools }],
           maxOutputTokens: 4000,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -409,11 +414,14 @@ export class BotService implements OnModuleInit {
       if (state.handedOff) await this.handoff(m.clinicId, conversationId, state.handedOff);
       return;
     }
+    // The clinic may have moved a patient off this number while the assistant was writing: then nothing
+    // it wrote is sent, and staff take over.
+    const about = [...state.patients];
     if (state.choices) {
-      await this.messaging.send(m.clinicId, m.waId, { kind: 'interactive', ...state.choices, listButton: 'Choose' });
+      await this.messaging.send(m.clinicId, m.waId, { kind: 'interactive', ...state.choices, listButton: 'Choose' }, MessageAuthor.AI, undefined, about);
     } else if (reply) {
       // WhatsApp bold is *one star*; models often write **two**.
-      await this.messaging.sendText(m.clinicId, m.waId, reply.replace(/\*\*(.+?)\*\*/g, '*$1*'));
+      await this.messaging.send(m.clinicId, m.waId, { kind: 'text', text: reply.replace(/\*\*(.+?)\*\*/g, '*$1*') }, MessageAuthor.AI, undefined, about);
     }
     if (state.handedOff) await this.handoff(m.clinicId, conversationId, state.handedOff);
     if (state.booked) {
@@ -445,23 +453,33 @@ export class BotService implements OnModuleInit {
         return { handedOff: false, note: 'Ask the patient to say it another way.' };
       }
       case 'get_bill': {
-        const unpaid = await this.db.tenant(clinicId, async (tx) => {
-          const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true } });
-          return this.billing.unpaidFor(tx, clinicId, mine.map((p) => p.id));
+        const find = () => this.db.tenant(clinicId, async (tx) => {
+          const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true, mobile: true } });
+          for (const p of mine) state.patients.add(p.id);
+          const typed = await contactOnly(tx, mine);
+          return this.billing.unpaidFor(tx, clinicId, mine.filter((p) => !typed.has(p.id)).map((p) => p.id));
         });
+        const unpaid = await find();
         if (!unpaid.length) return { unpaid: [] };
-        const bills = unpaid.map((i) => ({ number: i.number, date: istDate(i.createdAt), due: rupees(i.totalPaise - i.receivedPaise) }));
+        const list = (all: typeof unpaid) => all.map((i) => ({ number: i.number, date: istDate(i.createdAt), due: rupees(i.totalPaise - i.receivedPaise) }));
         try {
           const link = await this.billing.paymentLink(clinicId, unpaid[0].id, { send: false });
-          return { unpaid: bills, pay_link_for: unpaid[0].number, amount: rupees(link.amountPaise), link: link.url };
+          // The clinic may have moved the patient off this number while Razorpay made the link.
+          const now = await find();
+          if (!now.some((i) => i.id === unpaid[0].id)) return { unpaid: list(now) };
+          return { unpaid: list(now), pay_link_for: unpaid[0].number, amount: rupees(link.amountPaise), link: link.url };
         } catch (e) {
-          return { unpaid: bills, link: null, note: `Online payment is not available (${(e as Error).message}). The patient can pay at the clinic by cash, card or UPI.` };
+          return { unpaid: list(await find()), link: null, note: `Online payment is not available (${(e as Error).message}). The patient can pay at the clinic by cash, card or UPI.` };
         }
       }
     }
 
     return this.db.tenant(clinicId, async (tx) => {
-      const mine = await tx.patient.findMany({ where: { clinicId, mobile: waId }, select: { id: true, name: true } });
+      // Before the patients, as a STOP does: the two never wait for each other.
+      if (name === 'register_patient') await lockNumber(tx, clinicId, waId);
+      // Held until the tool is done, so the clinic cannot move them off this number halfway.
+      const mine = await tx.$queryRaw<{ id: string; name: string }[]>`SELECT id, name FROM patients WHERE clinic_id = ${clinicId}::uuid AND mobile = ${waId} ORDER BY id FOR SHARE`;
+      for (const p of mine) state.patients.add(p.id);
       const minePatient = (id: string) => {
         const p = mine.find((x) => x.id === id);
         if (!p) throw new Error('That patient is not registered on this WhatsApp number');
@@ -497,10 +515,12 @@ export class BotService implements OnModuleInit {
               mobile: waId,
               ageYears: typeof input.age_years === 'number' ? input.age_years : null,
               gender: (input.gender as string | null) ?? null,
+              remindersOptOut: await wantsSilence(tx, clinicId, waId),
             },
           });
           await tx.consent.create({ data: { clinicId, patientId: p.id, purpose: 'whatsapp_service', scope: 'Appointment and prescription messages' } });
           await tx.conversation.update({ where: { id: conversationId }, data: { patientId: p.id } });
+          state.patients.add(p.id);
           return { patient_id: p.id, name: p.name };
         }
         case 'book_appointment': {
@@ -550,6 +570,9 @@ export class BotService implements OnModuleInit {
         }
         case 'send_latest_prescription': {
           const p = minePatient(s('patient_id'));
+          if ((await contactOnly(tx, [{ id: p.id, mobile: waId }])).size) {
+            return { found: false, note: 'This booking was made online with an email, so prescriptions are not sent here. The patient can see them after logging in with that email, or ask the clinic.' };
+          }
           const rx = await tx.prescription.findFirst({
             where: { clinicId, patientId: p.id, status: PrescriptionStatus.SIGNED },
             orderBy: { signedAt: 'desc' },
@@ -576,7 +599,7 @@ export class BotService implements OnModuleInit {
   }
 
   /** Clinic facts, doctors, timings and who is writing. Changes per message, so it sits after the cached rules. */
-  private async context(tx: Tx, m: Inbound): Promise<string> {
+  private async context(tx: Tx, m: Inbound): Promise<{ text: string; patientIds: string[] }> {
     const now = new Date();
     const today = istDate(now);
     const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: m.clinicId } });
@@ -597,7 +620,7 @@ export class BotService implements OnModuleInit {
       return [...byDay.entries()].map(([w, t]) => `${WEEKDAYS[w].slice(0, 3)} ${t.join(', ')}`).join('; ') || 'no timings set';
     };
 
-    return [
+    const text = [
       `Now: ${WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()]} ${today}, ${istTime(now)} IST.`,
       `Clinic: ${clinic.name}${clinic.city ? `, ${clinic.city}` : ''} (${specialtyLabel(clinic.specialty)})`,
       businessNote(clinic.specialty),
@@ -619,11 +642,18 @@ export class BotService implements OnModuleInit {
         ? `On the waitlist (not booked): ${waiting.map((w) => `${w.patient.name} for ${w.doctor.name} on ${fromDbDate(w.date)} (waitlist_id ${w.id})`).join('; ')}`
         : null,
     ].filter(Boolean).join('\n');
+    // Exactly the people the text above tells of, not whoever is on the number a moment later.
+    return { text, patientIds: patients.map((p) => p.id) };
   }
 
-  /** Recent chat as alternating turns. Staff and system replies count as the clinic's side. */
+  /**
+   * Recent chat as alternating turns. Staff and system replies count as the clinic's side. Only what
+   * reached this phone: a message held back because the patient left the number must not be told now.
+   */
   private async history(tx: Tx, conversationId: string): Promise<Content[]> {
-    const rows = (await tx.message.findMany({ where: { conversationId }, orderBy: { createdAt: 'desc' }, take: HISTORY })).reverse();
+    const rows = (await tx.message.findMany({
+      where: { conversationId, ...REACHED_PHONE }, orderBy: { createdAt: 'desc' }, take: HISTORY,
+    })).reverse();
     const turns: Content[] = [];
     for (const r of rows) {
       const role = r.direction === MessageDirection.IN ? 'user' : 'model';
@@ -642,7 +672,10 @@ export class BotService implements OnModuleInit {
     if (!word) return false;
     const stop = word === 'stop';
     const l = await this.db.tenant(m.clinicId, async (tx) => {
-      const patients = await tx.patient.findMany({ where: { clinicId: m.clinicId, mobile: m.waId } });
+      await lockNumber(tx, m.clinicId, m.waId);
+      // In the order the assistant's tools lock them, so the two never wait for each other. Held, so a
+      // patient the clinic moves to another number meanwhile keeps what that number asked for.
+      const patients = await tx.$queryRaw<{ id: string; language: string }[]>`SELECT id, language FROM patients WHERE clinic_id = ${m.clinicId}::uuid AND mobile = ${m.waId} ORDER BY id FOR UPDATE`;
       // Trying this message again must not undo a later STOP or START, nor note the consent twice.
       const msg = await tx.message.findUniqueOrThrow({ where: { id: messageId } });
       const payload = (msg.payload ?? {}) as Record<string, unknown>;
@@ -650,7 +683,7 @@ export class BotService implements OnModuleInit {
       const later = await tx.message.findMany({
         where: { conversationId: msg.conversationId, direction: MessageDirection.IN, createdAt: { gt: msg.createdAt } }, select: { content: true },
       });
-      if (later.some((x) => optWord(x.content.replace(/^\[voice note\] /, '')))) return null;
+      if (later.some((x) => optWord(x.content))) return null;
       await tx.message.update({ where: { id: messageId }, data: { payload: { ...payload, optSaved: true } } });
       for (const p of patients) {
         await tx.patient.update({ where: { id: p.id }, data: { remindersOptOut: stop, ...(stop ? { promoOptIn: false } : {}) } });
@@ -673,19 +706,22 @@ export class BotService implements OnModuleInit {
   private async handleReminderTap(m: Inbound, action: 'confirm' | 'cancel', appointmentId: string) {
     const reply = await this.db.tenant(m.clinicId, async (tx) => {
       const appt = await tx.appointment.findFirst({ where: { id: appointmentId, clinicId: m.clinicId }, include: { patient: true } });
-      // Only the patient's own number can act on an appointment.
-      if (!appt || appt.patient.mobile !== m.waId) return null;
+      // Only the patient's own number can act on an appointment. Held until the change is saved, so the
+      // clinic cannot move the patient off this number meanwhile.
+      const theirs = appt && (await tx.$queryRaw<unknown[]>`SELECT 1 FROM patients WHERE id = ${appt.patientId}::uuid AND mobile = ${m.waId} FOR SHARE`).length;
+      if (!theirs) return null;
+      const about = (text: string) => ({ text, patientId: appt.patientId });
       const l = lang(appt.patient.language);
-      if (appt.status !== AppointmentStatus.BOOKED || appt.startsAt < new Date()) return REPLY.notActive[l];
+      if (appt.status !== AppointmentStatus.BOOKED || appt.startsAt < new Date()) return about(REPLY.notActive[l]);
       if (action === 'confirm') {
         await tx.appointment.update({ where: { id: appt.id }, data: { confirmedAt: new Date() } });
-        return REPLY.confirmed[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l));
+        return about(REPLY.confirmed[l](dayLabel(appt.startsAt, l), timeLabel(appt.startsAt, l)));
       }
       await this.appts.setStatus(tx, m.clinicId, appt.id, AppointmentStatus.CANCELLED);
       this.waitlist.kick();
-      return REPLY.cancelled[l];
+      return about(REPLY.cancelled[l]);
     });
-    if (reply) await this.messaging.sendText(m.clinicId, m.waId, reply, MessageAuthor.SYSTEM);
+    if (reply) await this.messaging.send(m.clinicId, m.waId, { kind: 'text', text: reply.text }, MessageAuthor.SYSTEM, undefined, [reply.patientId]);
   }
 
   private async handoff(clinicId: string, conversationId: string, reason: string) {
@@ -713,11 +749,6 @@ export class BotService implements OnModuleInit {
       }
     });
   }
-}
-
-function optWord(text: string): 'stop' | 'start' | null {
-  const word = text.trim().toUpperCase();
-  return ['STOP', 'UNSUBSCRIBE'].includes(word) ? 'stop' : word === 'START' ? 'start' : null;
 }
 
 function render(m: Message): string {

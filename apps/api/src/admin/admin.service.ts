@@ -3,7 +3,7 @@ import { pageArgs, type Page } from '../common/paging';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { PlatformRole, Role, Workspace } from '../../generated/prisma/enums';
 import { enrolMfa } from '../security/mfa';
-import { maskMobile } from '../security/security-events.service';
+import { maskContact } from '../security/security-events.service';
 import { fromDbDate } from '../common/time';
 import { planOf, subscriptionStatus } from '../plans/plans';
 import { SubscriptionsService } from '../plans/subscriptions.service';
@@ -108,7 +108,7 @@ export class AdminService {
         ...await tx.deletedOrganisation.findMany({ where: { restoredAt: null }, orderBy: { deletedAt: 'desc' }, select }),
         ...await tx.deletedOrganisation.findMany({ where: { restoredAt: { not: null } }, orderBy: { deletedAt: 'desc' }, take: 50, select }),
       ];
-      const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.deletedBy ? [r.deletedBy] : [])) } }, select: { id: true, name: true, mobile: true } });
+      const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.deletedBy ? [r.deletedBy] : [])) } }, select: { id: true, name: true, mobile: true, email: true } });
       return rows.map(({ deletedBy, ...r }) => ({ ...r, deletedBy: users.find((u) => u.id === deletedBy) ?? null }));
     });
   }
@@ -131,7 +131,7 @@ export class AdminService {
   async log(limit = 100) {
     return this.db.system(async (tx) => {
       const rows = await tx.platformAuditLog.findMany({ orderBy: { at: 'desc' }, take: limit });
-      const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.userId ? [r.userId] : [])) } }, select: { id: true, name: true, mobile: true } });
+      const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.userId ? [r.userId] : [])) } }, select: { id: true, name: true, mobile: true, email: true } });
       const clinics = await tx.clinic.findMany({ where: { id: { in: rows.flatMap((r) => (r.clinicId ? [r.clinicId] : [])) } }, select: { id: true, name: true } });
       return rows.map((r) => ({
         ...r,
@@ -173,7 +173,7 @@ export class AdminService {
         await tx.session.updateMany({ where: { userId: user.id, workspace: Workspace.ADMIN, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'admin_revoked' } });
         return { user, enrolment: null };
       }
-      const enrolment = user.mfaEnabledAt ? null : await enrolMfa(tx, user.id, user.mobile);
+      const enrolment = user.mfaEnabledAt ? null : await enrolMfa(tx, user.id, mobile);
       return { user, enrolment };
     });
   }
@@ -186,7 +186,7 @@ export class AdminService {
       await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'mfa_reset' } });
       await tx.platformAuditLog.create({ data: { userId: null, action: 'reset_mfa', meta: { targetUserId: user.id } } });
       await tx.securityEvent.create({ data: { userId: user.id, type: 'mfa_reset', severity: 'warn', meta: { by: 'server' } } });
-      return enrolMfa(tx, user.id, user.mobile);
+      return enrolMfa(tx, user.id, mobile);
     });
   }
 
@@ -203,7 +203,7 @@ export class AdminService {
         orderBy: { at: 'desc' },
         take: Math.min(filter.limit ?? 200, 500),
       });
-      const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.userId ? [r.userId] : [])) } }, select: { id: true, name: true, mobile: true } });
+      const users = await tx.user.findMany({ where: { id: { in: rows.flatMap((r) => (r.userId ? [r.userId] : [])) } }, select: { id: true, name: true, mobile: true, email: true } });
       const clinics = await tx.clinic.findMany({ where: { id: { in: rows.flatMap((r) => (r.clinicId ? [r.clinicId] : [])) } }, select: { id: true, name: true } });
       const summary = await tx.securityEvent.groupBy({ by: ['type'], where: { at: { gt: new Date(Date.now() - DAY) } }, _count: true });
       return {
@@ -212,7 +212,7 @@ export class AdminService {
           const u = users.find((x) => x.id === r.userId);
           return {
             id: r.id, type: r.type, severity: r.severity, at: r.at, ip: r.ip, userAgent: r.userAgent, meta: r.meta,
-            user: u ? { id: u.id, name: u.name, mobile: maskMobile(u.mobile) } : r.mobileHint ? { mobile: r.mobileHint } : null,
+            user: u ? { id: u.id, name: u.name, mobile: maskContact(u) } : r.mobileHint ? { mobile: r.mobileHint } : null,
             clinic: clinics.find((c) => c.id === r.clinicId) ?? null,
           };
         }),
@@ -225,14 +225,14 @@ export class AdminService {
     return this.db.system(async (tx) => {
       const admins = await tx.user.findMany({
         where: { OR: [{ platformRole: { not: null } }, { platformAdmin: true }] },
-        select: { id: true, name: true, mobile: true, platformRole: true, platformAdmin: true, mfaEnabledAt: true, createdAt: true },
+        select: { id: true, name: true, mobile: true, email: true, platformRole: true, platformAdmin: true, mfaEnabledAt: true, createdAt: true },
       });
       const out = [];
       for (const a of admins) {
         const last = await tx.securityEvent.findFirst({ where: { userId: a.id, type: 'login_success' }, orderBy: { at: 'desc' }, select: { at: true, ip: true } });
         const live = await tx.session.count({ where: { userId: a.id, revokedAt: null, expiresAt: { gt: new Date() } } });
         out.push({
-          id: a.id, name: a.name, mobile: maskMobile(a.mobile), role: a.platformRole ?? PlatformRole.SUPER,
+          id: a.id, name: a.name, mobile: maskContact(a), role: a.platformRole ?? PlatformRole.SUPER,
           mfaEnabled: !!a.mfaEnabledAt, lastLoginAt: last?.at ?? null, lastLoginIp: last?.ip ?? null, activeSessions: live,
         });
       }
@@ -252,10 +252,10 @@ export class AdminService {
   }
 
   /** Signs a person out everywhere (lost phone, suspected takeover). Audited on the platform log. */
-  async revokeUserSessions(actor: AdminActor, mobile: string, reason: string) {
+  async revokeUserSessions(actor: AdminActor, who: { mobile: string } | { email: string }, reason: string) {
     return this.db.system(async (tx) => {
-      const user = await tx.user.findUnique({ where: { mobile } });
-      if (!user) throw new NotFoundException('No account with that mobile');
+      const user = await tx.user.findUnique({ where: who });
+      if (!user) throw new NotFoundException('No account with that mobile number or email');
       const { count } = await tx.session.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'admin_revoked' } });
       await tx.platformAuditLog.create({ data: { userId: actor.userId, action: 'revoke_sessions', ip: actor.ip, meta: { targetUserId: user.id, reason, count } } });
       await tx.securityEvent.create({ data: { userId: user.id, type: 'session_revoked', severity: 'warn', ip: actor.ip, meta: { by: 'platform', reason, count } } });

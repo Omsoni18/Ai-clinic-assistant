@@ -9,6 +9,7 @@ import { dateSchema, mobileSchema } from '../common/validate';
 import { dbDate } from '../common/time';
 import { pageArgs, type Page } from '../common/paging';
 import { PrismaService, type Tx } from '../db/prisma.service';
+import { lockNumber, wantsSilence } from '../whatsapp/opt-out';
 
 export const patientInput = z.object({
   name: z.string().min(1),
@@ -104,12 +105,14 @@ export class PatientsService {
 
   async createInTx(tx: Tx, clinicId: string, input: PatientInput) {
     const { dob, ...rest } = input;
-    return tx.patient.create({ data: { ...rest, dob: dob ? dbDate(dob) : undefined, clinicId } });
+    await lockNumber(tx, clinicId, rest.mobile);
+    const remindersOptOut = await wantsSilence(tx, clinicId, rest.mobile);
+    return tx.patient.create({ data: { ...rest, dob: dob ? dbDate(dob) : undefined, clinicId, remindersOptOut } });
   }
 
   update(auth: AuthContext, id: string, input: PatientPatch) {
     return this.db.tenant(auth.clinicId, async (tx) => {
-      await this.mustFind(tx, auth.clinicId, id);
+      const before = await this.mustFind(tx, auth.clinicId, id);
       // Clinical fields change only with clinical access to this patient (nurse, or treating doctor).
       if ((await clinicalAccess(tx, auth, id)).level === 'contact') {
         delete input.allergies;
@@ -117,7 +120,13 @@ export class PatientsService {
         delete input.notes;
       }
       const { dob, ...rest } = input;
-      const p = await tx.patient.update({ where: { id }, data: { ...rest, ...(dob ? { dob: dbDate(dob) } : {}) } });
+      // Whoever holds the new number may have replied STOP here: the patient's reminders stay silent on it.
+      let silent = false;
+      if (rest.mobile && rest.mobile !== before.mobile) {
+        await lockNumber(tx, auth.clinicId, rest.mobile);
+        silent = await wantsSilence(tx, auth.clinicId, rest.mobile);
+      }
+      const p = await tx.patient.update({ where: { id }, data: { ...rest, ...(dob ? { dob: dbDate(dob) } : {}), ...(silent ? { remindersOptOut: true } : {}) } });
       await this.audit.log(tx, auth, 'update', 'patient', id, { fields: Object.keys(input) });
       return p;
     });

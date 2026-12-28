@@ -6,6 +6,7 @@ import { addDays, dbDate, fromDbDate, istDate } from '../common/time';
 import { env } from '../config/env';
 import { PrismaService, type Tx } from '../db/prisma.service';
 import { DrugsService, type MatchedMedicine } from '../drugs/drugs.service';
+import { contactOnly } from '../portal/contact-only';
 import { MessagingService } from '../whatsapp/messaging.service';
 import { clinicalAccess, requireFullClinical, requireVisitAccess } from '../access/clinical-access';
 import { ConsultationsLinks } from '../whatsapp/consultations-links';
@@ -225,8 +226,14 @@ export class ConsultationsService {
       }
       await this.audit.log(tx, auth, 'sign', 'prescription', rxId);
       // Saved with the signature and sent by the job queue, which tries again if WhatsApp is down.
-      await this.messaging.queue(tx, auth.clinicId, patient.mobile, this.prescriptionMessage(signed, patient, doctor), { patientId: patient.id });
-      return signed;
+      // Not to a number someone only typed while booking by email: they open it in their account.
+      let onWhatsapp: boolean | undefined = false;
+      if (!(await contactOnly(tx, [patient])).size) {
+        const queued = await this.messaging.queue(tx, auth.clinicId, patient.mobile, this.prescriptionMessage(signed, patient, doctor), { patientId: patient.id });
+        // Nothing goes out for a paused clinic, and the number is not why: say neither.
+        onWhatsapp = queued || undefined;
+      }
+      return { ...signed, onWhatsapp };
     });
     this.jobs.kick();
     return result;
@@ -244,6 +251,9 @@ export class ConsultationsService {
       });
       if (!rx) throw new NotFoundException('Prescription not found');
       if (rx.status !== PrescriptionStatus.SIGNED) throw new BadRequestException('Only signed prescriptions can be sent');
+      if ((await contactOnly(tx, [rx.patient])).size) {
+        throw new BadRequestException({ message: 'Not sent: this number was only typed in an online booking and is not proven to be the patient’s. They can open the prescription in their online account.', code: 'NUMBER_NOT_PROVEN' });
+      }
       await this.audit.log(tx, auth, 'resend', 'prescription', rxId);
       return rx;
     });

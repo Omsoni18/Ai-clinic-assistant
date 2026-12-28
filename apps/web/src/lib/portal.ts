@@ -45,7 +45,12 @@ export interface AppointmentsResponse {
 }
 
 export interface PortalProfile {
-  mobile: string;
+  /** Null for someone who registered with only an email. */
+  mobile: string | null;
+  mobileVerified: boolean;
+  email: string | null;
+  /** The number providers reach this person on: their own, or the one given with their last booking. */
+  contactMobile: string | null;
   name: string | null;
   memberSince: string;
   people: { name: string; provider: string }[];

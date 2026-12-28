@@ -3,6 +3,7 @@ import { PrismaService, type Tx } from '../db/prisma.service';
 import { type JobRun, JobsService, PermanentJobError } from '../jobs/jobs.service';
 import { dbDate, istDate } from '../common/time';
 import { AppointmentStatus, MessageAuthor, MessageDirection, PrescriptionStatus, ReminderKind, ReminderStatus } from '../../generated/prisma/enums';
+import { wantsKind } from '../reminders/settings';
 import { type Outgoing, WhatsAppSender } from './whatsapp.sender';
 
 interface QueuedSend { messageId: string; waId: string; msg: Outgoing; patientId?: string; reminderId?: string }
@@ -64,8 +65,9 @@ export class MessagingService implements OnModuleInit {
       if (p.reminderId && patient.remindersOptOut) return 'the patient turned reminders off';
     }
     if (!p.reminderId) return null;
-    const r = await tx.reminder.findUnique({ where: { id: p.reminderId }, include: { appointment: true, prescription: true } });
+    const r = await tx.reminder.findUnique({ where: { id: p.reminderId }, include: { appointment: true, prescription: true, clinic: { select: { reminderSettings: true } } } });
     if (!r) return 'the reminder was removed';
+    if (!wantsKind(r.clinic.reminderSettings, r.kind)) return 'the clinic turned these reminders off';
     // Moving an appointment cancels the old one, so this covers a new time too.
     if (r.appointment && (r.appointment.status !== AppointmentStatus.BOOKED || r.appointment.startsAt < new Date())) return 'the appointment changed or is over';
     if (r.prescription) {
@@ -119,10 +121,14 @@ export class MessagingService implements OnModuleInit {
     });
   }
 
-  async send(clinicId: string, waId: string, msg: Outgoing, author: MessageAuthor = MessageAuthor.AI, patientId?: string) {
+  /** `about`: other patients the message may tell of. It goes out only while all of them are on this number. */
+  async send(clinicId: string, waId: string, msg: Outgoing, author: MessageAuthor = MessageAuthor.AI, patientId?: string, about: string[] = []) {
     const { message, phoneNumberId } = await this.db.tenant(clinicId, async (tx) => {
       const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { whatsappPhoneNumberId: true, suspendedAt: true } });
       if (clinic.suspendedAt) throw new Error("Clinic's account is paused; WhatsApp messages are not sent");
+      // The clinic may have corrected the number since this message was prepared.
+      const ids = [...new Set(patientId ? [patientId, ...about] : about)];
+      if (ids.length && (await tx.patient.count({ where: { id: { in: ids }, mobile: waId } })) !== ids.length) throw new Error("The patient's number changed");
       const message = await this.store(tx, clinicId, waId, msg, author, patientId);
       return { message, phoneNumberId: clinic.whatsappPhoneNumberId };
     });

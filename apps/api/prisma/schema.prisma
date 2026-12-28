@@ -80,7 +80,8 @@ enum MessageAuthor {
 
 model User {
   id            String       @id @default(uuid()) @db.Uuid
-  mobile        String       @unique
+  /// Null for someone who registered with only an email. Always one of mobile and email (users_mobile_or_email).
+  mobile        String?      @unique
   name          String?
   /// Platform staff who can list clinics and pause or resume them. Granted only from the
   /// command line (pnpm platform-admin grant <mobile>). Gives no access to patient data.
@@ -114,11 +115,14 @@ model User {
 
 model OtpCode {
   id         String    @id @default(uuid()) @db.Uuid
+  /// Who asked: the mobile number, or the email address for sign-in with only an email.
   mobile     String
   /// login | step_up
   purpose    String    @default("login")
   /// sms or email: where this code was sent.
   channel    String    @default("sms")
+  /// The account a sign-in code to an email was asked for; null when the address had none.
+  userId     String?   @map("user_id") @db.Uuid
   /// The email this code was sent to (new accounts and email changes); null for SMS.
   email      String?
   ip         String?
@@ -570,7 +574,7 @@ model Session {
   /// SHA-256 of the device cookie, to recognise a returning device.
   deviceHash String?   @map("device_hash")
   revokedReason String? @map("revoked_reason")
-  /// How this session was signed in: otp | admin_passcode. Platform admin needs admin_passcode.
+  /// How this session was signed in: sms | email | google | admin_passcode (otp: older, by either code). Platform admin needs admin_passcode.
   via        String?
   /// The hospital, clinic or administrator access code this session was opened with.
   accessCodeId     String?   @map("access_code_id") @db.Uuid
@@ -1049,7 +1053,7 @@ model PatientLink {
   patientId  String    @map("patient_id") @db.Uuid
   /// Mobile at link time; the link stops working if the clinic changes the patient's number.
   mobile     String
-  /// otp | otp+dob
+  /// otp | otp+dob | email+dob | booking (made by booking, on a number not proved with a code)
   method     String
   consentId  String?   @map("consent_id") @db.Uuid
   createdAt  DateTime  @default(now()) @map("created_at")

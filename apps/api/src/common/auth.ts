@@ -109,8 +109,12 @@ export function deviceHashFor(req: Request, res: Response): string {
   return hashDevice(raw);
 }
 
+/** How this device signed in. 'email': the code went to an email the person signed in with, so it proves no number. */
+/** `sms` and `email` say where the code went. Sessions from before that was noted have `otp`. */
+export type SignInMethod = 'sms' | 'otp' | 'email' | 'admin_passcode' | 'google';
+
 export interface StartOptions {
-  workspace?: Workspace | null; mfaAt?: Date | null; via?: 'otp' | 'admin_passcode' | 'google';
+  workspace?: Workspace | null; mfaAt?: Date | null; via?: SignInMethod;
   /** The hospital, clinic or administrator access code checked for this session, if any. */
   accessCodeId?: string | null;
 }

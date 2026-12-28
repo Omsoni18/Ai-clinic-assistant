@@ -1,4 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
+import { MessagingService } from '../src/whatsapp/messaging.service';
 import { JobsService } from '../src/jobs/jobs.service';
 import { RemindersService } from '../src/reminders/reminders.service';
 import { addDays, dbDate, istDate, istDateTime } from '../src/common/time';
@@ -112,6 +113,22 @@ describe('reminders and follow-ups', () => {
     expect((await reminders.runOnce(now)).sent).toBe(0);
   });
 
+  it('a waiting reminder is not sent once the clinic turns that kind off', async () => {
+    const now = new Date();
+    const appt = await appointment(new Date(now.getTime() + 20 * HOUR), new Date(now.getTime() - 3 * 24 * HOUR));
+    await asOwner((tx) => tx.clinic.update({ where: { id: c.clinic.id }, data: { reminderSettings: {} } }));
+    const messaging = app.get(MessagingService);
+    const why = () => asOwner(async (tx) => {
+      const r = await tx.reminder.findFirstOrThrow({ where: { appointmentId: appt.id } });
+      return messaging['outdated'](tx as never, { messageId: '', waId: c.patients[0].mobile, msg: { kind: 'text', text: '' }, patientId: r.patientId, reminderId: r.id });
+    });
+    expect((await reminders.runOnce(now)).sent).toBe(1);
+    expect(await why()).toBeNull();
+    await asOwner((tx) => tx.clinic.update({ where: { id: c.clinic.id }, data: { reminderSettings: { appointment24h: false } } }));
+    expect(await why()).toBe('the clinic turned these reminders off');
+    await asOwner((tx) => tx.clinic.update({ where: { id: c.clinic.id }, data: { reminderSettings: {} } }));
+  });
+
   it('confirms or cancels with one tap, only from the patient’s own number', async () => {
     const now = new Date();
     const a1 = await appointment(new Date(now.getTime() + 20 * HOUR), now);
@@ -120,6 +137,24 @@ describe('reminders and follow-ups', () => {
     await sim('919400099999', { choice: { id: `rem:confirm:${a1.id}`, title: 'Confirm' } }); // stranger
     let a = await asOwner((tx) => tx.appointment.findUniqueOrThrow({ where: { id: a1.id } }));
     expect(a.confirmedAt).toBeNull();
+
+    // Nor from the old number when the clinic's correction is being saved at that moment.
+    const old = c.patients[0].mobile;
+    let tap!: Promise<unknown>;
+    await asOwner(async (tx) => {
+      await tx.patient.update({ where: { id: c.patients[0].id }, data: { mobile: '919400088888' } });
+      tap = sim(old, { choice: { id: `rem:cancel:${a1.id}`, title: 'रद्द करें' } }).then((r: unknown) => r);
+      // Commits only once the tap is waiting for this patient's row.
+      for (let i = 0; ; i++) {
+        const [{ n }] = await tx.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()`;
+        if (n > 0n) break;
+        if (i > 100) throw new Error('The tap never waited for the correction');
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    });
+    await tap;
+    await asOwner((tx) => tx.patient.update({ where: { id: c.patients[0].id }, data: { mobile: old } }));
+    expect((await asOwner((tx) => tx.appointment.findUniqueOrThrow({ where: { id: a1.id } }))).status).toBe('BOOKED');
 
     await sim(c.patients[0].mobile, { choice: { id: `rem:confirm:${a1.id}`, title: 'पक्का करें' } });
     a = await asOwner((tx) => tx.appointment.findUniqueOrThrow({ where: { id: a1.id } }));

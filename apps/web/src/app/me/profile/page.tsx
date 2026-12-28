@@ -8,7 +8,7 @@ import { ErrorNote } from '@/components/Shell';
 import { Panel, PageTitle, PortalShell, usePortal } from '@/components/portal/PortalShell';
 import { CardsSkeleton } from '@/components/States';
 
-/** My name, my verified number, the people on it and the providers I am linked to. */
+/** My name, my number and email, the people on it and the providers I am linked to. */
 export default function ProfilePage() {
   return <PortalShell><Body /></PortalShell>;
 }
@@ -32,7 +32,8 @@ function Body() {
             try { await api('/portal/profile', { method: 'PUT', json: { name } }); await reload(); setSaved(true); } catch (err) { setError((err as Error).message); }
           }}>
             <label className="block"><span className="label">{t('Your name')}</span><input className="input max-w-sm" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label>
-            <p className="text-sm"><span className="label">{t('Mobile number')}</span>+91 {profile.mobile.replace(/^91/, '')} <span className="text-xs text-muted">· {t('verified')}</span></p>
+            {profile.mobile && <p className="text-sm"><span className="label">{t('Mobile number')}</span>+91 {profile.mobile.replace(/^91/, '')}{profile.mobileVerified && <span className="text-xs text-muted"> · {t('verified')}</span>}</p>}
+            {profile.email && <p className="text-sm"><span className="label">{t('Email address')}</span>{profile.email}</p>}
             <p className="text-xs text-muted">{t('Member since {date}', { date: dateLabel(profile.memberSince) })}</p>
             <button className="btn-primary btn-sm" disabled={name.trim().length < 2}>{t('Save')}</button>
             {saved && <span role="status" className="ml-2 text-sm text-emerald-800">{t('Saved.')}</span>}
