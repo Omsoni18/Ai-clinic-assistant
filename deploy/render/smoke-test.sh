@@ -27,6 +27,11 @@ for _ in $(seq 1 480); do
       sh -c 'node dist/src/backup/cli.js backup && node dist/src/backup/cli.js verify'
     # The web app must not take requests before the API is ready.
     if docker logs "$NET-app" 2>&1 | grep -q ECONNREFUSED; then echo "The web app started before the API was ready." >&2; exit 1; fi
+    # A restart must not set the same database password again: Supabase's pooler would refuse the next sign-in.
+    stored() { docker exec -e PGPASSWORD=smoke "$NET-db" psql -h 127.0.0.1 -U supabase_admin -d postgres -tAc "SELECT rolpassword FROM pg_authid WHERE rolname = 'clinic_app'"; }
+    BEFORE=$(stored)
+    docker exec "$NET-app" node /app/deploy/render/prepare-db.cjs role >/dev/null
+    if [ -z "$BEFORE" ] || [ "$(stored)" != "$BEFORE" ]; then echo "A restart changed the stored database password." >&2; exit 1; fi
     echo "Image starts and answers."
     exit 0
   fi
